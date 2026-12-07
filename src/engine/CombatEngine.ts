@@ -1,0 +1,4183 @@
+import {
+  FIELD_PERKS,
+  GEAR_META,
+  TIER_STYLES,
+  computeOperatorStats,
+  createGearItem,
+} from '../data/gameData';
+import type {
+  ActiveRunPerkState,
+  CombatHudSnapshot,
+  ComputedOperatorStats,
+  FieldPerkDefinition,
+  GearItem,
+  GearKind,
+  GearTier,
+  PerkId,
+  PlayerSaveData,
+  RadioChatter,
+  RunOverSummary,
+  WaveClearSummary,
+} from '../types/game';
+import { soundEngine } from './sound';
+
+export const ARENA_W = 390;
+export const ARENA_H = 690;
+
+export interface CombatEngineCallbacks {
+  onHudUpdate: (snapshot: CombatHudSnapshot) => void;
+  onLevelUp: (choices: FieldPerkDefinition[], currentPerks: ActiveRunPerkState) => void;
+  onWaveClear: (summary: WaveClearSummary) => void;
+  onRunOver: (summary: RunOverSummary) => void;
+}
+
+type ObstacleKind = 'sandbag' | 'barrier' | 'crater';
+
+interface Obstacle {
+  id: number;
+  kind: ObstacleKind;
+  x: number; // center x
+  y: number; // center y
+  w: number;
+  h: number;
+  radius: number; // used for craters
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+  hitFlash: number;
+}
+
+type EnemyKind = 'swarmer' | 'spitter' | 'charger' | 'boss';
+
+interface Enemy {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  angle: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  damage: number;
+  xpValue: number;
+  creditValue: number;
+  legPhase: number;
+  hitFlash: number;
+  attackCooldown: number;
+  state: 'advance' | 'lunge' | 'spit_windup' | 'charge_telegraph' | 'charging' | 'stunned' | 'boss_barrage' | 'boss_spawn';
+  stateTimer: number;
+  chargeDirX: number;
+  chargeDirY: number;
+  slowTimer: number;
+  slowFactor: number; // 0.3..1.0 speed multiplier
+  burnTimer: number;
+  burnTickTimer: number;
+  burnDps: number;
+  bossPatternIdx: number;
+  bossShotsLeft: number;
+}
+
+interface Projectile {
+  id: number;
+  fromPlayer: boolean;
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  vx: number;
+  vy: number;
+  damage: number;
+  armorPen: number;
+  critChance: number;
+  critMult: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  weaponKind: 'rifle' | 'shotgun' | 'railgun' | 'drone';
+  pierceLeft: number;
+  bouncesLeft: number;
+  hitIds: Set<number>;
+  incendiaryStacks: number;
+  ignoreSandbagId: number | null;
+}
+
+interface MortarLob {
+  kind: 'acid' | 'cryo';
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  elapsed: number;
+  duration: number;
+  blastRadius: number;
+  damage: number;
+  slowFactor: number;
+}
+
+interface AcidPool {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  damagePerTick: number;
+}
+
+interface CryoZone {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
+interface Pickup {
+  id: number;
+  kind: 'xp' | 'crate';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  value: number;
+  age: number;
+  magnetized: boolean;
+}
+
+interface GroundDecal {
+  kind: 'ichor' | 'scorch' | 'rubble' | 'crater_mark';
+  x: number;
+  y: number;
+  radius: number;
+  angle: number;
+  alpha: number;
+  maxLife: number;
+  life: number;
+  seed: number;
+}
+
+interface ShellCasing {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  z: number;
+  vz: number;
+  angle: number;
+  vAngle: number;
+  life: number;
+  maxLife: number;
+  settled: boolean;
+}
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  drag: number;
+}
+
+interface ShockwaveRing {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  lineWidth: number;
+}
+
+interface FloatingText {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  size: number;
+  life: number;
+  maxLife: number;
+}
+
+interface SpawnCue {
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+}
+
+interface SpawnOrder {
+  kind: EnemyKind;
+  delay: number;
+}
+
+interface JoystickState {
+  active: boolean;
+  dx: number;
+  dy: number;
+  originX: number;
+  originY: number;
+  currX: number;
+  currY: number;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function distSq(ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  return dx * dx + dy * dy;
+}
+
+function normalizeAngle(a: number): number {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function lerpAngle(curr: number, target: number, t: number): number {
+  const diff = normalizeAngle(target - curr);
+  return curr + diff * clamp(t, 0, 1);
+}
+
+// Segment vs Axis-Aligned Bounding Box intersection (returns t in 0..1 or null)
+function segmentIntersectsRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number
+): number | null {
+  const minX = rx - rw * 0.5;
+  const maxX = rx + rw * 0.5;
+  const minY = ry - rh * 0.5;
+  const maxY = ry + rh * 0.5;
+
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let tmin = 0;
+  let tmax = 1;
+
+  if (Math.abs(dx) < 1e-6) {
+    if (x1 < minX || x1 > maxX) return null;
+  } else {
+    let t1 = (minX - x1) / dx;
+    let t2 = (maxX - x1) / dx;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return null;
+  }
+
+  if (Math.abs(dy) < 1e-6) {
+    if (y1 < minY || y1 > maxY) return null;
+  } else {
+    let t1 = (minY - y1) / dy;
+    let t2 = (maxY - y1) / dy;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return null;
+  }
+
+  return tmin;
+}
+
+// Resolve circle against AABB, returning pushed coordinates and whether collision occurred
+function resolveCircleRect(
+  cx: number,
+  cy: number,
+  cr: number,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number
+): { x: number; y: number; hit: boolean } {
+  const halfW = rw * 0.5;
+  const halfH = rh * 0.5;
+  const closestX = clamp(cx, rx - halfW, rx + halfW);
+  const closestY = clamp(cy, ry - halfH, ry + halfH);
+  const dx = cx - closestX;
+  const dy = cy - closestY;
+  const d2 = dx * dx + dy * dy;
+
+  if (d2 >= cr * cr) {
+    return { x: cx, y: cy, hit: false };
+  }
+
+  if (d2 > 1e-5) {
+    const d = Math.sqrt(d2);
+    const push = cr - d;
+    return {
+      x: cx + (dx / d) * push,
+      y: cy + (dy / d) * push,
+      hit: true,
+    };
+  }
+
+  // Center inside rect — push out nearest axis
+  const overlapX = halfW + cr - Math.abs(cx - rx);
+  const overlapY = halfH + cr - Math.abs(cy - ry);
+  if (overlapX < overlapY) {
+    return {
+      x: cx + (cx < rx ? -overlapX : overlapX),
+      y: cy,
+      hit: true,
+    };
+  }
+  return {
+    x: cx,
+    y: cy + (cy < ry ? -overlapY : overlapY),
+    hit: true,
+  };
+}
+
+export class CombatEngine {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private callbacks: CombatEngineCallbacks;
+
+  private terrainCanvas: HTMLCanvasElement;
+  private terrainCtx: CanvasRenderingContext2D;
+
+  private rafId: number | null = null;
+  private lastTimestamp = 0;
+  private destroyed = false;
+
+  // Viewport transform (CSS pixels -> logical 390x690)
+  private dpr = 1;
+  private cssWidth = ARENA_W;
+  private cssHeight = ARENA_H;
+  private viewScale = 1;
+  private viewOffsetX = 0;
+  private viewOffsetY = 0;
+
+  // Simulation state
+  private saveData!: PlayerSaveData;
+  private perks: ActiveRunPerkState = { stacks: {} };
+  private stats!: ComputedOperatorStats;
+
+  private externalPaused = false;
+  private awaitingPerkChoice = false;
+  private awaitingNextWave = false;
+  private runOver = false;
+  private runTime = 0;
+  private hitStopTimer = 0;
+  private waveClearDelayTimer = 0;
+
+  // Input
+  private joystick: JoystickState = {
+    active: false,
+    dx: 0,
+    dy: 0,
+    originX: 0,
+    originY: 0,
+    currX: 0,
+    currY: 0,
+  };
+  private keyVec = { dx: 0, dy: 0 };
+
+  // Operator state
+  private player = {
+    x: ARENA_W * 0.5,
+    y: ARENA_H - 140,
+    vx: 0,
+    vy: 0,
+    radius: 13,
+    angle: -Math.PI * 0.5,
+    hp: 120,
+    ammo: 24,
+    reloading: false,
+    reloadTimer: 0,
+    fireCooldown: 0,
+    burstRemaining: 0,
+    burstTimer: 0,
+    recoilOffset: 0,
+    muzzleFlashTimer: 0,
+    hitFlashTimer: 0,
+    invulnTimer: 0,
+    stepDustTimer: 0,
+    stridePhase: 0,
+    isMoving: false,
+    lockedTargetId: null as number | null,
+    emergencyMedkitUsed: false,
+    medkitPulseTimer: 0,
+    cryoTimer: 2.2,
+  };
+
+  // Support drones
+  private reconDrone = {
+    x: ARENA_W * 0.5 + 34,
+    y: ARENA_H - 160,
+    angle: -Math.PI * 0.5,
+    fireCooldown: 0.4,
+    burstLeft: 0,
+    burstTimer: 0,
+    rotorPhase: 0,
+  };
+  private orbitalAngle = 0;
+  private orbitalFireTimers: number[] = [0.3, 0.6, 0.9];
+
+  // Wave & Run metrics
+  private wave = 1;
+  private runLevel = 1;
+  private runXp = 0;
+  private runXpToNext = 55;
+  private totalKills = 0;
+  private killsInWave = 0;
+  private creditsEarnedRun = 0;
+  private creditsInWave = 0;
+  private operatorXpEarnedRun = 0;
+  private cratesCollectedRun = 0;
+  private cratesInWave = 0;
+  private waveEnemiesTotal = 0;
+  private spawnQueue: SpawnOrder[] = [];
+  private spawnTimer = 0;
+
+  // Entities
+  private nextEntityId = 1;
+  private obstacles: Obstacle[] = [];
+  private enemies: Enemy[] = [];
+  private projectiles: Projectile[] = [];
+  private mortars: MortarLob[] = [];
+  private acidPools: AcidPool[] = [];
+  private cryoZones: CryoZone[] = [];
+  private pickups: Pickup[] = [];
+  private decals: GroundDecal[] = [];
+  private shells: ShellCasing[] = [];
+  private particles: Particle[] = [];
+  private shockwaves: ShockwaveRing[] = [];
+  private floatingTexts: FloatingText[] = [];
+  private spawnCues: SpawnCue[] = [];
+
+  // Camera juice
+  private shakeIntensity = 0;
+  private damageVignette = 0;
+
+  // Radio chatter
+  private activeChatter: RadioChatter | null = null;
+  private chatterExpiry = 0;
+  private announcedSpitter = false;
+  private announcedCharger = false;
+  private lastLowHpChatterAt = -99;
+  private lastReloadChatterAt = -99;
+
+  // HUD throttle
+  private hudEmitTimer = 0;
+
+  constructor(canvas: HTMLCanvasElement, callbacks: CombatEngineCallbacks) {
+    this.canvas = canvas;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not acquire 2D rendering context for CombatEngine');
+    }
+    this.ctx = ctx;
+    this.callbacks = callbacks;
+
+    this.terrainCanvas = document.createElement('canvas');
+    this.terrainCanvas.width = ARENA_W * 2;
+    this.terrainCanvas.height = ARENA_H * 2;
+    const tctx = this.terrainCanvas.getContext('2d');
+    if (!tctx) {
+      throw new Error('Could not acquire offscreen terrain 2D context');
+    }
+    this.terrainCtx = tctx;
+
+    this.resize();
+  }
+
+  public resize(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const cssW = Math.max(1, rect.width || ARENA_W);
+    const cssH = Math.max(1, rect.height || ARENA_H);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+
+    this.cssWidth = cssW;
+    this.cssHeight = cssH;
+    this.dpr = dpr;
+
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+    }
+
+    const scale = Math.min(cssW / ARENA_W, cssH / ARENA_H);
+    this.viewScale = scale;
+    this.viewOffsetX = (cssW - ARENA_W * scale) * 0.5;
+    this.viewOffsetY = (cssH - ARENA_H * scale) * 0.5;
+  }
+
+  public screenToLogical(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    const localX = clientX - rect.left;
+    const localY = clientY - rect.top;
+    return {
+      x: (localX - this.viewOffsetX) / this.viewScale,
+      y: (localY - this.viewOffsetY) / this.viewScale,
+    };
+  }
+
+  public setSoundEnabled(enabled: boolean): void {
+    soundEngine.setEnabled(enabled);
+  }
+
+  public setPaused(paused: boolean): void {
+    this.externalPaused = paused;
+  }
+
+  public setJoystickInput(
+    dx: number,
+    dy: number,
+    active: boolean,
+    originX: number,
+    originY: number,
+    currX: number,
+    currY: number
+  ): void {
+    this.joystick.active = active;
+    this.joystick.dx = dx;
+    this.joystick.dy = dy;
+    this.joystick.originX = originX;
+    this.joystick.originY = originY;
+    this.joystick.currX = currX;
+    this.joystick.currY = currY;
+  }
+
+  public setKeyboardVector(dx: number, dy: number): void {
+    this.keyVec.dx = dx;
+    this.keyVec.dy = dy;
+  }
+
+  public startRun(saveData: PlayerSaveData): void {
+    this.saveData = saveData;
+    soundEngine.setEnabled(saveData.soundEnabled);
+
+    this.perks = { stacks: {} };
+    this.stats = computeOperatorStats(this.saveData, this.perks);
+
+    this.wave = 1;
+    this.runLevel = 1;
+    this.runXp = 0;
+    this.runXpToNext = 55;
+    this.totalKills = 0;
+    this.creditsEarnedRun = 0;
+    this.operatorXpEarnedRun = 0;
+    this.cratesCollectedRun = 0;
+
+    this.externalPaused = false;
+    this.awaitingPerkChoice = false;
+    this.awaitingNextWave = false;
+    this.runOver = false;
+    this.runTime = 0;
+    this.hitStopTimer = 0;
+    this.waveClearDelayTimer = 0;
+    this.announcedSpitter = false;
+    this.announcedCharger = false;
+    this.lastLowHpChatterAt = -99;
+    this.lastReloadChatterAt = -99;
+
+    this.player.hp = this.stats.maxHp;
+    this.player.ammo = this.stats.magSize;
+    this.player.reloading = false;
+    this.player.reloadTimer = 0;
+    this.player.fireCooldown = 0.25;
+    this.player.burstRemaining = 0;
+    this.player.invulnTimer = 0.6;
+    this.player.cryoTimer = 2.5;
+
+    this.setupWave(1);
+    this.emitHudSnapshot();
+
+    if (this.rafId === null) {
+      this.lastTimestamp = performance.now();
+      this.rafId = requestAnimationFrame(this.loop);
+    }
+  }
+
+  public startNextWave(updatedSaveData: PlayerSaveData): void {
+    if (this.runOver) return;
+    const prevMaxHp = this.stats.maxHp;
+    this.saveData = updatedSaveData;
+    soundEngine.setEnabled(updatedSaveData.soundEnabled);
+    this.stats = computeOperatorStats(this.saveData, this.perks);
+
+    // If player upgraded armor or HP passives between waves, grant the new HP bonus immediately
+    const hpDelta = Math.max(0, this.stats.maxHp - prevMaxHp);
+    this.player.hp = clamp(this.player.hp + hpDelta, 1, this.stats.maxHp);
+    this.player.ammo = this.stats.magSize;
+    this.player.reloading = false;
+    this.player.reloadTimer = 0;
+    this.player.burstRemaining = 0;
+    this.player.fireCooldown = 0.25;
+    this.player.invulnTimer = 0.75;
+
+    this.wave += 1;
+    this.awaitingNextWave = false;
+    this.waveClearDelayTimer = 0;
+
+    this.setupWave(this.wave);
+    this.emitHudSnapshot();
+  }
+
+  public applyPerk(perkId: PerkId): void {
+    const prevMaxHp = this.stats.maxHp;
+    const prevMag = this.stats.magSize;
+
+    const current = this.perks.stacks[perkId] ?? 0;
+    const def = FIELD_PERKS.find((p) => p.id === perkId);
+    const maxStacks = def?.maxStacks ?? 3;
+    this.perks = {
+      stacks: {
+        ...this.perks.stacks,
+        [perkId]: Math.min(maxStacks, current + 1),
+      },
+    };
+
+    this.stats = computeOperatorStats(this.saveData, this.perks);
+
+    // Immediate perk effects
+    const gainedMaxHp = Math.max(0, this.stats.maxHp - prevMaxHp);
+    if (gainedMaxHp > 0) {
+      this.player.hp = Math.min(this.stats.maxHp, this.player.hp + gainedMaxHp);
+    }
+
+    if (perkId === 'adrenaline_stim') {
+      const heal = Math.round(this.stats.maxHp * 0.25);
+      this.healPlayer(heal);
+    } else if (perkId === 'flak_vest') {
+      const heal = Math.round(this.stats.maxHp * 0.3);
+      this.healPlayer(heal);
+    } else if (perkId === 'extended_mag') {
+      const addedAmmo = Math.max(0, this.stats.magSize - prevMag);
+      this.player.ammo = Math.min(this.stats.magSize, this.player.ammo + addedAmmo);
+    } else if (perkId === 'cryo_grenade') {
+      this.player.cryoTimer = Math.min(this.player.cryoTimer, 1.0);
+    }
+
+    soundEngine.playCratePickup();
+    this.awaitingPerkChoice = false;
+    this.emitHudSnapshot();
+  }
+
+  public destroy(): void {
+    this.destroyed = true;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  private setupWave(waveNum: number): void {
+    this.killsInWave = 0;
+    this.creditsInWave = 0;
+    this.cratesInWave = 0;
+    this.player.emergencyMedkitUsed = false;
+
+    // Reset arena dynamic entities cleanly
+    this.enemies = [];
+    this.projectiles = [];
+    this.mortars = [];
+    this.acidPools = [];
+    this.cryoZones = [];
+    this.pickups = [];
+    this.decals = [];
+    this.shells = [];
+    this.particles = [];
+    this.shockwaves = [];
+    this.floatingTexts = [];
+    this.spawnCues = [];
+
+    // Position operator in lower tactical defensive sector
+    this.player.x = ARENA_W * 0.5;
+    this.player.y = ARENA_H - 135;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.angle = -Math.PI * 0.5;
+    this.player.lockedTargetId = null;
+
+    this.reconDrone.x = this.player.x + 30;
+    this.reconDrone.y = this.player.y - 24;
+
+    this.generateTerrainTexture(waveNum);
+    this.generateObstacles(waveNum);
+    this.buildWaveSpawnQueue(waveNum);
+
+    const isBossWave = waveNum % 5 === 0;
+    if (isBossWave) {
+      this.triggerChatter(
+        'OVERLORD',
+        'PRIORITY ALERT: Brood Mother detected in sector!',
+        'critical',
+        5.0
+      );
+    } else if (waveNum === 1) {
+      this.triggerChatter(
+        'VANGUARD-1',
+        "Contact front! 12 o'clock — engage at will!",
+        'info',
+        3.6
+      );
+    } else {
+      this.triggerChatter(
+        'OVERLORD',
+        `Wave ${String(waveNum).padStart(2, '0')} inbound. Hold perimeter.`,
+        'info',
+        3.0
+      );
+    }
+  }
+
+  private generateTerrainTexture(waveNum: number): void {
+    const tctx = this.terrainCtx;
+    const w = ARENA_W;
+    const h = ARENA_H;
+    tctx.save();
+    tctx.setTransform(2, 0, 0, 2, 0, 0);
+
+    // Base ashen desert / weathered concrete tone
+    const bgGrad = tctx.createRadialGradient(w * 0.5, h * 0.45, 35, w * 0.5, h * 0.5, h * 0.72);
+    bgGrad.addColorStop(0, '#2c2d28');
+    bgGrad.addColorStop(0.55, '#242622');
+    bgGrad.addColorStop(1, '#1a1c19');
+    tctx.fillStyle = bgGrad;
+    tctx.fillRect(0, 0, w, h);
+
+    // Deterministic pseudo-random seeded by wave
+    let seed = waveNum * 928371 + 1337;
+    const rand = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    // Weathered concrete slabs / tarmac pads
+    const slabW = 78;
+    const slabH = 86;
+    for (let gy = 0; gy < h; gy += slabH) {
+      for (let gx = 0; gx < w; gx += slabW) {
+        const shade = (rand() - 0.5) * 10;
+        const r = Math.round(40 + shade);
+        const g = Math.round(42 + shade);
+        const b = Math.round(37 + shade * 0.8);
+        tctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.35)`;
+        tctx.fillRect(gx + 1, gy + 1, slabW - 2, slabH - 2);
+
+        // Expansion joint seam
+        tctx.strokeStyle = 'rgba(12, 14, 13, 0.38)';
+        tctx.lineWidth = 1;
+        tctx.strokeRect(gx + 0.5, gy + 0.5, slabW, slabH);
+
+        // Occasional hairline concrete crack
+        if (rand() < 0.32) {
+          const sx = gx + 12 + rand() * (slabW - 24);
+          const sy = gy + 12 + rand() * (slabH - 24);
+          tctx.beginPath();
+          tctx.moveTo(sx, sy);
+          let cx = sx;
+          let cy = sy;
+          for (let k = 0; k < 3; k++) {
+            cx += (rand() - 0.5) * 24;
+            cy += (rand() - 0.5) * 24;
+            tctx.lineTo(cx, cy);
+          }
+          tctx.strokeStyle = 'rgba(14, 15, 13, 0.45)';
+          tctx.lineWidth = 0.8;
+          tctx.stroke();
+        }
+      }
+    }
+
+    // Subtle dusty soil / ash wind drifts
+    for (let i = 0; i < 24; i++) {
+      const dx = rand() * w;
+      const dy = rand() * h;
+      const rx = 26 + rand() * 55;
+      const ry = 12 + rand() * 28;
+      tctx.save();
+      tctx.translate(dx, dy);
+      tctx.rotate((rand() - 0.5) * 0.7);
+      tctx.fillStyle = rand() > 0.5 ? 'rgba(84, 77, 60, 0.08)' : 'rgba(18, 19, 17, 0.14)';
+      tctx.beginPath();
+      tctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      tctx.fill();
+      tctx.restore();
+    }
+
+    // Subtle armored vehicle tire tracks along convoy lane
+    const laneX = 85 + rand() * 190;
+    tctx.save();
+    tctx.strokeStyle = 'rgba(16, 17, 15, 0.22)';
+    tctx.lineWidth = 10;
+    tctx.setLineDash([4, 5]);
+    tctx.beginPath();
+    tctx.moveTo(laneX - 18, 0);
+    tctx.lineTo(laneX - 18 + (rand() - 0.5) * 26, h);
+    tctx.moveTo(laneX + 18, 0);
+    tctx.lineTo(laneX + 18 + (rand() - 0.5) * 26, h);
+    tctx.stroke();
+    tctx.restore();
+
+    // Fine dusty surface grit grain
+    for (let i = 0; i < 650; i++) {
+      const gx = rand() * w;
+      const gy = rand() * h;
+      const bright = rand() > 0.5;
+      tctx.fillStyle = bright ? 'rgba(175, 168, 148, 0.055)' : 'rgba(10, 11, 10, 0.12)';
+      tctx.fillRect(gx, gy, 1.2, 1.2);
+    }
+
+    // Tactical grid ticks & faded sector stencil
+    tctx.strokeStyle = 'rgba(145, 160, 138, 0.08)';
+    tctx.lineWidth = 0.8;
+    const gridStep = 65;
+    for (let gx = gridStep; gx < w; gx += gridStep) {
+      for (let gy = gridStep; gy < h; gy += gridStep) {
+        tctx.beginPath();
+        tctx.moveTo(gx - 4, gy);
+        tctx.lineTo(gx + 4, gy);
+        tctx.moveTo(gx, gy - 4);
+        tctx.lineTo(gx, gy + 4);
+        tctx.stroke();
+      }
+    }
+
+    // Faded LZ / Sector markings
+    tctx.save();
+    tctx.fillStyle = 'rgba(182, 166, 128, 0.09)';
+    tctx.font = '700 11px "JetBrains Mono", monospace';
+    tctx.fillText(`SEC-04 // GRID ${String(waveNum).padStart(2, '0')}N`, 18, h - 18);
+    tctx.strokeStyle = 'rgba(190, 164, 108, 0.08)';
+    tctx.lineWidth = 1.5;
+    tctx.strokeRect(w * 0.5 - 38, h - 172, 76, 76);
+    tctx.font = '700 16px "JetBrains Mono", monospace';
+    tctx.textAlign = 'center';
+    tctx.fillText('LZ-01', w * 0.5, h - 129);
+    tctx.restore();
+
+    // Perimeter dashed containment line
+    tctx.save();
+    tctx.strokeStyle = 'rgba(186, 148, 68, 0.18)';
+    tctx.lineWidth = 1;
+    tctx.setLineDash([8, 6]);
+    tctx.strokeRect(8.5, 48.5, w - 17, h - 58);
+    tctx.restore();
+
+    tctx.restore();
+  }
+
+  private generateObstacles(waveNum: number): void {
+    this.obstacles = [];
+    const isBoss = waveNum % 5 === 0;
+    const count = isBoss ? 4 : 5 + (waveNum % 2);
+
+    const playerSafeX = ARENA_W * 0.5;
+    const playerSafeY = ARENA_H - 135;
+
+    const specs: ObstacleKind[] = isBoss
+      ? ['barrier', 'sandbag', 'sandbag', 'crater']
+      : ['sandbag', 'barrier', 'sandbag', 'crater', 'barrier', 'crater'];
+
+    for (let i = 0; i < count; i++) {
+      const kind = specs[i % specs.length];
+      let placed = false;
+
+      for (let attempt = 0; attempt < 36 && !placed; attempt++) {
+        const vertical = kind !== 'crater' && Math.random() < 0.25;
+        const w = kind === 'crater' ? 60 : vertical ? 20 : kind === 'barrier' ? 66 : 58;
+        const h = kind === 'crater' ? 60 : vertical ? 56 : kind === 'barrier' ? 22 : 20;
+        const radius = kind === 'crater' ? 28 + Math.random() * 9 : Math.max(w, h) * 0.55;
+
+        const x = 52 + Math.random() * (ARENA_W - 104);
+        const y = 148 + Math.random() * (ARENA_H - 335);
+
+        // Keep clear of player spawn
+        if (distSq(x, y, playerSafeX, playerSafeY) < 88 * 88) continue;
+
+        // Keep clear of boss entry zone
+        if (y < 165 && Math.abs(x - ARENA_W * 0.5) < 75) continue;
+
+        // Keep spacing from existing obstacles
+        let overlap = false;
+        for (const other of this.obstacles) {
+          const minDist = radius + other.radius + 34;
+          if (distSq(x, y, other.x, other.y) < minDist * minDist) {
+            overlap = true;
+            break;
+          }
+        }
+        if (overlap) continue;
+
+        const maxHp =
+          kind === 'sandbag'
+            ? 140 + waveNum * 14
+            : kind === 'barrier'
+              ? 320 + waveNum * 28
+              : 99999;
+
+        this.obstacles.push({
+          id: this.nextEntityId++,
+          kind,
+          x,
+          y,
+          w,
+          h,
+          radius,
+          hp: maxHp,
+          maxHp,
+          destroyed: false,
+          hitFlash: 0,
+        });
+        placed = true;
+      }
+    }
+  }
+
+  private buildWaveSpawnQueue(waveNum: number): void {
+    const queue: SpawnOrder[] = [];
+    const isBoss = waveNum % 5 === 0;
+
+    if (isBoss) {
+      queue.push({ kind: 'boss', delay: 0.7 });
+      const escortCount = 4 + Math.min(8, Math.floor(waveNum * 0.6));
+      for (let i = 0; i < escortCount; i++) {
+        const kind: EnemyKind = i % 3 === 2 ? 'spitter' : 'swarmer';
+        queue.push({ kind, delay: 2.2 + i * 1.15 });
+      }
+    } else {
+      const total = Math.min(34, 7 + waveNum * 2 + Math.floor(waveNum * 0.65));
+      for (let i = 0; i < total; i++) {
+        let kind: EnemyKind = 'swarmer';
+        if (waveNum >= 3 && i > 1 && i % 5 === 0) {
+          kind = 'charger';
+        } else if ((waveNum === 1 && i === total - 2) || (waveNum >= 2 && i % 4 === 2)) {
+          kind = 'spitter';
+        } else if (waveNum >= 6 && Math.random() < 0.2) {
+          kind = Math.random() < 0.5 ? 'charger' : 'spitter';
+        }
+
+        // Staggered squad pacing
+        const baseInterval = Math.max(0.42, 1.05 - waveNum * 0.04);
+        const squadPause = i > 0 && i % 4 === 0 ? 1.0 : 0;
+        const delay = i === 0 ? 0.55 : baseInterval + Math.random() * 0.35 + squadPause;
+        queue.push({ kind, delay });
+      }
+    }
+
+    this.spawnQueue = queue;
+    this.waveEnemiesTotal = queue.length;
+    this.spawnTimer = queue.length > 0 ? queue[0].delay : 0;
+  }
+
+  private spawnEnemy(kind: EnemyKind, overrideX?: number, overrideY?: number): void {
+    const w = this.wave;
+    const hpScale = 1 + (w - 1) * 0.24 + Math.pow(Math.max(0, w - 1), 1.25) * 0.05;
+    const dmgScale = 1 + (w - 1) * 0.13;
+
+    let x = overrideX ?? 34 + Math.random() * (ARENA_W - 68);
+    let y = overrideY ?? 58;
+
+    if (overrideX === undefined || overrideY === undefined) {
+      if (kind === 'boss') {
+        x = ARENA_W * 0.5;
+        y = 78;
+      } else {
+        const laneRoll = Math.random();
+        if (laneRoll < 0.68) {
+          x = 30 + Math.random() * (ARENA_W - 60);
+          y = 56;
+        } else if (laneRoll < 0.84) {
+          x = 18;
+          y = 85 + Math.random() * 195;
+        } else {
+          x = ARENA_W - 18;
+          y = 85 + Math.random() * 195;
+        }
+      }
+    }
+
+    let radius = 11;
+    let maxHp = Math.round(44 * hpScale);
+    let speed = 82 + Math.min(28, w * 2.1);
+    let damage = Math.round(12 * dmgScale);
+    let xpValue = 12;
+    let creditValue = 5;
+
+    if (kind === 'spitter') {
+      radius = 14.5;
+      maxHp = Math.round(62 * hpScale);
+      speed = 56 + Math.min(16, w * 1.3);
+      damage = Math.round(15 * dmgScale);
+      xpValue = 18;
+      creditValue = 8;
+      if (!this.announcedSpitter) {
+        this.announcedSpitter = true;
+        this.triggerChatter(
+          'OVERLORD',
+          'Spitter acid artillery — displace from impact rings!',
+          'warning',
+          4.2
+        );
+      }
+    } else if (kind === 'charger') {
+      radius = 18;
+      maxHp = Math.round(135 * hpScale);
+      speed = 52 + Math.min(14, w * 1.1);
+      damage = Math.round(24 * dmgScale);
+      xpValue = 26;
+      creditValue = 13;
+      if (!this.announcedCharger) {
+        this.announcedCharger = true;
+        this.triggerChatter(
+          'VANGUARD-1',
+          'Heavy Charger — flank sides or punch through with AP!',
+          'warning',
+          4.4
+        );
+      }
+    } else if (kind === 'boss') {
+      radius = 34;
+      maxHp = Math.round(620 * hpScale);
+      speed = 46 + Math.min(12, w * 0.7);
+      damage = Math.round(28 * dmgScale);
+      xpValue = 95;
+      creditValue = 65;
+    }
+
+    const angle = Math.atan2(this.player.y - y, this.player.x - x);
+
+    this.enemies.push({
+      id: this.nextEntityId++,
+      kind,
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      radius,
+      angle,
+      hp: maxHp,
+      maxHp,
+      speed,
+      damage,
+      xpValue,
+      creditValue,
+      legPhase: Math.random() * Math.PI * 2,
+      hitFlash: 0,
+      attackCooldown: kind === 'boss' ? 1.8 : 0.9 + Math.random() * 0.7,
+      state: 'advance',
+      stateTimer: 0,
+      chargeDirX: 0,
+      chargeDirY: 1,
+      slowTimer: 0,
+      slowFactor: 1,
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnDps: 0,
+      bossPatternIdx: 0,
+      bossShotsLeft: 0,
+    });
+
+    this.spawnCues.push({
+      x: clamp(x, 14, ARENA_W - 14),
+      y: clamp(y, 54, ARENA_H - 14),
+      life: 0.9,
+      maxLife: 0.9,
+    });
+  }
+
+  private loop = (timestamp: number): void => {
+    if (this.destroyed) return;
+
+    const rawDt = (timestamp - this.lastTimestamp) / 1000;
+    this.lastTimestamp = timestamp;
+    const dt = clamp(rawDt, 0.001, 0.05);
+
+    const simPaused =
+      this.externalPaused || this.awaitingPerkChoice || this.awaitingNextWave || this.runOver;
+
+    if (!simPaused) {
+      if (this.hitStopTimer > 0) {
+        this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+        this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 18);
+      } else {
+        this.update(dt);
+      }
+    }
+
+    this.render();
+    this.rafId = requestAnimationFrame(this.loop);
+  };
+
+  private update(dt: number): void {
+    this.runTime += dt;
+
+    // Camera juice decay
+    this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 26);
+    this.damageVignette = Math.max(0, this.damageVignette - dt * 2.2);
+
+    // Chatter expiry
+    if (this.activeChatter && this.runTime >= this.chatterExpiry) {
+      this.activeChatter = null;
+      this.emitHudSnapshot();
+    }
+
+    // Obstacle hit flashes
+    for (const obs of this.obstacles) {
+      if (obs.hitFlash > 0) obs.hitFlash = Math.max(0, obs.hitFlash - dt);
+    }
+
+    // Spawn queue processing
+    if (this.spawnQueue.length > 0) {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0) {
+        const next = this.spawnQueue.shift()!;
+        this.spawnEnemy(next.kind);
+        if (this.spawnQueue.length > 0) {
+          this.spawnTimer = this.spawnQueue[0].delay;
+        }
+      }
+    }
+
+    this.updatePlayer(dt);
+    this.updateSupportSystems(dt);
+    this.updateEnemies(dt);
+    this.updateProjectiles(dt);
+    this.updateMortars(dt);
+    this.updateHazards(dt);
+    this.updatePickups(dt);
+    this.updateVisualEffects(dt);
+
+    // Handle queued run level-ups (e.g. from boss XP bursts)
+    if (this.runXp >= this.runXpToNext && !this.awaitingPerkChoice) {
+      this.gainRunXp(0);
+    }
+
+    // Check wave completion
+    if (
+      this.spawnQueue.length === 0 &&
+      this.enemies.length === 0 &&
+      !this.awaitingNextWave &&
+      !this.runOver
+    ) {
+      // Auto-magnetize all remaining shards and crates
+      for (const p of this.pickups) {
+        p.magnetized = true;
+      }
+
+      if (this.waveClearDelayTimer <= 0) {
+        this.waveClearDelayTimer = 1.05;
+        this.triggerChatter('OVERLORD', 'Sector clear. Consolidate and resupply.', 'info', 3.0);
+      } else {
+        this.waveClearDelayTimer -= dt;
+        if (this.waveClearDelayTimer <= 0 && !this.awaitingPerkChoice) {
+          this.completeWave();
+        }
+      }
+    }
+
+    this.hudEmitTimer -= dt;
+    if (this.hudEmitTimer <= 0) {
+      this.hudEmitTimer = 0.065;
+      this.emitHudSnapshot();
+    }
+  }
+
+  private updatePlayer(dt: number): void {
+    const p = this.player;
+    p.recoilOffset = Math.max(0, p.recoilOffset - dt * 28);
+    p.muzzleFlashTimer = Math.max(0, p.muzzleFlashTimer - dt);
+    p.hitFlashTimer = Math.max(0, p.hitFlashTimer - dt);
+    p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+    p.medkitPulseTimer = Math.max(0, p.medkitPulseTimer - dt);
+    p.fireCooldown = Math.max(0, p.fireCooldown - dt);
+
+    // Combine touch joystick + keyboard vector
+    let ix = (this.joystick.active ? this.joystick.dx : 0) + this.keyVec.dx;
+    let iy = (this.joystick.active ? this.joystick.dy : 0) + this.keyVec.dy;
+    const mag = Math.hypot(ix, iy);
+    if (mag > 1) {
+      ix /= mag;
+      iy /= mag;
+    }
+
+    const inputMag = Math.min(1, mag);
+    p.isMoving = inputMag > 0.14;
+
+    if (p.isMoving) {
+      const reloadSlow = p.reloading ? 0.84 : 1.0;
+      const moveSpeed = this.stats.moveSpeed * reloadSlow * inputMag;
+      const dirX = ix / Math.max(0.0001, mag);
+      const dirY = iy / Math.max(0.0001, mag);
+
+      p.vx = dirX * moveSpeed;
+      p.vy = dirY * moveSpeed;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.stridePhase += dt * 13 * inputMag;
+
+      // Cancel mid-burst immediately when dodging
+      p.burstRemaining = 0;
+
+      // Face movement direction smoothly
+      const moveAngle = Math.atan2(dirY, dirX);
+      p.angle = lerpAngle(p.angle, moveAngle, dt * 12);
+
+      // Subtle boot dust
+      p.stepDustTimer -= dt;
+      if (p.stepDustTimer <= 0) {
+        p.stepDustTimer = 0.14;
+        this.particles.push({
+          x: p.x - dirX * 8 + (Math.random() - 0.5) * 6,
+          y: p.y - dirY * 8 + (Math.random() - 0.5) * 6,
+          vx: -dirX * 14 + (Math.random() - 0.5) * 14,
+          vy: -dirY * 14 + (Math.random() - 0.5) * 14,
+          size: 2.5 + Math.random() * 2,
+          color: '#7a7362',
+          alpha: 0.34,
+          life: 0.34,
+          maxLife: 0.34,
+          drag: 3.5,
+        });
+      }
+    } else {
+      p.vx = 0;
+      p.vy = 0;
+    }
+
+    // Resolve obstacle collisions (sandbags & concrete barriers)
+    for (const obs of this.obstacles) {
+      if (obs.destroyed || obs.kind === 'crater') continue;
+      const res = resolveCircleRect(p.x, p.y, p.radius, obs.x, obs.y, obs.w, obs.h);
+      if (res.hit) {
+        p.x = res.x;
+        p.y = res.y;
+      }
+    }
+
+    // Clamp to tactical perimeter
+    p.x = clamp(p.x, 18, ARENA_W - 18);
+    p.y = clamp(p.y, 58, ARENA_H - 22);
+
+    // Reload timer runs even while moving
+    if (p.reloading) {
+      p.reloadTimer += dt;
+      if (p.reloadTimer >= this.stats.reloadTime) {
+        p.reloading = false;
+        p.reloadTimer = 0;
+        p.ammo = this.stats.magSize;
+        soundEngine.playReloadComplete();
+        this.emitHudSnapshot();
+      }
+    }
+
+    // Target acquisition & stop-to-fire logic
+    const target = this.acquireTarget();
+    p.lockedTargetId = target ? target.id : null;
+
+    if (!p.isMoving && target) {
+      const targetAngle = Math.atan2(target.y - p.y, target.x - p.x);
+      p.angle = lerpAngle(p.angle, targetAngle, dt * 16);
+
+      const angleDiff = Math.abs(normalizeAngle(targetAngle - p.angle));
+
+      if (!p.reloading && angleDiff < 0.34) {
+        if (p.burstRemaining > 0) {
+          p.burstTimer -= dt;
+          if (p.burstTimer <= 0) {
+            this.fireOperatorShot();
+            p.burstRemaining -= 1;
+            if (p.burstRemaining > 0 && p.ammo > 0) {
+              p.burstTimer = this.stats.burstInterval;
+            } else {
+              p.burstRemaining = 0;
+              p.fireCooldown = 1 / this.stats.fireRate;
+            }
+          }
+        } else if (p.fireCooldown <= 0) {
+          if (p.ammo <= 0) {
+            this.startReload();
+          } else {
+            p.burstRemaining = Math.min(this.stats.burstCount, p.ammo);
+            this.fireOperatorShot();
+            p.burstRemaining -= 1;
+            if (p.burstRemaining > 0 && p.ammo > 0) {
+              p.burstTimer = this.stats.burstInterval;
+            } else {
+              p.burstRemaining = 0;
+              p.fireCooldown = 1 / this.stats.fireRate;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private startReload(): void {
+    if (this.player.reloading) return;
+    this.player.reloading = true;
+    this.player.reloadTimer = 0;
+    this.player.burstRemaining = 0;
+    soundEngine.playReloadStart();
+    if (this.runTime - this.lastReloadChatterAt > 11) {
+      this.lastReloadChatterAt = this.runTime;
+      this.triggerChatter('VANGUARD-1', 'Mag empty — reloading!', 'info', 2.0);
+    }
+    this.emitHudSnapshot();
+  }
+
+  private hasBarrierLineOfSight(x1: number, y1: number, x2: number, y2: number): boolean {
+    for (const obs of this.obstacles) {
+      if (obs.destroyed || obs.kind !== 'barrier') continue;
+      if (segmentIntersectsRect(x1, y1, x2, y2, obs.x, obs.y, obs.w, obs.h) !== null) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private acquireTarget(): Enemy | null {
+    const p = this.player;
+    const rangeSq = this.stats.range * this.stats.range;
+    let bestVisible: Enemy | null = null;
+    let bestVisibleScore = Infinity;
+    let bestFallback: Enemy | null = null;
+    let bestFallbackDist = Infinity;
+
+    for (const e of this.enemies) {
+      const d2 = distSq(p.x, p.y, e.x, e.y);
+      if (d2 > rangeSq) continue;
+
+      const d = Math.sqrt(d2);
+      if (d < bestFallbackDist) {
+        bestFallbackDist = d;
+        bestFallback = e;
+      }
+
+      if (this.hasBarrierLineOfSight(p.x, p.y, e.x, e.y)) {
+        // Slight priority weighting to immediate threats (charging chargers / close swarmers)
+        let weight = d;
+        if (e.state === 'charging') weight *= 0.78;
+        else if (e.kind === 'spitter') weight *= 0.92;
+
+        if (weight < bestVisibleScore) {
+          bestVisibleScore = weight;
+          bestVisible = e;
+        }
+      }
+    }
+
+    return bestVisible ?? bestFallback;
+  }
+
+  private fireOperatorShot(): void {
+    const p = this.player;
+    if (p.ammo <= 0) {
+      this.startReload();
+      return;
+    }
+
+    p.ammo -= 1;
+    p.recoilOffset = this.stats.weaponKind === 'shotgun' ? 6.5 : this.stats.weaponKind === 'railgun' ? 7.5 : 3.6;
+    p.muzzleFlashTimer = this.stats.weaponKind === 'shotgun' ? 0.07 : 0.048;
+
+    const cos = Math.cos(p.angle);
+    const sin = Math.sin(p.angle);
+    const muzzleDist = this.stats.weaponKind === 'railgun' ? 21 : 17;
+    const muzzleX = p.x + cos * muzzleDist;
+    const muzzleY = p.y + sin * muzzleDist;
+
+    // Braced cover mechanic: if operator is right behind a sandbag (< 42px), shots clear that sandbag cleanly
+    let bracedSandbagId: number | null = null;
+    for (const obs of this.obstacles) {
+      if (obs.destroyed || obs.kind !== 'sandbag') continue;
+      if (distSq(p.x, p.y, obs.x, obs.y) < 42 * 42) {
+        bracedSandbagId = obs.id;
+        break;
+      }
+    }
+
+    const ricochetStacks = this.perks.stacks.hp_ricochet ?? 0;
+    const incendiaryStacks = this.perks.stacks.incendiary_tracers ?? 0;
+    const pellets = this.stats.pellets;
+
+    for (let i = 0; i < pellets; i++) {
+      const spreadOffset =
+        pellets > 1
+          ? ((i / (pellets - 1)) - 0.5) * this.stats.spreadRad + (Math.random() - 0.5) * 0.05
+          : (Math.random() - 0.5) * this.stats.spreadRad;
+      const shotAngle = p.angle + spreadOffset;
+      const speed = this.stats.projectileSpeed * (pellets > 1 ? 0.92 + Math.random() * 0.16 : 1);
+
+      this.projectiles.push({
+        id: this.nextEntityId++,
+        fromPlayer: true,
+        x: muzzleX,
+        y: muzzleY,
+        prevX: muzzleX,
+        prevY: muzzleY,
+        vx: Math.cos(shotAngle) * speed,
+        vy: Math.sin(shotAngle) * speed,
+        damage: this.stats.damage,
+        armorPen: this.stats.armorPen,
+        critChance: this.stats.critChance,
+        critMult: this.stats.critMultiplier,
+        radius: this.stats.weaponKind === 'railgun' ? 3.2 : 2.3,
+        life: 0,
+        maxLife: this.stats.range / speed + 0.08,
+        weaponKind: this.stats.weaponKind,
+        pierceLeft: this.stats.weaponKind === 'railgun' ? 2 : 0,
+        bouncesLeft: ricochetStacks,
+        hitIds: new Set<number>(),
+        incendiaryStacks,
+        ignoreSandbagId: bracedSandbagId,
+      });
+    }
+
+    // Muzzle smoke puff
+    this.particles.push({
+      x: muzzleX,
+      y: muzzleY,
+      vx: cos * 40 + (Math.random() - 0.5) * 20,
+      vy: sin * 40 + (Math.random() - 0.5) * 20,
+      size: this.stats.weaponKind === 'shotgun' ? 6 : 3.8,
+      color: '#a3a094',
+      alpha: 0.36,
+      life: 0.22,
+      maxLife: 0.22,
+      drag: 4,
+    });
+
+    // Brass shell casing ejection to operator's right (+90 deg)
+    if (this.stats.weaponKind !== 'railgun') {
+      const rightAngle = p.angle + Math.PI * 0.5 + (Math.random() - 0.5) * 0.4;
+      const ejectSpeed = 48 + Math.random() * 34;
+      this.shells.push({
+        x: p.x + cos * 5,
+        y: p.y + sin * 5,
+        vx: Math.cos(rightAngle) * ejectSpeed,
+        vy: Math.sin(rightAngle) * ejectSpeed,
+        z: 9,
+        vz: 42 + Math.random() * 20,
+        angle: Math.random() * Math.PI * 2,
+        vAngle: (Math.random() - 0.5) * 24,
+        life: 6.5,
+        maxLife: 6.5,
+        settled: false,
+      });
+      if (this.shells.length > 60) {
+        this.shells.shift();
+      }
+    }
+
+    // Weapon audio & camera punch
+    if (this.stats.weaponKind === 'shotgun') {
+      soundEngine.playShotgunBlast();
+      this.addShake(4.2);
+    } else if (this.stats.weaponKind === 'railgun') {
+      soundEngine.playRailgunCrack();
+      this.addShake(5.5);
+    } else {
+      soundEngine.playRifleShot();
+      this.addShake(1.1);
+    }
+
+    if (p.ammo <= 0) {
+      this.startReload();
+    }
+  }
+
+  private updateSupportSystems(dt: number): void {
+    const p = this.player;
+
+    // 1. Equipped MQ-9X Recon Drone (hovering flank quad-rotor, fires even while moving)
+    const droneTier = this.stats.droneTier;
+    if (droneTier !== 0) {
+      const d = this.reconDrone;
+      d.rotorPhase += dt * 32;
+      const desiredX = p.x + Math.cos(p.angle + 1.15) * 32;
+      const desiredY = p.y + Math.sin(p.angle + 1.15) * 32;
+      d.x += (desiredX - d.x) * Math.min(1, dt * 6.5);
+      d.y += (desiredY - d.y) * Math.min(1, dt * 6.5);
+
+      const target = this.findNearestEnemy(d.x, d.y, 245);
+      if (target) {
+        d.angle = lerpAngle(d.angle, Math.atan2(target.y - d.y, target.x - d.x), dt * 14);
+        d.fireCooldown -= dt;
+        if (d.burstLeft > 0) {
+          d.burstTimer -= dt;
+          if (d.burstTimer <= 0) {
+            this.fireDroneShot(d.x, d.y, d.angle, Math.round(12 * TIER_STYLES[droneTier].statMult), 0.2);
+            d.burstLeft -= 1;
+            d.burstTimer = 0.085;
+          }
+        } else if (d.fireCooldown <= 0) {
+          d.burstLeft = 2;
+          d.burstTimer = 0;
+          d.fireCooldown = Math.max(0.45, 0.92 - droneTier * 0.08);
+        }
+      } else {
+        d.angle = lerpAngle(d.angle, p.angle, dt * 5);
+      }
+    }
+
+    // 2. Orbital Recon Drone Perk (1..3 orbiting tactical gun drones)
+    const orbitalStacks = this.perks.stacks.orbital_drone ?? 0;
+    if (orbitalStacks > 0) {
+      this.orbitalAngle += dt * 1.9;
+      for (let i = 0; i < orbitalStacks; i++) {
+        const theta = this.orbitalAngle + (i * Math.PI * 2) / orbitalStacks;
+        const ox = p.x + Math.cos(theta) * 44;
+        const oy = p.y + Math.sin(theta) * 44;
+
+        this.orbitalFireTimers[i] = (this.orbitalFireTimers[i] ?? 0.4) - dt;
+        if (this.orbitalFireTimers[i] <= 0) {
+          const target = this.findNearestEnemy(ox, oy, 220);
+          if (target) {
+            const ang = Math.atan2(target.y - oy, target.x - ox);
+            const dmg = Math.max(10, Math.round(this.stats.damage * 0.58));
+            this.fireDroneShot(ox, oy, ang, dmg, this.stats.armorPen * 0.6);
+            this.orbitalFireTimers[i] = 0.52;
+          } else {
+            this.orbitalFireTimers[i] = 0.15;
+          }
+        }
+      }
+    }
+
+    // 3. Cryo Grenade Launcher Perk
+    const cryoStacks = this.perks.stacks.cryo_grenade ?? 0;
+    if (cryoStacks > 0 && this.enemies.length > 0) {
+      p.cryoTimer -= dt;
+      if (p.cryoTimer <= 0) {
+        const target = this.findNearestEnemy(p.x, p.y, 330);
+        if (target) {
+          const cooldown = Math.max(2.1, 4.5 - (cryoStacks - 1) * 0.75);
+          p.cryoTimer = cooldown;
+          this.mortars.push({
+            kind: 'cryo',
+            startX: p.x,
+            startY: p.y,
+            targetX: clamp(target.x + target.vx * 0.35, 30, ARENA_W - 30),
+            targetY: clamp(target.y + target.vy * 0.35, 65, ARENA_H - 35),
+            elapsed: 0,
+            duration: 0.62,
+            blastRadius: 58 + cryoStacks * 10,
+            damage: Math.round((24 + this.wave * 6) * (1 + (cryoStacks - 1) * 0.45)),
+            slowFactor: Math.max(0.28, 0.52 - (cryoStacks - 1) * 0.11),
+          });
+          soundEngine.playReloadStart();
+        } else {
+          p.cryoTimer = 0.4;
+        }
+      }
+    }
+  }
+
+  private fireDroneShot(x: number, y: number, angle: number, damage: number, armorPen: number): void {
+    const speed = 720;
+    const spread = (Math.random() - 0.5) * 0.06;
+    const a = angle + spread;
+    this.projectiles.push({
+      id: this.nextEntityId++,
+      fromPlayer: true,
+      x: x + Math.cos(a) * 8,
+      y: y + Math.sin(a) * 8,
+      prevX: x,
+      prevY: y,
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed,
+      damage,
+      armorPen,
+      critChance: this.stats.critChance * 0.5,
+      critMult: 1.5,
+      radius: 2.0,
+      life: 0,
+      maxLife: 0.42,
+      weaponKind: 'drone',
+      pierceLeft: 0,
+      bouncesLeft: 0,
+      hitIds: new Set<number>(),
+      incendiaryStacks: 0,
+      ignoreSandbagId: null,
+    });
+  }
+
+  private findNearestEnemy(x: number, y: number, maxRange: number, excludeIds?: Set<number>): Enemy | null {
+    let best: Enemy | null = null;
+    let bestD2 = maxRange * maxRange;
+    for (const e of this.enemies) {
+      if (excludeIds?.has(e.id)) continue;
+      const d2 = distSq(x, y, e.x, e.y);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private updateEnemies(dt: number): void {
+    const p = this.player;
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      e.hitFlash = Math.max(0, e.hitFlash - dt);
+      e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+
+      // Cryo slow decay
+      if (e.slowTimer > 0) {
+        e.slowTimer -= dt;
+        if (e.slowTimer <= 0) {
+          e.slowFactor = 1;
+        }
+      }
+
+      // Thermite burn DoT
+      if (e.burnTimer > 0) {
+        e.burnTimer -= dt;
+        e.burnTickTimer -= dt;
+        if (e.burnTickTimer <= 0) {
+          e.burnTickTimer = 0.48;
+          const burnDmg = Math.max(3, Math.round(e.burnDps));
+          e.hp -= burnDmg;
+          e.hitFlash = 0.06;
+          this.spawnFloatingText(e.x + (Math.random() - 0.5) * 10, e.y - e.radius, `${burnDmg}`, '#d96e38', 10);
+          this.particles.push({
+            x: e.x + (Math.random() - 0.5) * e.radius,
+            y: e.y + (Math.random() - 0.5) * e.radius,
+            vx: (Math.random() - 0.5) * 20,
+            vy: -24 - Math.random() * 18,
+            size: 2.6,
+            color: '#d96e38',
+            alpha: 0.8,
+            life: 0.3,
+            maxLife: 0.3,
+            drag: 2,
+          });
+          if (e.hp <= 0) {
+            this.killEnemy(i, false);
+            continue;
+          }
+        }
+      }
+
+      // Crater terrain slow check
+      let terrainSlow = 1.0;
+      for (const obs of this.obstacles) {
+        if (obs.kind === 'crater' && distSq(e.x, e.y, obs.x, obs.y) < obs.radius * obs.radius) {
+          terrainSlow = 0.66;
+          break;
+        }
+      }
+
+      const effSpeed = e.speed * e.slowFactor * terrainSlow;
+      const dx = p.x - e.x;
+      const dy = p.y - e.y;
+      const dist = Math.max(0.001, Math.hypot(dx, dy));
+      const dirX = dx / dist;
+      const dirY = dy / dist;
+
+      if (e.state === 'stunned') {
+        e.stateTimer -= dt;
+        e.vx *= 0.85;
+        e.vy *= 0.85;
+        if (e.stateTimer <= 0) {
+          e.state = 'advance';
+        }
+      } else if (e.kind === 'swarmer') {
+        if (e.state === 'lunge') {
+          e.stateTimer -= dt;
+          e.vx = e.chargeDirX * effSpeed * 2.15;
+          e.vy = e.chargeDirY * effSpeed * 2.15;
+          if (e.stateTimer <= 0) {
+            e.state = 'advance';
+            e.attackCooldown = 0.85;
+          }
+        } else {
+          e.angle = lerpAngle(e.angle, Math.atan2(dy, dx), dt * 9);
+          e.vx = dirX * effSpeed;
+          e.vy = dirY * effSpeed;
+          if (dist < 48 && e.attackCooldown <= 0) {
+            e.state = 'lunge';
+            e.stateTimer = 0.22;
+            e.chargeDirX = dirX;
+            e.chargeDirY = dirY;
+          }
+        }
+      } else if (e.kind === 'spitter') {
+        e.angle = lerpAngle(e.angle, Math.atan2(dy, dx), dt * 6);
+        if (e.state === 'spit_windup') {
+          e.vx = 0;
+          e.vy = 0;
+          e.stateTimer -= dt;
+          if (e.stateTimer <= 0) {
+            // Launch telegraphed acid globule
+            const leadX = clamp(p.x + p.vx * 0.42 + (Math.random() - 0.5) * 20, 26, ARENA_W - 26);
+            const leadY = clamp(p.y + p.vy * 0.42 + (Math.random() - 0.5) * 20, 62, ARENA_H - 26);
+            this.mortars.push({
+              kind: 'acid',
+              startX: e.x,
+              startY: e.y,
+              targetX: leadX,
+              targetY: leadY,
+              elapsed: 0,
+              duration: 1.05,
+              blastRadius: 30,
+              damage: e.damage,
+              slowFactor: 1,
+            });
+            e.state = 'advance';
+            e.attackCooldown = 2.7 + Math.random() * 0.7;
+          }
+        } else if (dist > 225) {
+          e.vx = dirX * effSpeed;
+          e.vy = dirY * effSpeed;
+        } else if (dist < 120) {
+          // Keep artillery spacing
+          e.vx = -dirX * effSpeed * 0.65;
+          e.vy = -dirY * effSpeed * 0.65;
+        } else {
+          // Strafe slightly and prepare acid mortar
+          e.vx = -dirY * effSpeed * 0.35;
+          e.vy = dirX * effSpeed * 0.35;
+          if (e.attackCooldown <= 0) {
+            e.state = 'spit_windup';
+            e.stateTimer = 0.45;
+          }
+        }
+      } else if (e.kind === 'charger') {
+        if (e.state === 'charge_telegraph') {
+          e.vx = 0;
+          e.vy = 0;
+          e.stateTimer -= dt;
+          // Track gently during early telegraph, lock in last 0.25s
+          if (e.stateTimer > 0.25) {
+            e.chargeDirX = dirX;
+            e.chargeDirY = dirY;
+            e.angle = Math.atan2(dirY, dirX);
+          }
+          if (e.stateTimer <= 0) {
+            e.state = 'charging';
+            e.stateTimer = 0.62;
+          }
+        } else if (e.state === 'charging') {
+          const rushSpeed = 320 * e.slowFactor;
+          e.vx = e.chargeDirX * rushSpeed;
+          e.vy = e.chargeDirY * rushSpeed;
+          e.stateTimer -= dt;
+          if (e.stateTimer <= 0) {
+            e.state = 'advance';
+            e.attackCooldown = 2.6;
+          }
+        } else {
+          e.angle = lerpAngle(e.angle, Math.atan2(dy, dx), dt * 4.5);
+          e.vx = dirX * effSpeed;
+          e.vy = dirY * effSpeed;
+          if (dist < 225 && dist > 62 && e.attackCooldown <= 0) {
+            e.state = 'charge_telegraph';
+            e.stateTimer = 0.75;
+            e.chargeDirX = dirX;
+            e.chargeDirY = dirY;
+            e.angle = Math.atan2(dirY, dirX);
+          }
+        }
+      } else if (e.kind === 'boss') {
+        this.updateBossAI(e, dt, dx, dy, dist, dirX, dirY, effSpeed);
+      }
+
+      // Move enemy
+      e.x += e.vx * dt;
+      e.y += e.vy * dt;
+      const actualSpeed = Math.hypot(e.vx, e.vy);
+      e.legPhase += dt * (4 + actualSpeed * 0.14);
+
+      // Soft separation between enemies
+      for (let j = i - 1; j >= 0; j--) {
+        const other = this.enemies[j];
+        const sdx = e.x - other.x;
+        const sdy = e.y - other.y;
+        const minSep = e.radius + other.radius + 1;
+        const d2 = sdx * sdx + sdy * sdy;
+        if (d2 > 0.01 && d2 < minSep * minSep) {
+          const d = Math.sqrt(d2);
+          const push = (minSep - d) * 0.45;
+          const nx = sdx / d;
+          const ny = sdy / d;
+          if (e.kind !== 'boss') {
+            e.x += nx * push;
+            e.y += ny * push;
+          }
+          if (other.kind !== 'boss') {
+            other.x -= nx * push;
+            other.y -= ny * push;
+          }
+        }
+      }
+
+      // Obstacle collisions for enemies
+      for (const obs of this.obstacles) {
+        if (obs.destroyed || obs.kind === 'crater') continue;
+        const res = resolveCircleRect(e.x, e.y, e.radius, obs.x, obs.y, obs.w, obs.h);
+        if (res.hit) {
+          e.x = res.x;
+          e.y = res.y;
+
+          if (e.state === 'charging') {
+            // Heavy ram into cover!
+            this.damageObstacle(obs, e.kind === 'boss' ? 140 : 75);
+            this.addShake(4.8);
+            soundEngine.playEnemyHit(true);
+            if (e.kind === 'charger') {
+              e.state = 'stunned';
+              e.stateTimer = 0.85;
+              this.spawnFloatingText(e.x, e.y - e.radius - 6, 'STUNNED', '#cf9c3e', 10);
+            }
+          } else if (e.kind === 'swarmer' && obs.kind === 'sandbag') {
+            // Swarmers slowly gnaw sandbags if pressed against them
+            this.damageObstacle(obs, 14 * dt);
+          }
+        }
+      }
+
+      // Arena clamping
+      e.x = clamp(e.x, e.radius + 8, ARENA_W - e.radius - 8);
+      e.y = clamp(e.y, 52 + e.radius * 0.5, ARENA_H - e.radius - 10);
+
+      // Melee collision with operator
+      const hitDist = e.radius + p.radius - 2;
+      if (distSq(e.x, e.y, p.x, p.y) < hitDist * hitDist) {
+        if (p.invulnTimer <= 0) {
+          const dmg = e.state === 'charging' ? Math.round(e.damage * 1.25) : e.damage;
+          this.damagePlayer(dmg);
+          // Knockback push away from bug
+          const kDist = Math.max(0.01, Math.hypot(p.x - e.x, p.y - e.y));
+          p.x = clamp(p.x + ((p.x - e.x) / kDist) * 14, 18, ARENA_W - 18);
+          p.y = clamp(p.y + ((p.y - e.y) / kDist) * 14, 58, ARENA_H - 22);
+        }
+      }
+    }
+  }
+
+  private updateBossAI(
+    e: Enemy,
+    dt: number,
+    dx: number,
+    dy: number,
+    dist: number,
+    dirX: number,
+    dirY: number,
+    effSpeed: number
+  ): void {
+    const p = this.player;
+
+    if (e.state === 'boss_barrage') {
+      e.vx = 0;
+      e.vy = 0;
+      e.angle = lerpAngle(e.angle, Math.atan2(dy, dx), dt * 4);
+      e.stateTimer -= dt;
+      if (e.stateTimer <= 0) {
+        // Launch an acid mortar ring near player
+        const spreadAngle = Math.random() * Math.PI * 2;
+        const spreadRad = e.bossShotsLeft === 1 ? 14 : 28 + Math.random() * 44;
+        const tx = clamp(p.x + Math.cos(spreadAngle) * spreadRad, 32, ARENA_W - 32);
+        const ty = clamp(p.y + Math.sin(spreadAngle) * spreadRad, 75, ARENA_H - 34);
+        this.mortars.push({
+          kind: 'acid',
+          startX: e.x,
+          startY: e.y,
+          targetX: tx,
+          targetY: ty,
+          elapsed: 0,
+          duration: 1.15,
+          blastRadius: 34,
+          damage: Math.round(e.damage * 0.85),
+          slowFactor: 1,
+        });
+        e.bossShotsLeft -= 1;
+        if (e.bossShotsLeft <= 0) {
+          e.state = 'advance';
+          e.attackCooldown = 2.4;
+        } else {
+          e.stateTimer = 0.28;
+        }
+      }
+    } else if (e.state === 'charge_telegraph') {
+      e.vx = 0;
+      e.vy = 0;
+      e.stateTimer -= dt;
+      if (e.stateTimer > 0.3) {
+        e.chargeDirX = dirX;
+        e.chargeDirY = dirY;
+        e.angle = Math.atan2(dirY, dirX);
+      }
+      if (e.stateTimer <= 0) {
+        e.state = 'charging';
+        e.stateTimer = 0.68;
+      }
+    } else if (e.state === 'charging') {
+      const rush = 245 * e.slowFactor;
+      e.vx = e.chargeDirX * rush;
+      e.vy = e.chargeDirY * rush;
+      e.stateTimer -= dt;
+      if (e.stateTimer <= 0) {
+        // Boss Ground Slam shockwave!
+        this.addShake(7.5);
+        soundEngine.playEnemyDeath(false);
+        this.shockwaves.push({
+          x: e.x,
+          y: e.y,
+          radius: 16,
+          maxRadius: 96,
+          color: '#cf9c3e',
+          life: 0.36,
+          maxLife: 0.36,
+          lineWidth: 3,
+        });
+        if (distSq(e.x, e.y, p.x, p.y) < 92 * 92 && p.invulnTimer <= 0) {
+          this.damagePlayer(Math.round(e.damage * 1.15));
+        }
+        e.state = 'advance';
+        e.attackCooldown = 2.6;
+      }
+    } else if (e.state === 'boss_spawn') {
+      e.vx = 0;
+      e.vy = 0;
+      e.stateTimer -= dt;
+      if (e.stateTimer <= 0) {
+        const spawnCount = this.enemies.length < 10 ? 3 : 1;
+        for (let k = 0; k < spawnCount; k++) {
+          const a = e.angle + Math.PI + (k - 1) * 0.7;
+          const sx = clamp(e.x + Math.cos(a) * 38, 26, ARENA_W - 26);
+          const sy = clamp(e.y + Math.sin(a) * 38, 65, ARENA_H - 26);
+          this.spawnEnemy('swarmer', sx, sy);
+        }
+        soundEngine.playAcidSplash();
+        e.state = 'advance';
+        e.attackCooldown = 2.8;
+      }
+    } else {
+      e.angle = lerpAngle(e.angle, Math.atan2(dy, dx), dt * 3.0);
+      // Boss lumbers slowly toward player
+      e.vx = dirX * effSpeed;
+      e.vy = dirY * effSpeed;
+
+      if (e.attackCooldown <= 0) {
+        const pattern = e.bossPatternIdx % 3;
+        e.bossPatternIdx += 1;
+
+        if (pattern === 0) {
+          // Acid Barrage
+          e.state = 'boss_barrage';
+          e.bossShotsLeft = 3 + Math.min(2, Math.floor(this.wave / 10));
+          e.stateTimer = 0.25;
+        } else if (pattern === 1 && dist < 340) {
+          // Charge Slam
+          e.state = 'charge_telegraph';
+          e.stateTimer = 0.88;
+          e.chargeDirX = dirX;
+          e.chargeDirY = dirY;
+          e.angle = Math.atan2(dirY, dirX);
+        } else {
+          // Swarmer Egg Spawn
+          e.state = 'boss_spawn';
+          e.stateTimer = 0.7;
+        }
+      }
+    }
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const proj = this.projectiles[i];
+      proj.prevX = proj.x;
+      proj.prevY = proj.y;
+      proj.x += proj.vx * dt;
+      proj.y += proj.vy * dt;
+      proj.life += dt;
+
+      if (
+        proj.life >= proj.maxLife ||
+        proj.x < -10 ||
+        proj.x > ARENA_W + 10 ||
+        proj.y < 30 ||
+        proj.y > ARENA_H + 10
+      ) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      // Check obstacle impact (Jersey barriers block all; sandbags chip unless braced-ignored)
+      let hitCover = false;
+      for (const obs of this.obstacles) {
+        if (obs.destroyed || obs.kind === 'crater') continue;
+        if (obs.kind === 'sandbag' && proj.ignoreSandbagId === obs.id) continue;
+
+        const tHit = segmentIntersectsRect(
+          proj.prevX,
+          proj.prevY,
+          proj.x,
+          proj.y,
+          obs.x,
+          obs.y,
+          obs.w,
+          obs.h
+        );
+        if (tHit !== null) {
+          const hx = proj.prevX + (proj.x - proj.prevX) * tHit;
+          const hy = proj.prevY + (proj.y - proj.prevY) * tHit;
+          this.damageObstacle(obs, proj.damage * 0.45);
+          this.spawnSparks(hx, hy, obs.kind === 'barrier' ? '#c8c4b8' : '#a89668', 4);
+          hitCover = true;
+          break;
+        }
+      }
+
+      if (hitCover) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      // Check enemy hit
+      if (proj.fromPlayer) {
+        let consumed = false;
+
+        for (let j = this.enemies.length - 1; j >= 0; j--) {
+          const e = this.enemies[j];
+          if (proj.hitIds.has(e.id)) continue;
+
+          const hitR = e.radius + proj.radius;
+          if (distSq(proj.x, proj.y, e.x, e.y) <= hitR * hitR) {
+            proj.hitIds.add(e.id);
+            this.resolveBulletEnemyHit(proj, e, j);
+
+            if (proj.pierceLeft > 0) {
+              proj.pierceLeft -= 1;
+              proj.damage = Math.round(proj.damage * 0.85);
+            } else if (proj.bouncesLeft > 0) {
+              // Hollow-Point Ricochet perk
+              const nextTarget = this.findNearestEnemy(e.x, e.y, 125, proj.hitIds);
+              if (nextTarget) {
+                proj.bouncesLeft -= 1;
+                proj.damage = Math.max(4, Math.round(proj.damage * 0.65));
+                const speed = Math.hypot(proj.vx, proj.vy);
+                const ang = Math.atan2(nextTarget.y - e.y, nextTarget.x - e.x);
+                proj.x = e.x;
+                proj.y = e.y;
+                proj.vx = Math.cos(ang) * speed;
+                proj.vy = Math.sin(ang) * speed;
+                proj.life = Math.min(proj.life, proj.maxLife - 0.25);
+              } else {
+                consumed = true;
+              }
+            } else {
+              consumed = true;
+            }
+            break;
+          }
+        }
+
+        if (consumed) {
+          this.projectiles.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  private resolveBulletEnemyHit(proj: Projectile, e: Enemy, enemyIndex: number): void {
+    const bulletSpeed = Math.max(0.01, Math.hypot(proj.vx, proj.vy));
+    // Direction from enemy toward incoming bullet source
+    const incomingX = -proj.vx / bulletSpeed;
+    const incomingY = -proj.vy / bulletSpeed;
+    const facingX = Math.cos(e.angle);
+    const facingY = Math.sin(e.angle);
+    const frontDot = incomingX * facingX + incomingY * facingY;
+
+    let finalDamage = proj.damage;
+    let isArmoredDeflect = false;
+    let isArmorPen = false;
+    let isWeakpoint = false;
+
+    // Armored Charger frontal shield check (±55° => cos(55°) ≈ 0.5736)
+    if (e.kind === 'charger' && frontDot > 0.5736) {
+      const armorMitigation = 0.78 * (1 - proj.armorPen);
+      finalDamage = Math.max(2, Math.round(finalDamage * (1 - armorMitigation)));
+      if (proj.armorPen < 0.5) {
+        isArmoredDeflect = true;
+      } else {
+        isArmorPen = true;
+      }
+    }
+
+    // Brood Mother dorsal/rear weak point check (1.75x damage)
+    if (e.kind === 'boss') {
+      const wpX = e.x - facingX * (e.radius * 0.52);
+      const wpY = e.y - facingY * (e.radius * 0.52);
+      const hitRearSac = distSq(proj.x, proj.y, wpX, wpY) < 19 * 19;
+      if (hitRearSac || frontDot < -0.25) {
+        finalDamage = Math.round(finalDamage * 1.75);
+        isWeakpoint = true;
+      }
+    }
+
+    // Critical hit roll (skipped on heavy armor deflect)
+    const isCrit = !isArmoredDeflect && Math.random() < proj.critChance;
+    if (isCrit) {
+      finalDamage = Math.round(finalDamage * proj.critMult);
+    }
+
+    e.hp -= finalDamage;
+    e.hitFlash = 0.085;
+
+    // Shotgun stagger knockback on smaller bugs
+    if (proj.weaponKind === 'shotgun' && e.kind !== 'boss') {
+      const push = e.kind === 'charger' ? 2.5 : 7.5;
+      e.x += (proj.vx / bulletSpeed) * push;
+      e.y += (proj.vy / bulletSpeed) * push;
+    }
+
+    // Incendiary tracers thermal ignition
+    if (proj.incendiaryStacks > 0) {
+      e.burnTimer = 3.0;
+      e.burnTickTimer = Math.min(e.burnTickTimer || 0.25, 0.35);
+      e.burnDps = Math.max(
+        e.burnDps,
+        this.stats.damage * (0.16 + proj.incendiaryStacks * 0.11)
+      );
+    }
+
+    // Hit audio, particles & floating combat feedback
+    if (isArmoredDeflect) {
+      soundEngine.playEnemyHit(true);
+      this.spawnSparks(proj.x, proj.y, '#9bb0be', 6);
+      this.spawnFloatingText(e.x, e.y - e.radius - 4, `ARMOR ${finalDamage}`, '#8b99a3', 10);
+    } else if (isArmorPen) {
+      soundEngine.playEnemyHit(false);
+      this.spawnSparks(proj.x, proj.y, '#e3a544', 6);
+      this.spawnFloatingText(e.x, e.y - e.radius - 5, `PEN! ${finalDamage}`, '#e3a544', 11.5);
+    } else if (isWeakpoint) {
+      soundEngine.playEnemyHit(false);
+      this.spawnIchorBurst(proj.x, proj.y, 5);
+      this.spawnFloatingText(
+        e.x,
+        e.y - e.radius - 6,
+        isCrit ? `CRIT ${finalDamage}!` : `WEAK ${finalDamage}`,
+        '#e8b146',
+        12.5
+      );
+    } else if (isCrit) {
+      soundEngine.playEnemyHit(false);
+      this.spawnIchorBurst(proj.x, proj.y, 5);
+      this.spawnFloatingText(e.x, e.y - e.radius - 5, `${finalDamage}!`, '#e5a83b', 12);
+    } else {
+      soundEngine.playEnemyHit(false);
+      this.spawnIchorBurst(proj.x, proj.y, 3);
+      this.spawnFloatingText(e.x, e.y - e.radius - 4, `${finalDamage}`, '#d6d3c9', 10.5);
+    }
+
+    if (e.hp <= 0) {
+      this.killEnemy(enemyIndex, isCrit || isWeakpoint);
+    }
+  }
+
+  private killEnemy(index: number, wasCritKill: boolean): void {
+    const e = this.enemies[index];
+    this.enemies.splice(index, 1);
+
+    const isBoss = e.kind === 'boss';
+    soundEngine.playEnemyDeath(isBoss);
+
+    this.totalKills += 1;
+    this.killsInWave += 1;
+    this.creditsEarnedRun += e.creditValue;
+    this.creditsInWave += e.creditValue;
+
+    // Brief hit-stop on critical kills or boss elimination
+    if (isBoss) {
+      this.hitStopTimer = 0.036;
+      this.addShake(11);
+      this.shockwaves.push({
+        x: e.x,
+        y: e.y,
+        radius: 12,
+        maxRadius: 110,
+        color: '#cf9c3e',
+        life: 0.45,
+        maxLife: 0.45,
+        lineWidth: 3.5,
+      });
+    } else if (wasCritKill) {
+      this.hitStopTimer = 0.022;
+      this.addShake(2.4);
+    }
+
+    // Persistent alien ichor splatter decal
+    this.addDecal({
+      kind: 'ichor',
+      x: e.x,
+      y: e.y,
+      radius: isBoss ? 34 : e.radius * 1.15,
+      angle: Math.random() * Math.PI * 2,
+      alpha: 0.72,
+      life: 16,
+      maxLife: 16,
+      seed: Math.random() * 1000,
+    });
+    this.spawnIchorBurst(e.x, e.y, isBoss ? 22 : 9);
+
+    // Drop XP shards
+    const shardCount = isBoss ? 5 : 1;
+    const perShardXp = Math.round(e.xpValue / shardCount);
+    for (let s = 0; s < shardCount; s++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = isBoss ? 42 + Math.random() * 45 : 22 + Math.random() * 20;
+      this.pickups.push({
+        id: this.nextEntityId++,
+        kind: 'xp',
+        x: e.x,
+        y: e.y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        value: perShardXp,
+        age: 0,
+        magnetized: false,
+      });
+    }
+
+    // Supply crate drop chance
+    const crateChance = isBoss ? 1.0 : e.kind === 'charger' ? 0.24 : e.kind === 'spitter' ? 0.16 : 0.07;
+    const crateCount = isBoss ? 2 : Math.random() < crateChance ? 1 : 0;
+    for (let c = 0; c < crateCount; c++) {
+      const a = Math.random() * Math.PI * 2;
+      this.pickups.push({
+        id: this.nextEntityId++,
+        kind: 'crate',
+        x: e.x,
+        y: e.y,
+        vx: Math.cos(a) * 36,
+        vy: Math.sin(a) * 36,
+        value: 16 + this.wave * 4,
+        age: 0,
+        magnetized: false,
+      });
+    }
+
+    this.emitHudSnapshot();
+  }
+
+  private updateMortars(dt: number): void {
+    for (let i = this.mortars.length - 1; i >= 0; i--) {
+      const m = this.mortars[i];
+      m.elapsed += dt;
+      if (m.elapsed >= m.duration) {
+        if (m.kind === 'acid') {
+          this.detonateAcidMortar(m);
+        } else {
+          this.detonateCryoMortar(m);
+        }
+        this.mortars.splice(i, 1);
+      }
+    }
+  }
+
+  private detonateAcidMortar(m: MortarLob): void {
+    soundEngine.playAcidSplash();
+
+    // Sandbags near impact absorb & chip from acid spit!
+    let absorbedBySandbag = false;
+    for (const obs of this.obstacles) {
+      if (obs.destroyed || obs.kind === 'crater') continue;
+      const res = resolveCircleRect(m.targetX, m.targetY, m.blastRadius * 0.72, obs.x, obs.y, obs.w, obs.h);
+      if (res.hit) {
+        this.damageObstacle(obs, 34);
+        if (obs.kind === 'sandbag') {
+          absorbedBySandbag = true;
+        }
+      }
+    }
+
+    // Immediate splash damage on operator (reduced if sandbag absorbed edge)
+    const p = this.player;
+    if (distSq(m.targetX, m.targetY, p.x, p.y) <= (m.blastRadius + p.radius * 0.6) ** 2) {
+      if (p.invulnTimer <= 0) {
+        this.damagePlayer(absorbedBySandbag ? Math.round(m.damage * 0.45) : m.damage);
+      }
+    }
+
+    // Leave hazardous acid pool
+    this.acidPools.push({
+      x: m.targetX,
+      y: m.targetY,
+      radius: absorbedBySandbag ? m.blastRadius * 0.75 : m.blastRadius,
+      life: 3.8,
+      maxLife: 3.8,
+      tickTimer: 0.45,
+      damagePerTick: Math.max(4, Math.round(m.damage * 0.34)),
+    });
+
+    this.shockwaves.push({
+      x: m.targetX,
+      y: m.targetY,
+      radius: 6,
+      maxRadius: m.blastRadius,
+      color: '#8aa83b',
+      life: 0.28,
+      maxLife: 0.28,
+      lineWidth: 2,
+    });
+
+    for (let k = 0; k < 10; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = 30 + Math.random() * 55;
+      this.particles.push({
+        x: m.targetX,
+        y: m.targetY,
+        vx: Math.cos(a) * s,
+        vy: Math.sin(a) * s,
+        size: 2.6 + Math.random() * 2.2,
+        color: '#8ca83e',
+        alpha: 0.85,
+        life: 0.35,
+        maxLife: 0.35,
+        drag: 4,
+      });
+    }
+  }
+
+  private detonateCryoMortar(m: MortarLob): void {
+    soundEngine.playCryoBlast();
+    this.addShake(3.0);
+
+    this.cryoZones.push({
+      x: m.targetX,
+      y: m.targetY,
+      radius: m.blastRadius,
+      life: 2.6,
+      maxLife: 2.6,
+    });
+
+    this.shockwaves.push({
+      x: m.targetX,
+      y: m.targetY,
+      radius: 8,
+      maxRadius: m.blastRadius,
+      color: '#83bcd1',
+      life: 0.35,
+      maxLife: 0.35,
+      lineWidth: 2.5,
+    });
+
+    for (let k = 0; k < 14; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = 45 + Math.random() * 75;
+      this.particles.push({
+        x: m.targetX,
+        y: m.targetY,
+        vx: Math.cos(a) * s,
+        vy: Math.sin(a) * s,
+        size: 2.4 + Math.random() * 2.5,
+        color: '#a3d3e3',
+        alpha: 0.85,
+        life: 0.42,
+        maxLife: 0.42,
+        drag: 4.5,
+      });
+    }
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (distSq(m.targetX, m.targetY, e.x, e.y) <= (m.blastRadius + e.radius) ** 2) {
+        e.hp -= m.damage;
+        e.hitFlash = 0.1;
+        e.slowTimer = 3.0;
+        e.slowFactor = Math.min(e.slowFactor, m.slowFactor);
+        this.spawnFloatingText(e.x, e.y - e.radius - 4, `CRYO ${m.damage}`, '#8bc4d9', 10.5);
+        if (e.hp <= 0) {
+          this.killEnemy(i, false);
+        }
+      }
+    }
+  }
+
+  private updateHazards(dt: number): void {
+    const p = this.player;
+
+    for (let i = this.acidPools.length - 1; i >= 0; i--) {
+      const pool = this.acidPools[i];
+      pool.life -= dt;
+      if (pool.life <= 0) {
+        this.acidPools.splice(i, 1);
+        continue;
+      }
+
+      if (distSq(pool.x, pool.y, p.x, p.y) < (pool.radius + p.radius * 0.45) ** 2) {
+        pool.tickTimer -= dt;
+        if (pool.tickTimer <= 0) {
+          pool.tickTimer = 0.48;
+          this.damagePlayer(pool.damagePerTick, true);
+        }
+      }
+    }
+
+    for (let i = this.cryoZones.length - 1; i >= 0; i--) {
+      const z = this.cryoZones[i];
+      z.life -= dt;
+      if (z.life <= 0) {
+        this.cryoZones.splice(i, 1);
+        continue;
+      }
+      for (const e of this.enemies) {
+        if (distSq(z.x, z.y, e.x, e.y) <= (z.radius + e.radius) ** 2) {
+          e.slowTimer = Math.max(e.slowTimer, 0.5);
+          e.slowFactor = Math.min(e.slowFactor, 0.48);
+        }
+      }
+    }
+  }
+
+  private updatePickups(dt: number): void {
+    const p = this.player;
+    const magnetRangeSq = 78 * 78;
+
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const item = this.pickups[i];
+      item.age += dt;
+      item.vx *= Math.pow(0.08, dt);
+      item.vy *= Math.pow(0.08, dt);
+
+      const d2 = distSq(item.x, item.y, p.x, p.y);
+      if (d2 < magnetRangeSq) {
+        item.magnetized = true;
+      }
+
+      if (item.magnetized) {
+        const d = Math.max(0.01, Math.sqrt(d2));
+        const pullSpeed = item.kind === 'crate' ? 280 : 340;
+        item.x += ((p.x - item.x) / d) * pullSpeed * dt;
+        item.y += ((p.y - item.y) / d) * pullSpeed * dt;
+      } else {
+        item.x = clamp(item.x + item.vx * dt, 18, ARENA_W - 18);
+        item.y = clamp(item.y + item.vy * dt, 58, ARENA_H - 20);
+      }
+
+      if (distSq(item.x, item.y, p.x, p.y) < 18 * 18) {
+        if (item.kind === 'xp') {
+          this.gainRunXp(item.value);
+        } else {
+          this.creditsEarnedRun += item.value;
+          this.creditsInWave += item.value;
+          this.cratesCollectedRun += 1;
+          this.cratesInWave += 1;
+          soundEngine.playCratePickup();
+          this.spawnFloatingText(p.x, p.y - 20, `+${item.value} CR`, '#cf9c3e', 11.5);
+          this.triggerChatter('OVERLORD', 'Supply drop secured. Credits logged.', 'info', 2.4);
+          this.emitHudSnapshot();
+        }
+        this.pickups.splice(i, 1);
+      }
+    }
+  }
+
+  private gainRunXp(amount: number): void {
+    this.runXp += amount;
+    if (this.runXp >= this.runXpToNext && !this.awaitingPerkChoice) {
+      this.runXp -= this.runXpToNext;
+      this.runLevel += 1;
+      this.runXpToNext = Math.round(
+        55 + (this.runLevel - 1) * 35 + Math.pow(this.runLevel - 1, 1.35) * 10
+      );
+
+      // Select up to 3 eligible field perks
+      const eligible = FIELD_PERKS.filter(
+        (perk) => (this.perks.stacks[perk.id] ?? 0) < perk.maxStacks
+      );
+
+      if (eligible.length > 0) {
+        const shuffled = [...eligible].sort(() => Math.random() - 0.5);
+        const choices = shuffled.slice(0, 3);
+        this.awaitingPerkChoice = true;
+        soundEngine.playRadioBeep();
+        this.emitHudSnapshot();
+        this.callbacks.onLevelUp(choices, { stacks: { ...this.perks.stacks } });
+      }
+    }
+  }
+
+  private damageObstacle(obs: Obstacle, amount: number): void {
+    if (obs.destroyed || obs.kind === 'crater') return;
+    obs.hp -= amount;
+    obs.hitFlash = 0.08;
+    if (obs.hp <= 0) {
+      obs.destroyed = true;
+      this.addDecal({
+        kind: 'rubble',
+        x: obs.x,
+        y: obs.y,
+        radius: Math.max(obs.w, obs.h) * 0.45,
+        angle: Math.random() * Math.PI,
+        alpha: 0.8,
+        life: 30,
+        maxLife: 30,
+        seed: Math.random() * 1000,
+      });
+      this.spawnSparks(obs.x, obs.y, obs.kind === 'barrier' ? '#9c9e9a' : '#9c8c62', 12);
+      this.addShake(3.2);
+    }
+  }
+
+  private damagePlayer(rawAmount: number, isAcidTick = false): void {
+    if (this.runOver) return;
+    const p = this.player;
+    const mitigated = Math.max(2, Math.round(rawAmount - this.stats.flatArmor * (isAcidTick ? 0.5 : 1.0)));
+
+    p.hp = Math.max(0, p.hp - mitigated);
+    p.hitFlashTimer = 0.16;
+    if (!isAcidTick) {
+      p.invulnTimer = 0.42;
+      this.addShake(6.2);
+      this.damageVignette = 0.72;
+      soundEngine.playPlayerHit();
+    } else {
+      this.damageVignette = Math.max(this.damageVignette, 0.35);
+    }
+
+    this.spawnFloatingText(p.x, p.y - 22, `-${mitigated}`, '#d95344', 12);
+
+    // Equipped Combat Trauma Kit (Medkit) emergency trigger below 35% HP
+    const medkitTier = this.stats.medkitTier;
+    if (
+      p.hp > 0 &&
+      medkitTier !== 0 &&
+      !p.emergencyMedkitUsed &&
+      p.hp / this.stats.maxHp < 0.35
+    ) {
+      p.emergencyMedkitUsed = true;
+      p.medkitPulseTimer = 0.8;
+      const healAmount = Math.round(24 * TIER_STYLES[medkitTier].statMult);
+      this.healPlayer(healAmount);
+      soundEngine.playCratePickup();
+      this.triggerChatter(
+        'IFAK-7',
+        'Emergency trauma stim injected — vitals stabilizing.',
+        'info',
+        3.2
+      );
+    } else if (
+      p.hp > 0 &&
+      p.hp / this.stats.maxHp < 0.32 &&
+      this.runTime - this.lastLowHpChatterAt > 12
+    ) {
+      this.lastLowHpChatterAt = this.runTime;
+      this.triggerChatter(
+        'VANGUARD-1',
+        'Taking heavy fire — armor integrity critical!',
+        'warning',
+        3.2
+      );
+    }
+
+    this.emitHudSnapshot();
+
+    if (p.hp <= 0) {
+      this.triggerRunOver();
+    }
+  }
+
+  private healPlayer(amount: number): void {
+    const p = this.player;
+    const prev = p.hp;
+    p.hp = Math.min(this.stats.maxHp, p.hp + amount);
+    const actual = Math.round(p.hp - prev);
+    if (actual > 0) {
+      this.spawnFloatingText(p.x, p.y - 26, `+${actual} HP`, '#6ea86e', 12);
+    }
+  }
+
+  private completeWave(): void {
+    this.awaitingNextWave = true;
+
+    const isBossWave = this.wave % 5 === 0;
+    const baseCredits = 35 + this.wave * 18 + (isBossWave ? 65 : 0);
+    const waveCreditsTotal = baseCredits + this.creditsInWave;
+    this.creditsEarnedRun += baseCredits;
+
+    const operatorXpReward = 26 + this.wave * 12 + (isBossWave ? 65 : 0);
+    this.operatorXpEarnedRun += operatorXpReward;
+
+    // Medkit wave-end recovery + small field bandage recovery
+    const medkitTier = this.stats.medkitTier;
+    const medkitHeal =
+      medkitTier !== 0 ? Math.round(14 * TIER_STYLES[medkitTier].statMult) : 0;
+    const fieldTriage = Math.round(this.stats.maxHp * 0.08);
+    const prevHp = this.player.hp;
+    this.player.hp = Math.min(this.stats.maxHp, this.player.hp + medkitHeal + fieldTriage);
+    const hpRestored = Math.round(this.player.hp - prevHp);
+
+    // Loot generation
+    const lootDrops: GearItem[] = [];
+    const kinds: GearKind[] = ['rifle', 'shotgun', 'railgun', 'exo_plate', 'drone', 'medkit'];
+    const pickRandomKind = (): GearKind => kinds[Math.floor(Math.random() * kinds.length)];
+
+    const rollDropTier = (): GearTier => {
+      const r = Math.random();
+      if (this.wave >= 12 && r < 0.22) return 3;
+      if (this.wave >= 5 && r < 0.34) return 2;
+      return 1;
+    };
+
+    if (isBossWave) {
+      lootDrops.push(createGearItem(pickRandomKind(), this.wave >= 10 ? 2 : rollDropTier()));
+      if (Math.random() < 0.65 || this.cratesInWave > 0) {
+        lootDrops.push(createGearItem(pickRandomKind(), rollDropTier()));
+      }
+    } else {
+      const dropChance = Math.min(0.95, 0.48 + this.cratesInWave * 0.2);
+      if (Math.random() < dropChance) {
+        lootDrops.push(createGearItem(pickRandomKind(), rollDropTier()));
+      }
+      if (this.cratesInWave >= 2 && Math.random() < 0.45) {
+        lootDrops.push(createGearItem(pickRandomKind(), 1));
+      }
+    }
+
+    soundEngine.playRadioBeep();
+    this.emitHudSnapshot();
+
+    const summary: WaveClearSummary = {
+      wave: this.wave,
+      killsInWave: this.killsInWave,
+      creditsReward: waveCreditsTotal,
+      operatorXpReward,
+      lootDrops,
+      hpRestored,
+      nextWaveIsBoss: (this.wave + 1) % 5 === 0,
+    };
+    this.callbacks.onWaveClear(summary);
+  }
+
+  private triggerRunOver(): void {
+    this.runOver = true;
+    const summary: RunOverSummary = {
+      waveReached: this.wave,
+      totalKills: this.totalKills,
+      creditsEarned: this.creditsEarnedRun,
+      operatorXpEarned: this.operatorXpEarnedRun + Math.round(this.killsInWave * 3),
+      isNewRecord: this.wave > this.saveData.highestWave,
+    };
+    this.callbacks.onRunOver(summary);
+  }
+
+  private updateVisualEffects(dt: number): void {
+    // Brass shell casings physics
+    for (let i = this.shells.length - 1; i >= 0; i--) {
+      const s = this.shells[i];
+      s.life -= dt;
+      if (s.life <= 0) {
+        this.shells.splice(i, 1);
+        continue;
+      }
+      if (!s.settled) {
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.z += s.vz * dt;
+        s.vz -= 210 * dt;
+        s.angle += s.vAngle * dt;
+        if (s.z <= 0) {
+          s.z = 0;
+          if (Math.abs(s.vz) > 18) {
+            s.vz = -s.vz * 0.36;
+            s.vx *= 0.5;
+            s.vy *= 0.5;
+            s.vAngle *= 0.45;
+            if (Math.random() < 0.35) {
+              soundEngine.playShellClink();
+            }
+          } else {
+            s.settled = true;
+            s.vx = 0;
+            s.vy = 0;
+            s.vAngle = 0;
+          }
+        }
+      }
+    }
+
+    // Decals fade
+    for (let i = this.decals.length - 1; i >= 0; i--) {
+      const d = this.decals[i];
+      d.life -= dt;
+      if (d.life <= 0) {
+        this.decals.splice(i, 1);
+      }
+    }
+
+    // Particles
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.life -= dt;
+      if (pt.life <= 0) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      const damp = Math.exp(-pt.drag * dt);
+      pt.vx *= damp;
+      pt.vy *= damp;
+    }
+
+    // Shockwaves
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.life -= dt;
+      if (sw.life <= 0) {
+        this.shockwaves.splice(i, 1);
+        continue;
+      }
+      const prog = 1 - sw.life / sw.maxLife;
+      sw.radius = sw.maxRadius * prog;
+    }
+
+    // Floating combat text
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = this.floatingTexts[i];
+      ft.life -= dt;
+      if (ft.life <= 0) {
+        this.floatingTexts.splice(i, 1);
+        continue;
+      }
+      ft.y += ft.vy * dt;
+      ft.vy *= 0.94;
+    }
+
+    // Spawn cues
+    for (let i = this.spawnCues.length - 1; i >= 0; i--) {
+      this.spawnCues[i].life -= dt;
+      if (this.spawnCues[i].life <= 0) {
+        this.spawnCues.splice(i, 1);
+      }
+    }
+  }
+
+  private addShake(amount: number): void {
+    this.shakeIntensity = Math.min(13, Math.max(this.shakeIntensity, amount));
+  }
+
+  private addDecal(decal: GroundDecal): void {
+    this.decals.push(decal);
+    if (this.decals.length > 48) {
+      this.decals.shift();
+    }
+  }
+
+  private spawnSparks(x: number, y: number, color: string, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 55 + Math.random() * 115;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 1.6 + Math.random() * 1.4,
+        color,
+        alpha: 0.95,
+        life: 0.16 + Math.random() * 0.14,
+        maxLife: 0.3,
+        drag: 6,
+      });
+    }
+  }
+
+  private spawnIchorBurst(x: number, y: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 35 + Math.random() * 88;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 2.2 + Math.random() * 2.4,
+        color: Math.random() > 0.35 ? '#48592b' : '#2c361d',
+        alpha: 0.9,
+        life: 0.22 + Math.random() * 0.2,
+        maxLife: 0.42,
+        drag: 5.5,
+      });
+    }
+  }
+
+  private spawnFloatingText(x: number, y: number, text: string, color: string, size: number): void {
+    if (this.floatingTexts.length > 36) {
+      this.floatingTexts.shift();
+    }
+    this.floatingTexts.push({
+      x: x + (Math.random() - 0.5) * 10,
+      y,
+      vy: -32,
+      text,
+      color,
+      size,
+      life: 0.72,
+      maxLife: 0.72,
+    });
+  }
+
+  private triggerChatter(
+    callsign: string,
+    text: string,
+    priority: 'info' | 'warning' | 'critical',
+    durationSec: number
+  ): void {
+    if (
+      this.activeChatter &&
+      this.activeChatter.priority === 'critical' &&
+      priority !== 'critical' &&
+      this.runTime < this.chatterExpiry - 0.5
+    ) {
+      return;
+    }
+
+    this.activeChatter = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      callsign,
+      text,
+      priority,
+      timestamp: Date.now(),
+    };
+    this.chatterExpiry = this.runTime + durationSec;
+    if (priority !== 'info') {
+      soundEngine.playRadioBeep();
+    }
+    this.emitHudSnapshot();
+  }
+
+  private emitHudSnapshot(): void {
+    const boss = this.enemies.find((e) => e.kind === 'boss') ?? null;
+    const weaponMeta = GEAR_META[this.stats.weaponKind];
+    const snapshot: CombatHudSnapshot = {
+      hp: Math.ceil(this.player.hp),
+      maxHp: this.stats.maxHp,
+      ammo: this.player.ammo,
+      maxAmmo: this.stats.magSize,
+      reloading: this.player.reloading,
+      reloadProgress: this.player.reloading
+        ? clamp(this.player.reloadTimer / this.stats.reloadTime, 0, 1)
+        : 1,
+      wave: this.wave,
+      enemiesRemaining: this.enemies.length + this.spawnQueue.length,
+      enemiesTotal: Math.max(1, this.waveEnemiesTotal),
+      runLevel: this.runLevel,
+      runXp: this.runXp,
+      runXpToNext: this.runXpToNext,
+      kills: this.totalKills,
+      creditsEarned: this.creditsEarnedRun,
+      cratesCollected: this.cratesCollectedRun,
+      bossName: boss ? 'BROOD MOTHER' : null,
+      bossHp: boss ? Math.max(0, Math.ceil(boss.hp)) : 0,
+      bossMaxHp: boss ? boss.maxHp : 0,
+      chatter: this.activeChatter,
+      weaponLabel: weaponMeta.code,
+      weaponTier: this.stats.weaponTier,
+    };
+    this.callbacks.onHudUpdate(snapshot);
+  }
+
+  // ==================== RENDER PIPELINE ====================
+
+  private render(): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    // Fill letterbox margins with dark tactical slate matching arena edges
+    ctx.fillStyle = '#121412';
+    ctx.fillRect(0, 0, this.cssWidth, this.cssHeight);
+
+    // Apply logical 390x690 viewport transform + micro screen shake
+    const shakeX = this.shakeIntensity > 0.1 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;
+    const shakeY = this.shakeIntensity > 0.1 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;
+
+    ctx.translate(this.viewOffsetX + shakeX * this.viewScale, this.viewOffsetY + shakeY * this.viewScale);
+    ctx.scale(this.viewScale, this.viewScale);
+
+    // Clip to arena logical bounds
+    ctx.beginPath();
+    ctx.rect(0, 0, ARENA_W, ARENA_H);
+    ctx.clip();
+
+    // 1. Pre-rendered gritty tactical terrain
+    ctx.drawImage(this.terrainCanvas, 0, 0, ARENA_W, ARENA_H);
+
+    // 2. Blast craters (ground depressions)
+    this.renderCraters(ctx);
+
+    // 3. Persistent ground decals (ichor, rubble) & brass shell casings
+    this.renderDecals(ctx);
+    this.renderShellCasings(ctx);
+
+    // 4. Ground hazards (acid pools & cryo frost zones)
+    this.renderHazards(ctx);
+
+    // 5. Telegraphed mortar impact circles & Charger charge lanes
+    this.renderTelegraphs(ctx);
+
+    // 6. Operator directional volumetric flashlight cone (layered softly on terrain)
+    this.renderFlashlightCone(ctx);
+
+    // 7. Pickups (XP shards & supply crates)
+    this.renderPickups(ctx);
+
+    // 8. Destructible cover (sandbags & concrete Jersey barriers)
+    this.renderCoverObstacles(ctx);
+
+    // 9. IR Laser Sight line (from weapon to locked target)
+    this.renderLaserSight(ctx);
+
+    // 10. Enemies
+    this.renderEnemies(ctx);
+
+    // 11. Operator + reload arc + drones
+    this.renderOperator(ctx);
+    this.renderSupportDrones(ctx);
+
+    // 12. Projectiles, tracer streaks & arcing mortar shells
+    this.renderProjectiles(ctx);
+    this.renderArcingMortars(ctx);
+
+    // 13. Shockwaves, particles & spawn ingress radar chevrons
+    this.renderShockwavesAndParticles(ctx);
+    this.renderSpawnCues(ctx);
+
+    // 14. Floating combat text
+    this.renderFloatingTexts(ctx);
+
+    // 15. Subtle military atmospheric vignette & damage red flash
+    this.renderAtmosphere(ctx);
+
+    // 16. Floating virtual tactical joystick reticle when touch active
+    if (this.joystick.active) {
+      this.renderJoystick(ctx);
+    }
+
+    ctx.restore();
+  }
+
+  private renderCraters(ctx: CanvasRenderingContext2D): void {
+    for (const obs of this.obstacles) {
+      if (obs.kind !== 'crater') continue;
+      ctx.save();
+      ctx.translate(obs.x, obs.y);
+
+      const g = ctx.createRadialGradient(0, 0, 4, 0, 0, obs.radius);
+      g.addColorStop(0, 'rgba(12, 13, 11, 0.72)');
+      g.addColorStop(0.65, 'rgba(24, 24, 20, 0.58)');
+      g.addColorStop(0.88, 'rgba(66, 62, 50, 0.32)');
+      g.addColorStop(1, 'rgba(66, 62, 50, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, obs.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Inner blasted rim ring
+      ctx.strokeStyle = 'rgba(110, 102, 84, 0.25)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, obs.radius * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  private renderDecals(ctx: CanvasRenderingContext2D): void {
+    for (const d of this.decals) {
+      const fade = clamp(d.life / Math.min(4, d.maxLife), 0, 1);
+      ctx.save();
+      ctx.translate(d.x, d.y);
+      ctx.rotate(d.angle);
+      ctx.globalAlpha = d.alpha * fade;
+
+      if (d.kind === 'ichor') {
+        ctx.fillStyle = '#29331c';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, d.radius * 0.85, d.radius * 0.62, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#3c4a26';
+        for (let k = 0; k < 4; k++) {
+          const ang = (d.seed + k * 1.65) % (Math.PI * 2);
+          const r = d.radius * (0.45 + (k % 2) * 0.35);
+          ctx.beginPath();
+          ctx.arc(Math.cos(ang) * r, Math.sin(ang) * r, 2.2 + (k % 3) * 1.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (d.kind === 'rubble') {
+        ctx.fillStyle = '#474944';
+        for (let k = 0; k < 6; k++) {
+          const ang = (d.seed + k * 1.1) % (Math.PI * 2);
+          const dist = (k % 3) * 6;
+          ctx.fillRect(Math.cos(ang) * dist - 4, Math.sin(ang) * dist - 3, 7, 5);
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  private renderShellCasings(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    for (const s of this.shells) {
+      const fade = clamp(s.life / 1.5, 0, 1);
+      ctx.save();
+      ctx.translate(s.x, s.y - s.z * 0.35);
+      ctx.rotate(s.angle);
+      ctx.globalAlpha = 0.85 * fade;
+      ctx.fillStyle = '#c9a653';
+      ctx.fillRect(-2.1, -0.8, 4.2, 1.6);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  private renderHazards(ctx: CanvasRenderingContext2D): void {
+    // Acid pools
+    for (const pool of this.acidPools) {
+      const fade = clamp(pool.life / 1.0, 0, 1);
+      ctx.save();
+      ctx.translate(pool.x, pool.y);
+      ctx.globalAlpha = 0.55 * fade;
+
+      const grad = ctx.createRadialGradient(0, 0, 3, 0, 0, pool.radius);
+      grad.addColorStop(0, 'rgba(130, 158, 44, 0.72)');
+      grad.addColorStop(0.7, 'rgba(92, 118, 32, 0.45)');
+      grad.addColorStop(1, 'rgba(72, 92, 24, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, pool.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle bubbling edge
+      ctx.strokeStyle = 'rgba(162, 194, 62, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(0, 0, pool.radius * 0.82, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const pulse = Math.sin(this.runTime * 7 + pool.x) * 0.5 + 0.5;
+      ctx.fillStyle = 'rgba(182, 214, 78, 0.5)';
+      ctx.beginPath();
+      ctx.arc(Math.cos(pool.x) * 8, Math.sin(pool.y) * 7, 1.8 + pulse * 1.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Cryo zones
+    for (const z of this.cryoZones) {
+      const fade = clamp(z.life / 0.8, 0, 1);
+      ctx.save();
+      ctx.translate(z.x, z.y);
+      ctx.globalAlpha = 0.48 * fade;
+      const g = ctx.createRadialGradient(0, 0, 4, 0, 0, z.radius);
+      g.addColorStop(0, 'rgba(146, 204, 224, 0.52)');
+      g.addColorStop(0.75, 'rgba(90, 148, 174, 0.25)');
+      g.addColorStop(1, 'rgba(70, 120, 145, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, z.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(165, 220, 240, 0.45)';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(0, 0, z.radius * 0.9, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private renderTelegraphs(ctx: CanvasRenderingContext2D): void {
+    // Acid & Cryo mortar ground warning circles
+    for (const m of this.mortars) {
+      const prog = clamp(m.elapsed / m.duration, 0, 1);
+      ctx.save();
+      ctx.translate(m.targetX, m.targetY);
+
+      const isAcid = m.kind === 'acid';
+      const stroke = isAcid ? 'rgba(204, 152, 54, 0.85)' : 'rgba(130, 198, 222, 0.85)';
+      const fill = isAcid ? 'rgba(162, 186, 52, 0.16)' : 'rgba(120, 190, 218, 0.16)';
+
+      // Outer tactical ring
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, m.blastRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Expanding impact countdown fill
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.arc(0, 0, m.blastRadius * prog, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Inner expanding ring
+      ctx.strokeStyle = isAcid ? 'rgba(218, 92, 58, 0.72)' : 'rgba(160, 222, 242, 0.8)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, m.blastRadius * prog, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Tactical center cross
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-4, 0);
+      ctx.lineTo(4, 0);
+      ctx.moveTo(0, -4);
+      ctx.lineTo(0, 4);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // Charger / Boss charge telegraph lanes
+    for (const e of this.enemies) {
+      if (e.state !== 'charge_telegraph') continue;
+      const len = e.kind === 'boss' ? 185 : 195;
+      const halfW = e.radius * 0.85;
+      const ex = e.x + e.chargeDirX * len;
+      const ey = e.y + e.chargeDirY * len;
+
+      ctx.save();
+      const perpX = -e.chargeDirY * halfW;
+      const perpY = e.chargeDirX * halfW;
+
+      ctx.fillStyle = 'rgba(196, 69, 54, 0.14)';
+      ctx.beginPath();
+      ctx.moveTo(e.x + perpX, e.y + perpY);
+      ctx.lineTo(ex + perpX, ey + perpY);
+      ctx.lineTo(ex - perpX, ey - perpY);
+      ctx.lineTo(e.x - perpX, e.y - perpY);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(218, 102, 68, 0.65)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(e.x, e.y);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private renderFlashlightCone(ctx: CanvasRenderingContext2D): void {
+    const p = this.player;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.angle);
+
+    const coneLen = 215;
+    const halfSpread = 0.44;
+    const grad = ctx.createRadialGradient(8, 0, 6, 8, 0, coneLen);
+    grad.addColorStop(0, 'rgba(232, 224, 198, 0.17)');
+    grad.addColorStop(0.5, 'rgba(215, 206, 178, 0.08)');
+    grad.addColorStop(1, 'rgba(215, 206, 178, 0)');
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(6, 0);
+    ctx.arc(6, 0, coneLen, -halfSpread, halfSpread);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private renderPickups(ctx: CanvasRenderingContext2D): void {
+    for (const item of this.pickups) {
+      ctx.save();
+      ctx.translate(item.x, item.y);
+
+      if (item.kind === 'xp') {
+        const pulse = 0.8 + Math.sin(this.runTime * 6 + item.id) * 0.2;
+        ctx.fillStyle = `rgba(110, 176, 104, ${0.22 * pulse})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Tactical muted-green diamond shard
+        ctx.fillStyle = '#7bb873';
+        ctx.strokeStyle = '#c4e0bd';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(0, -4.5);
+        ctx.lineTo(3.5, 0);
+        ctx.lineTo(0, 4.5);
+        ctx.lineTo(-3.5, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Olive-drab military Supply Crate
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+        ctx.fillRect(-7, -5, 16, 13);
+
+        ctx.fillStyle = '#4f5d38';
+        ctx.strokeStyle = '#9aa87b';
+        ctx.lineWidth = 1.1;
+        ctx.fillRect(-8, -6, 16, 12);
+        ctx.strokeRect(-8, -6, 16, 12);
+
+        // Straps & amber stencil
+        ctx.fillStyle = '#2d3422';
+        ctx.fillRect(-4, -6, 2, 12);
+        ctx.fillRect(2, -6, 2, 12);
+
+        ctx.fillStyle = '#cf9c3e';
+        ctx.fillRect(-1.5, -1.5, 3, 3);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  private renderCoverObstacles(ctx: CanvasRenderingContext2D): void {
+    for (const obs of this.obstacles) {
+      if (obs.destroyed || obs.kind === 'crater') continue;
+      const hpRatio = clamp(obs.hp / obs.maxHp, 0, 1);
+
+      ctx.save();
+      ctx.translate(obs.x, obs.y);
+
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      ctx.fillRect(-obs.w * 0.5 + 3, -obs.h * 0.5 + 4, obs.w, obs.h);
+
+      if (obs.kind === 'sandbag') {
+        const isVert = obs.h > obs.w;
+        const count = 4;
+        const bagColor = obs.hitFlash > 0 ? '#a89f7c' : hpRatio > 0.5 ? '#6e684e' : '#5c5540';
+        const bagRim = '#3d392b';
+
+        if (!isVert) {
+          const bw = obs.w / count;
+          for (let k = 0; k < count; k++) {
+            const bx = -obs.w * 0.5 + k * bw + 1;
+            ctx.fillStyle = bagColor;
+            ctx.strokeStyle = bagRim;
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.roundRect(bx, -obs.h * 0.5, bw - 2, obs.h, 5);
+            ctx.fill();
+            ctx.stroke();
+
+            // Stitching highlight
+            ctx.strokeStyle = 'rgba(186, 176, 140, 0.25)';
+            ctx.beginPath();
+            ctx.moveTo(bx + 3, 0);
+            ctx.lineTo(bx + bw - 5, 0);
+            ctx.stroke();
+          }
+        } else {
+          const bh = obs.h / count;
+          for (let k = 0; k < count; k++) {
+            const by = -obs.h * 0.5 + k * bh + 1;
+            ctx.fillStyle = bagColor;
+            ctx.strokeStyle = bagRim;
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.roundRect(-obs.w * 0.5, by, obs.w, bh - 2, 5);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+
+        // Visual damage tear/sand leak when damaged
+        if (hpRatio < 0.72) {
+          ctx.strokeStyle = '#242016';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(-obs.w * 0.2, -obs.h * 0.35);
+          ctx.lineTo(obs.w * 0.08, obs.h * 0.28);
+          if (hpRatio < 0.4) {
+            ctx.moveTo(obs.w * 0.24, -obs.h * 0.3);
+            ctx.lineTo(obs.w * 0.02, obs.h * 0.35);
+          }
+          ctx.stroke();
+        }
+      } else if (obs.kind === 'barrier') {
+        // Heavy Concrete Jersey Barrier
+        ctx.fillStyle = obs.hitFlash > 0 ? '#8c9191' : '#585d5e';
+        ctx.strokeStyle = '#272a2b';
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(-obs.w * 0.5, -obs.h * 0.5, obs.w, obs.h);
+        ctx.strokeRect(-obs.w * 0.5, -obs.h * 0.5, obs.w, obs.h);
+
+        // Top beveled concrete ridge
+        ctx.fillStyle = '#6f7576';
+        if (obs.w > obs.h) {
+          ctx.fillRect(-obs.w * 0.5 + 3, -obs.h * 0.22, obs.w - 6, obs.h * 0.44);
+          // Weathered amber hazard ends
+          ctx.fillStyle = 'rgba(186, 138, 48, 0.55)';
+          ctx.fillRect(-obs.w * 0.5 + 2, -obs.h * 0.5 + 2, 6, obs.h - 4);
+          ctx.fillRect(obs.w * 0.5 - 8, -obs.h * 0.5 + 2, 6, obs.h - 4);
+        } else {
+          ctx.fillRect(-obs.w * 0.22, -obs.h * 0.5 + 3, obs.w * 0.44, obs.h - 6);
+          ctx.fillStyle = 'rgba(186, 138, 48, 0.55)';
+          ctx.fillRect(-obs.w * 0.5 + 2, -obs.h * 0.5 + 2, obs.w - 4, 6);
+          ctx.fillRect(-obs.w * 0.5 + 2, obs.h * 0.5 - 8, obs.w - 4, 6);
+        }
+
+        // Cracks & chipped rebar as HP lowers
+        if (hpRatio < 0.7) {
+          ctx.strokeStyle = '#222425';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(-obs.w * 0.18, -obs.h * 0.45);
+          ctx.lineTo(-obs.w * 0.04, 0);
+          ctx.lineTo(obs.w * 0.12, obs.h * 0.45);
+          if (hpRatio < 0.38) {
+            ctx.moveTo(obs.w * 0.25, -obs.h * 0.4);
+            ctx.lineTo(obs.w * 0.05, obs.h * 0.15);
+          }
+          ctx.stroke();
+        }
+      }
+
+      // Subtle cover integrity bar when damaged
+      if (hpRatio < 0.96) {
+        const bw = Math.min(34, obs.w * 0.7);
+        ctx.fillStyle = 'rgba(14, 16, 16, 0.75)';
+        ctx.fillRect(-bw * 0.5, -obs.h * 0.5 - 6, bw, 2.5);
+        ctx.fillStyle = hpRatio > 0.45 ? '#8f997a' : '#c46236';
+        ctx.fillRect(-bw * 0.5, -obs.h * 0.5 - 6, bw * hpRatio, 2.5);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  private renderLaserSight(ctx: CanvasRenderingContext2D): void {
+    const p = this.player;
+    if (p.isMoving || p.lockedTargetId === null) return;
+
+    const target = this.enemies.find((e) => e.id === p.lockedTargetId);
+    if (!target) return;
+
+    const startX = p.x + Math.cos(p.angle) * 15;
+    const startY = p.y + Math.sin(p.angle) * 15;
+    let endX = target.x;
+    let endY = target.y;
+
+    // Clip IR beam at concrete barriers
+    let minT = 1;
+    for (const obs of this.obstacles) {
+      if (obs.destroyed || obs.kind !== 'barrier') continue;
+      const t = segmentIntersectsRect(startX, startY, endX, endY, obs.x, obs.y, obs.w, obs.h);
+      if (t !== null && t < minT) {
+        minT = t;
+      }
+    }
+    endX = startX + (endX - startX) * minT;
+    endY = startY + (endY - startY) * minT;
+
+    const hasOptics = (this.perks.stacks.laser_targeter ?? 0) > 0;
+    ctx.save();
+    ctx.strokeStyle = p.reloading
+      ? 'rgba(207, 156, 62, 0.16)'
+      : hasOptics
+        ? 'rgba(220, 72, 54, 0.48)'
+        : 'rgba(208, 78, 56, 0.30)';
+    ctx.lineWidth = hasOptics ? 1.3 : 0.9;
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+
+    // Subtle IR target lock dot + corner brackets
+    if (!p.reloading && minT > 0.98) {
+      ctx.fillStyle = 'rgba(235, 78, 58, 0.85)';
+      ctx.beginPath();
+      ctx.arc(endX, endY, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      const br = target.radius + 5;
+      ctx.strokeStyle = hasOptics ? 'rgba(230, 165, 62, 0.72)' : 'rgba(214, 86, 64, 0.45)';
+      ctx.lineWidth = 1.1;
+      const tick = 5;
+      // 4 tactical target corners
+      ctx.beginPath();
+      ctx.moveTo(target.x - br, target.y - br + tick);
+      ctx.lineTo(target.x - br, target.y - br);
+      ctx.lineTo(target.x - br + tick, target.y - br);
+
+      ctx.moveTo(target.x + br - tick, target.y - br);
+      ctx.lineTo(target.x + br, target.y - br);
+      ctx.lineTo(target.x + br, target.y - br + tick);
+
+      ctx.moveTo(target.x - br, target.y + br - tick);
+      ctx.lineTo(target.x - br, target.y + br);
+      ctx.lineTo(target.x - br + tick, target.y + br);
+
+      ctx.moveTo(target.x + br - tick, target.y + br);
+      ctx.lineTo(target.x + br, target.y + br);
+      ctx.lineTo(target.x + br, target.y + br - tick);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private renderEnemies(ctx: CanvasRenderingContext2D): void {
+    for (const e of this.enemies) {
+      ctx.save();
+      ctx.translate(e.x, e.y);
+
+      // Shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      ctx.beginPath();
+      ctx.ellipse(2, 4, e.radius * 0.95, e.radius * 0.78, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.rotate(e.angle);
+
+      const chilled = e.slowTimer > 0;
+      const flashed = e.hitFlash > 0;
+
+      if (e.kind === 'swarmer') {
+        this.drawSwarmer(ctx, e, flashed, chilled);
+      } else if (e.kind === 'spitter') {
+        this.drawSpitter(ctx, e, flashed, chilled);
+      } else if (e.kind === 'charger') {
+        this.drawCharger(ctx, e, flashed, chilled);
+      } else {
+        this.drawBoss(ctx, e, flashed, chilled);
+      }
+
+      ctx.restore();
+
+      // Burn flame indicator
+      if (e.burnTimer > 0) {
+        ctx.fillStyle = 'rgba(222, 114, 52, 0.75)';
+        ctx.beginPath();
+        ctx.arc(Math.sin(this.runTime * 18 + e.id) * 4, -e.radius * 0.3, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Enemy HP bar (for damaged non-boss bugs; boss uses top HUD bar + subtle world bar)
+      if (e.hp < e.maxHp && e.kind !== 'boss') {
+        const bw = e.kind === 'charger' ? 30 : 22;
+        const ratio = clamp(e.hp / e.maxHp, 0, 1);
+        ctx.fillStyle = 'rgba(12, 14, 13, 0.8)';
+        ctx.fillRect(-bw * 0.5, -e.radius - 8, bw, 3);
+        ctx.fillStyle = e.kind === 'charger' ? '#c98838' : '#b8493a';
+        ctx.fillRect(-bw * 0.5, -e.radius - 8, bw * ratio, 3);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  private drawSwarmer(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    flashed: boolean,
+    chilled: boolean
+  ): void {
+    // 6 skittering insectoid legs
+    ctx.strokeStyle = chilled ? '#6f9eb0' : '#2a2e22';
+    ctx.lineWidth = 1.6;
+    for (let side = -1; side <= 1; side += 2) {
+      for (let leg = -1; leg <= 1; leg++) {
+        const swing = Math.sin(e.legPhase + leg * 1.6 + side * 0.9) * 3.5;
+        const bx = leg * 4;
+        ctx.beginPath();
+        ctx.moveTo(bx, side * 4);
+        ctx.lineTo(bx + swing, side * 12);
+        ctx.lineTo(bx + swing * 1.2 + 2, side * 15);
+        ctx.stroke();
+      }
+    }
+
+    // Rear abdomen
+    ctx.fillStyle = flashed ? '#d4cfc2' : chilled ? '#496e7d' : '#262b1f';
+    ctx.beginPath();
+    ctx.ellipse(-5, 0, 7, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Armored thorax carapace
+    ctx.fillStyle = flashed ? '#ebe7dc' : chilled ? '#5d8a9c' : '#3a422d';
+    ctx.strokeStyle = '#181c14';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(2, 0, 7.5, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Mandibles
+    ctx.strokeStyle = '#997c46';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(8, -2.5);
+    ctx.lineTo(13, -4.5);
+    ctx.moveTo(8, 2.5);
+    ctx.lineTo(13, 4.5);
+    ctx.stroke();
+  }
+
+  private drawSpitter(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    flashed: boolean,
+    chilled: boolean
+  ): void {
+    // 6 heavier legs
+    ctx.strokeStyle = chilled ? '#6f9eb0' : '#292e20';
+    ctx.lineWidth = 2;
+    for (let side = -1; side <= 1; side += 2) {
+      for (let leg = -1; leg <= 1; leg++) {
+        const swing = Math.sin(e.legPhase + leg * 1.4 + side) * 2.8;
+        ctx.beginPath();
+        ctx.moveTo(leg * 5, side * 6);
+        ctx.lineTo(leg * 5 + swing, side * 15);
+        ctx.stroke();
+      }
+    }
+
+    // Swollen acid artillery abdomen sac
+    const windupGlow = e.state === 'spit_windup' ? 0.25 : 0;
+    ctx.fillStyle = flashed
+      ? '#d8d4c5'
+      : chilled
+        ? '#5b8a99'
+        : e.state === 'spit_windup'
+          ? '#96b33e'
+          : '#6a822c';
+    ctx.strokeStyle = '#242b16';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(-6, 0, 10 + windupGlow * 4, 8.5 + windupGlow * 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Subtle toxic sac veins
+    ctx.fillStyle = 'rgba(178, 206, 78, 0.45)';
+    ctx.beginPath();
+    ctx.arc(-8, -2.5, 3, 0, Math.PI * 2);
+    ctx.arc(-6, 3, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Head/thorax
+    ctx.fillStyle = flashed ? '#e8e4d8' : '#353d28';
+    ctx.beginPath();
+    ctx.ellipse(6, 0, 7, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private drawCharger(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    flashed: boolean,
+    chilled: boolean
+  ): void {
+    // Heavy legs
+    ctx.strokeStyle = '#25292b';
+    ctx.lineWidth = 2.6;
+    for (let side = -1; side <= 1; side += 2) {
+      for (let leg = -1; leg <= 1; leg++) {
+        const swing = Math.sin(e.legPhase + leg * 1.5 + side) * 3;
+        ctx.beginPath();
+        ctx.moveTo(leg * 6, side * 9);
+        ctx.lineTo(leg * 6 + swing, side * 18);
+        ctx.stroke();
+      }
+    }
+
+    // Vulnerable olive-brown rear flank abdomen
+    ctx.fillStyle = flashed ? '#dcd7c9' : chilled ? '#4b7382' : '#4a4635';
+    ctx.strokeStyle = '#1b1d1c';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.ellipse(-7, 0, 12, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Heavy Gunmetal Frontal Armor Carapace Shield (±55° front)
+    ctx.fillStyle = flashed ? '#cfd6db' : chilled ? '#628594' : '#454e54';
+    ctx.strokeStyle = '#1d2226';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(3, 0, 15.5, -1.05, 1.05);
+    ctx.lineTo(-2, 10);
+    ctx.lineTo(-2, -10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Metallic bevel highlight on armor plates
+    ctx.strokeStyle = 'rgba(182, 198, 208, 0.42)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(3, 0, 13.5, -0.85, 0.85);
+    ctx.stroke();
+
+    // Twin battering horns
+    ctx.fillStyle = '#737b80';
+    ctx.beginPath();
+    ctx.moveTo(15, -6);
+    ctx.lineTo(23, -9);
+    ctx.lineTo(17, -1);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(15, 6);
+    ctx.lineTo(23, 9);
+    ctx.lineTo(17, 1);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private drawBoss(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    flashed: boolean,
+    chilled: boolean
+  ): void {
+    // 8 articulated heavy arachnid legs
+    ctx.strokeStyle = chilled ? '#5b8899' : '#232620';
+    ctx.lineWidth = 3.2;
+    for (let side = -1; side <= 1; side += 2) {
+      for (let leg = 0; leg < 4; leg++) {
+        const baseOffset = -14 + leg * 10;
+        const swing = Math.sin(e.legPhase + leg * 1.2 + side) * 5;
+        ctx.beginPath();
+        ctx.moveTo(baseOffset, side * 14);
+        ctx.lineTo(baseOffset + swing, side * 32);
+        ctx.lineTo(baseOffset + swing * 1.1 + 4, side * 40);
+        ctx.stroke();
+      }
+    }
+
+    // Pulsing Rear/Dorsal Vulnerable Weak Point Sac (1.75x damage)
+    const pulse = 0.5 + 0.5 * Math.sin(this.runTime * 6.5);
+    ctx.fillStyle = flashed ? '#f0dec0' : `rgba(196, 126, 44, ${0.78 + pulse * 0.22})`;
+    ctx.strokeStyle = '#332210';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(-18, 0, 18 + pulse * 1.8, 15 + pulse * 1.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Weak point inner core ring
+    ctx.strokeStyle = 'rgba(245, 206, 112, 0.65)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(-18, 0, 8 + pulse * 2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Heavy Armored Cephalothorax
+    ctx.fillStyle = flashed ? '#d4d0c5' : chilled ? '#496d7a' : '#2e332b';
+    ctx.strokeStyle = '#151714';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(8, 0, 22, 19, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Dorsal armor ridges
+    ctx.strokeStyle = '#535c50';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(8, 0, 14, -1.1, 1.1);
+    ctx.stroke();
+
+    // Boss Mandibles & eyes
+    ctx.fillStyle = '#c45836';
+    ctx.beginPath();
+    ctx.arc(22, -6, 2.3, 0, Math.PI * 2);
+    ctx.arc(22, 6, 2.3, 0, Math.PI * 2);
+    ctx.arc(25, -2.5, 1.8, 0, Math.PI * 2);
+    ctx.arc(25, 2.5, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#6e736a';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(26, -7);
+    ctx.lineTo(36, -12);
+    ctx.moveTo(26, 7);
+    ctx.lineTo(36, 12);
+    ctx.stroke();
+  }
+
+  private renderOperator(ctx: CanvasRenderingContext2D): void {
+    const p = this.player;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+
+    // Medkit healing ring pulse
+    if (p.medkitPulseTimer > 0) {
+      const t = 1 - p.medkitPulseTimer / 0.8;
+      ctx.strokeStyle = `rgba(110, 168, 110, ${1 - t})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 16 + t * 22, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Subtle tactical footing shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(1.5, 3.5, 13, 10.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tactical Reload Progress Arc around operator
+    if (p.reloading) {
+      const prog = clamp(p.reloadTimer / this.stats.reloadTime, 0, 1);
+      ctx.strokeStyle = 'rgba(30, 34, 36, 0.78)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 21, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#cf9c3e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 21, -Math.PI * 0.5, -Math.PI * 0.5 + prog * Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#cf9c3e';
+      ctx.font = '700 8px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('RELOAD', 0, -25);
+    } else if (p.ammo <= Math.max(2, Math.floor(this.stats.magSize * 0.25))) {
+      // Subtle low-ammo tick indicator
+      const blink = Math.sin(this.runTime * 12) > 0;
+      if (blink) {
+        ctx.fillStyle = '#cf9c3e';
+        ctx.font = '700 8px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('LOW AMMO', 0, -24);
+      }
+    }
+
+    ctx.save();
+    ctx.rotate(p.angle);
+
+    // Subtle stride bob for boots
+    const stride = p.isMoving ? Math.sin(p.stridePhase) * 3.5 : 0;
+    ctx.fillStyle = '#242826';
+    ctx.fillRect(-5 + stride, -9, 6, 4);
+    ctx.fillRect(-5 - stride, 5, 6, 4);
+
+    // Tactical Plate Carrier / Shoulders (olive drab & gunmetal)
+    const flashed = p.hitFlashTimer > 0;
+    ctx.fillStyle = flashed ? '#d47466' : '#4a5538';
+    ctx.strokeStyle = '#1e241b';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-8, -11, 15, 22, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Backpack / comms rig
+    ctx.fillStyle = '#363d2d';
+    ctx.fillRect(-11, -7, 4.5, 14);
+
+    // Weapon body (with recoil kickback)
+    const rx = -p.recoilOffset;
+    if (this.stats.weaponKind === 'railgun') {
+      // XM-7K Twin-Rail Accelerator
+      ctx.fillStyle = '#384045';
+      ctx.fillRect(2 + rx, 1.5, 21, 4.6);
+      ctx.fillStyle = '#5e6a70';
+      ctx.fillRect(8 + rx, 2.2, 15, 1.2);
+      ctx.fillRect(8 + rx, 4.4, 15, 1.2);
+      // Amber capacitor glow strip
+      ctx.fillStyle = '#cf9c3e';
+      ctx.fillRect(9 + rx, 3.4, 8, 1);
+    } else if (this.stats.weaponKind === 'shotgun') {
+      // M890 Breacher Scattergun
+      ctx.fillStyle = '#2e3336';
+      ctx.fillRect(1 + rx, 1, 16, 5.2);
+      ctx.fillStyle = '#5a5040';
+      ctx.fillRect(6 + rx, 1.8, 6, 3.6);
+    } else {
+      // M41-V Pulse Carbine
+      ctx.fillStyle = '#2c3133';
+      ctx.fillRect(2 + rx, 1.5, 17, 4);
+      ctx.fillStyle = '#4c5457';
+      ctx.fillRect(5 + rx, 2.3, 8, 2.2);
+    }
+
+    // Tactical Helmet + NVG / Visor rim
+    ctx.fillStyle = flashed ? '#e3a59b' : '#586344';
+    ctx.strokeStyle = '#1d2219';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 6.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Matte visor slit
+    ctx.fillStyle = '#212729';
+    ctx.beginPath();
+    ctx.arc(2.5, 0, 4.2, -0.8, 0.8);
+    ctx.fill();
+
+    // Harsh brief directional Muzzle Flash
+    if (p.muzzleFlashTimer > 0) {
+      const mDist = this.stats.weaponKind === 'railgun' ? 23 : 19;
+      const flashLen = this.stats.weaponKind === 'shotgun' ? 18 : this.stats.weaponKind === 'railgun' ? 22 : 12;
+      const flashW = this.stats.weaponKind === 'shotgun' ? 10 : 6;
+      ctx.save();
+      ctx.translate(mDist + rx, 3.5);
+      ctx.fillStyle = this.stats.weaponKind === 'railgun' ? 'rgba(235, 200, 120, 0.92)' : 'rgba(255, 224, 150, 0.92)';
+      ctx.beginPath();
+      ctx.moveTo(0, -flashW * 0.45);
+      ctx.lineTo(flashLen, 0);
+      ctx.lineTo(0, flashW * 0.45);
+      ctx.lineTo(flashLen * 0.35, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  private renderSupportDrones(ctx: CanvasRenderingContext2D): void {
+    // 1. Equipped MQ-9X Recon Drone
+    if (this.stats.droneTier > 0) {
+      const d = this.reconDrone;
+      this.drawTacticalDrone(ctx, d.x, d.y, d.angle, d.rotorPhase, '#6e825a');
+    }
+
+    // 2. Orbital Recon Drones from perk
+    const orbitalStacks = this.perks.stacks.orbital_drone ?? 0;
+    for (let i = 0; i < orbitalStacks; i++) {
+      const theta = this.orbitalAngle + (i * Math.PI * 2) / orbitalStacks;
+      const ox = this.player.x + Math.cos(theta) * 44;
+      const oy = this.player.y + Math.sin(theta) * 44;
+      this.drawTacticalDrone(ctx, ox, oy, theta + Math.PI * 0.5, this.runTime * 28 + i, '#698a96');
+    }
+  }
+
+  private drawTacticalDrone(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    angle: number,
+    rotorPhase: number,
+    chassisColor: string
+  ): void {
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Shadow offset below flying drone
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    ctx.beginPath();
+    ctx.arc(4, 9, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.rotate(angle);
+
+    // Quad-rotor struts
+    ctx.strokeStyle = '#2d3336';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-6, -6);
+    ctx.lineTo(6, 6);
+    ctx.moveTo(6, -6);
+    ctx.lineTo(-6, 6);
+    ctx.stroke();
+
+    // Spinning rotor discs
+    const rotorAlpha = 0.28 + Math.sin(rotorPhase) * 0.1;
+    ctx.fillStyle = `rgba(180, 190, 185, ${rotorAlpha})`;
+    const offsets: [number, number][] = [
+      [-6, -6],
+      [6, -6],
+      [-6, 6],
+      [6, 6],
+    ];
+    for (const [rx, ry] of offsets) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Central armored chassis
+    ctx.fillStyle = chassisColor;
+    ctx.strokeStyle = '#1b2022';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.rect(-3.5, -3.5, 7.5, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Sensor LED
+    ctx.fillStyle = '#cf9c3e';
+    ctx.fillRect(2.5, -1, 2, 2);
+
+    ctx.restore();
+  }
+
+  private renderProjectiles(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    for (const proj of this.projectiles) {
+      const speed = Math.max(1, Math.hypot(proj.vx, proj.vy));
+      const nx = proj.vx / speed;
+      const ny = proj.vy / speed;
+      const trailLen =
+        proj.weaponKind === 'railgun'
+          ? 34
+          : proj.weaponKind === 'shotgun'
+            ? 14
+            : proj.weaponKind === 'drone'
+              ? 13
+              : 20;
+
+      const tailX = proj.x - nx * trailLen;
+      const tailY = proj.y - ny * trailLen;
+
+      if (proj.weaponKind === 'railgun') {
+        ctx.strokeStyle = 'rgba(232, 188, 92, 0.92)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(tailX, tailY);
+        ctx.lineTo(proj.x, proj.y);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(255, 245, 218, 0.95)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(tailX + nx * 8, tailY + ny * 8);
+        ctx.lineTo(proj.x, proj.y);
+        ctx.stroke();
+      } else {
+        const isIncendiary = proj.incendiaryStacks > 0;
+        ctx.strokeStyle = isIncendiary
+          ? 'rgba(235, 134, 62, 0.92)'
+          : proj.weaponKind === 'drone'
+            ? 'rgba(182, 206, 152, 0.85)'
+            : 'rgba(242, 208, 128, 0.88)';
+        ctx.lineWidth = proj.weaponKind === 'shotgun' ? 1.7 : 1.9;
+        ctx.beginPath();
+        ctx.moveTo(tailX, tailY);
+        ctx.lineTo(proj.x, proj.y);
+        ctx.stroke();
+
+        ctx.fillStyle = '#fff5d9';
+        ctx.beginPath();
+        ctx.arc(proj.x, proj.y, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  private renderArcingMortars(ctx: CanvasRenderingContext2D): void {
+    for (const m of this.mortars) {
+      const t = clamp(m.elapsed / m.duration, 0, 1);
+      const gx = m.startX + (m.targetX - m.startX) * t;
+      const gy = m.startY + (m.targetY - m.startY) * t;
+      const arcHeight = Math.sin(t * Math.PI) * 58;
+
+      ctx.save();
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.beginPath();
+      ctx.arc(gx, gy, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Arcing globule / cryo canister
+      const yPos = gy - arcHeight;
+      if (m.kind === 'acid') {
+        ctx.fillStyle = '#97b83c';
+        ctx.strokeStyle = '#384718';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(gx, yPos, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#7bb4c9';
+        ctx.strokeStyle = '#243a42';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(gx - 3.5, yPos - 3.5, 7, 7, 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  private renderShockwavesAndParticles(ctx: CanvasRenderingContext2D): void {
+    for (const sw of this.shockwaves) {
+      const alpha = clamp(sw.life / sw.maxLife, 0, 1);
+      ctx.save();
+      ctx.strokeStyle = sw.color;
+      ctx.globalAlpha = alpha * 0.72;
+      ctx.lineWidth = sw.lineWidth;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const pt of this.particles) {
+      const alpha = clamp(pt.life / pt.maxLife, 0, 1) * pt.alpha;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private renderSpawnCues(ctx: CanvasRenderingContext2D): void {
+    for (const cue of this.spawnCues) {
+      const alpha = clamp(cue.life / cue.maxLife, 0, 1);
+      ctx.save();
+      ctx.translate(cue.x, cue.y);
+      ctx.globalAlpha = alpha * 0.75;
+      ctx.strokeStyle = '#c44536';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 8 + (1 - alpha) * 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private renderFloatingTexts(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    ctx.textAlign = 'center';
+    for (const ft of this.floatingTexts) {
+      const alpha = clamp(ft.life / (ft.maxLife * 0.45), 0, 1);
+      ctx.globalAlpha = alpha;
+      ctx.font = `700 ${ft.size}px "JetBrains Mono", monospace`;
+      ctx.fillStyle = 'rgba(10, 12, 12, 0.8)';
+      ctx.fillText(ft.text, ft.x + 1, ft.y + 1);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, ft.x, ft.y);
+    }
+    ctx.restore();
+  }
+
+  private renderAtmosphere(ctx: CanvasRenderingContext2D): void {
+    // Subtle gritty edge vignette
+    const vig = ctx.createRadialGradient(
+      ARENA_W * 0.5,
+      ARENA_H * 0.5,
+      ARENA_W * 0.36,
+      ARENA_W * 0.5,
+      ARENA_H * 0.5,
+      ARENA_H * 0.62
+    );
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(1, 'rgba(8, 10, 9, 0.42)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+
+    // Damage hit vignette
+    if (this.damageVignette > 0.01) {
+      const dv = ctx.createRadialGradient(
+        ARENA_W * 0.5,
+        ARENA_H * 0.5,
+        ARENA_W * 0.25,
+        ARENA_W * 0.5,
+        ARENA_H * 0.5,
+        ARENA_H * 0.58
+      );
+      dv.addColorStop(0, 'rgba(196, 69, 54, 0)');
+      dv.addColorStop(1, `rgba(182, 48, 36, ${this.damageVignette * 0.48})`);
+      ctx.fillStyle = dv;
+      ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+    }
+  }
+
+  private renderJoystick(ctx: CanvasRenderingContext2D): void {
+    const j = this.joystick;
+    ctx.save();
+
+    // Outer tactical ring
+    ctx.strokeStyle = 'rgba(214, 211, 201, 0.34)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(j.originX, j.originY, 44, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 4 cardinal military reticle ticks
+    ctx.strokeStyle = 'rgba(207, 156, 62, 0.55)';
+    ctx.lineWidth = 1.4;
+    const rOuter = 48;
+    const rInner = 40;
+    ctx.beginPath();
+    ctx.moveTo(j.originX, j.originY - rOuter);
+    ctx.lineTo(j.originX, j.originY - rInner);
+    ctx.moveTo(j.originX, j.originY + rInner);
+    ctx.lineTo(j.originX, j.originY + rOuter);
+    ctx.moveTo(j.originX - rOuter, j.originY);
+    ctx.lineTo(j.originX - rInner, j.originY);
+    ctx.moveTo(j.originX + rInner, j.originY);
+    ctx.lineTo(j.originX + rOuter, j.originY);
+    ctx.stroke();
+
+    // Inner dashed deadzone ring
+    ctx.strokeStyle = 'rgba(132, 140, 136, 0.25)';
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(j.originX, j.originY, 16, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Vector tether
+    ctx.strokeStyle = 'rgba(207, 156, 62, 0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(j.originX, j.originY);
+    ctx.lineTo(j.currX, j.currY);
+    ctx.stroke();
+
+    // Thumb nub
+    ctx.fillStyle = 'rgba(30, 35, 36, 0.72)';
+    ctx.strokeStyle = 'rgba(214, 211, 201, 0.72)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(j.currX, j.currY, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#cf9c3e';
+    ctx.beginPath();
+    ctx.arc(j.currX, j.currY, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+}

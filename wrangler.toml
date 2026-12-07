@@ -1,0 +1,8 @@
+name = "vanguard-zero"
+compatibility_date = "2026-12-07"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "vanguard-zero-db"
+database_id = "local-dev-placeholder"
