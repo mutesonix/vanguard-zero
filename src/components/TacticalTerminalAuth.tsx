@@ -7,10 +7,10 @@ import {
   Lock,
   Radio,
   ShieldCheck,
-  Terminal,
   User,
   X,
 } from 'lucide-react';
+import { LobbyBackdrop3D } from './LobbyBackdrop3D';
 
 export interface TacticalTerminalAuthProps {
   mode?: 'fullscreen' | 'bindModal';
@@ -71,63 +71,74 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
   };
 
   const terminalCard = (
-    <div className="w-full max-w-[410px] tac-panel tac-corner rounded-[2px] border border-[#3e484c] overflow-hidden shadow-2xl">
-      {/* Terminal Top Header */}
-      <div className="px-4 py-3.5 bg-[#15191b] border-b border-[#2f383b] tac-grid-bg relative">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[#6ea86e]">
+    <div className="w-full max-w-[420px] cod-glass-dark rounded-[2px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.72)] relative">
+      {/* Subtle top olive-chartreuse hairline accent */}
+      <div className="h-[2px] w-full bg-gradient-to-r from-[#c9df42] via-[#c9df42]/45 to-transparent" />
+
+      {/* Card Header */}
+      {mode === 'bindModal' ? (
+        <div className="px-4 pt-3.5 pb-3 border-b border-white/12 relative overflow-hidden">
+          <div className="pointer-events-none absolute inset-0 cod-olive-wash opacity-80" />
+          <div className="relative flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#c9df42] shadow-[0_0_8px_rgba(201,223,66,0.8)]" />
+                <span className="font-mono-tac text-[9.5px] tracking-[0.2em] text-white/55 uppercase">
+                  TACTICAL OPERATIONS // CLOUD SYNC
+                </span>
+              </div>
+              <div className="mt-1 flex items-center gap-2 flex-wrap">
+                <h2 className="font-display-tac text-[26px] font-extrabold tracking-wider text-white leading-none uppercase">
+                  BIND CLOUD OPS
+                </h2>
+                <span className="cod-tag-yellow px-1.5 py-[2px] text-[10px] rounded-[2px] leading-none uppercase">
+                  UPLINK
+                </span>
+              </div>
+              <p className="font-sans-tac italic text-[11px] text-white/55 mt-1 leading-snug">
+                Link your local deployment record to an encrypted cloud callsign.
+              </p>
+            </div>
+
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={loading}
+                aria-label="Close uplink terminal"
+                className="cod-pill w-8 h-8 rounded-full flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="px-4 py-2.5 border-b border-white/10 bg-black/25 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[#c9df42]">
             <Radio className="w-3.5 h-3.5 animate-pulse" />
-            <span className="font-mono-tac text-[9.5px] font-bold tracking-[0.2em] uppercase">
+            <span className="font-mono-tac text-[9.5px] font-semibold tracking-[0.2em] uppercase">
               SEC-LINK // ENCRYPTED
             </span>
           </div>
-
-          {mode === 'bindModal' && onClose ? (
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={loading}
-              aria-label="Close uplink terminal"
-              className="p-1 bg-[#22282b] hover:bg-[#2c3438] border border-[#3f494d] text-[#d6d3c9] rounded-[2px] cursor-pointer disabled:opacity-50"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          ) : (
-            <span className="font-mono-tac text-[9px] text-[#7c8581] tracking-widest">
-              BUILD 0.9.4
-            </span>
-          )}
+          <span className="font-mono-tac text-[9px] text-white/40 tracking-[0.18em] uppercase">
+            BUILD 0.9.4
+          </span>
         </div>
-
-        <div className="mt-2 flex items-center gap-2.5">
-          <div className="w-9 h-9 bg-[#22291d] border border-[#647547] rounded-[2px] flex items-center justify-center shrink-0">
-            <Terminal className="w-5 h-5 text-[#cf9c3e]" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="font-mono-tac text-[15px] font-bold tracking-[0.12em] text-[#f0ede3] leading-tight uppercase">
-              VANGUARD ZERO
-            </h1>
-            <p className="font-mono-tac text-[9.5px] tracking-[0.14em] text-[#cf9c3e] uppercase mt-0.5">
-              {mode === 'bindModal'
-                ? 'BIND LOCAL OPS TO CLOUD PROFILE'
-                : 'TACTICAL UPLINK TERMINAL'}
-            </p>
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Bind Notice */}
       {mode === 'bindModal' && (
-        <div className="px-4 py-2 bg-[#1c231a] border-b border-[#3a4a35] flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-[#7fd17f] shrink-0" />
-          <p className="font-mono-tac text-[9.5px] text-[#b8cfb5] leading-snug">
-            YOUR CURRENT LOCAL GEAR, CREDITS & WAVE RECORD WILL MERGE INTO YOUR CLOUD PROFILE.
+        <div className="px-4 py-2.5 bg-[#5e7330]/20 border-b border-[#c9df42]/25 flex items-start gap-2">
+          <ShieldCheck className="w-4 h-4 text-[#c9df42] shrink-0 mt-0.5" />
+          <p className="font-sans-tac italic text-[11px] text-[#dce8b0] leading-snug">
+            Your current local gear, credits &amp; wave record will merge cleanly into your cloud profile.
           </p>
         </div>
       )}
 
       {/* Mode Tabs */}
-      <div className="grid grid-cols-2 bg-[#101415] border-b border-[#2b3336]">
+      <div className="grid grid-cols-2 bg-black/30 border-b border-white/10">
         <button
           type="button"
           onClick={() => {
@@ -136,10 +147,10 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
           }}
           disabled={loading}
           className={[
-            'py-2.5 font-mono-tac text-[11px] font-bold tracking-widest uppercase transition-colors cursor-pointer border-b-2',
+            'py-3 font-display-tac text-[14px] font-bold tracking-[0.12em] uppercase transition-all cursor-pointer border-b-2',
             tab === 'login'
-              ? 'text-[#f2cd80] bg-[#1a1f21] border-[#cf9c3e]'
-              : 'text-[#7a837f] hover:text-[#b7bdb8] border-transparent',
+              ? 'text-white bg-white/[0.04] border-[#c9df42]'
+              : 'text-white/45 hover:text-white/80 border-transparent',
           ].join(' ')}
         >
           SIGN IN
@@ -152,10 +163,10 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
           }}
           disabled={loading}
           className={[
-            'py-2.5 font-mono-tac text-[11px] font-bold tracking-widest uppercase transition-colors cursor-pointer border-b-2',
+            'py-3 font-display-tac text-[14px] font-bold tracking-[0.12em] uppercase transition-all cursor-pointer border-b-2',
             tab === 'register'
-              ? 'text-[#f2cd80] bg-[#1a1f21] border-[#cf9c3e]'
-              : 'text-[#7a837f] hover:text-[#b7bdb8] border-transparent',
+              ? 'text-white bg-white/[0.04] border-[#c9df42]'
+              : 'text-white/45 hover:text-white/80 border-transparent',
           ].join(' ')}
         >
           ENLIST (REGISTER)
@@ -163,16 +174,16 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
       </div>
 
       {/* Auth Form */}
-      <form onSubmit={handleSubmit} className="p-4 bg-[#14181a] flex flex-col gap-3.5">
+      <form onSubmit={handleSubmit} className="p-4 flex flex-col gap-3.5">
         <div className="flex flex-col gap-1.5">
           <label
             htmlFor="vz-callsign"
-            className="font-mono-tac text-[9.5px] font-bold tracking-widest text-[#9aa39e] uppercase"
+            className="font-mono-tac text-[9.5px] font-semibold tracking-[0.18em] text-white/60 uppercase"
           >
             OPERATOR CALLSIGN
           </label>
           <div className="relative flex items-center">
-            <User className="w-4 h-4 text-[#6d7774] absolute left-2.5 pointer-events-none" />
+            <User className="w-4 h-4 text-white/40 absolute left-3 pointer-events-none" />
             <input
               id="vz-callsign"
               type="text"
@@ -185,7 +196,7 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
               autoComplete="username"
               maxLength={24}
               disabled={loading}
-              className="w-full pl-9 pr-3 py-2.5 bg-[#0e1213] border border-[#343d40] focus:border-[#cf9c3e] rounded-[2px] font-mono-tac text-[13px] text-[#ece9df] placeholder:text-[#4e5754] focus:outline-none disabled:opacity-60"
+              className="w-full h-11 pl-9 pr-3 bg-black/45 border border-white/12 focus:border-[#c9df42] focus:ring-1 focus:ring-[#c9df42]/35 rounded-[2px] font-mono-tac text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors disabled:opacity-60"
             />
           </div>
         </div>
@@ -193,12 +204,12 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
         <div className="flex flex-col gap-1.5">
           <label
             htmlFor="vz-passphrase"
-            className="font-mono-tac text-[9.5px] font-bold tracking-widest text-[#9aa39e] uppercase"
+            className="font-mono-tac text-[9.5px] font-semibold tracking-[0.18em] text-white/60 uppercase"
           >
             ACCESS PASSPHRASE
           </label>
           <div className="relative flex items-center">
-            <Lock className="w-4 h-4 text-[#6d7774] absolute left-2.5 pointer-events-none" />
+            <Lock className="w-4 h-4 text-white/40 absolute left-3 pointer-events-none" />
             <input
               id="vz-passphrase"
               type={showPassword ? 'text' : 'password'}
@@ -210,13 +221,13 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
               placeholder="MIN 6 CHARACTERS"
               autoComplete={tab === 'login' ? 'current-password' : 'new-password'}
               disabled={loading}
-              className="w-full pl-9 pr-10 py-2.5 bg-[#0e1213] border border-[#343d40] focus:border-[#cf9c3e] rounded-[2px] font-mono-tac text-[13px] text-[#ece9df] placeholder:text-[#4e5754] focus:outline-none disabled:opacity-60"
+              className="w-full h-11 pl-9 pr-10 bg-black/45 border border-white/12 focus:border-[#c9df42] focus:ring-1 focus:ring-[#c9df42]/35 rounded-[2px] font-mono-tac text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors disabled:opacity-60"
             />
             <button
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
               aria-label={showPassword ? 'Hide passphrase' : 'Show passphrase'}
-              className="absolute right-2 p-1 text-[#7a837f] hover:text-[#d6d3c9] cursor-pointer"
+              className="absolute right-2 p-1.5 text-white/45 hover:text-white transition-colors cursor-pointer"
             >
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
@@ -227,10 +238,10 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
         {displayedError && (
           <div
             role="alert"
-            className="p-2.5 bg-[#2d1614] border border-[#b84b39] rounded-[2px] flex items-start gap-2"
+            className="p-2.5 bg-[#361311]/80 border border-[#d94c3d]/50 border-l-2 border-l-[#eb6354] rounded-[2px] flex items-start gap-2"
           >
-            <AlertCircle className="w-4 h-4 text-[#eb7d6a] shrink-0 mt-0.5" />
-            <span className="font-mono-tac text-[10px] text-[#f2a094] leading-snug tracking-wide">
+            <AlertCircle className="w-4 h-4 text-[#f07b6e] shrink-0 mt-0.5" />
+            <span className="font-mono-tac text-[10px] text-[#f7b4ac] leading-snug tracking-wide break-words">
               ERR // {displayedError}
             </span>
           </div>
@@ -240,7 +251,7 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
         <button
           type="submit"
           disabled={loading}
-          className="w-full flex items-center justify-center gap-2 py-2.5 px-3 bg-[#56633d] hover:bg-[#667549] disabled:opacity-55 border border-[#8ca065] text-[#f3f0e6] font-mono-tac text-[12px] font-bold tracking-[0.14em] uppercase rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors"
+          className="w-full h-11 flex items-center justify-center gap-2 px-4 bg-[#c9df42] hover:bg-[#d7ed52] active:bg-[#b8ce35] disabled:opacity-55 text-[#0c100a] font-display-tac text-base font-extrabold tracking-widest uppercase rounded-[2px] shadow-[0_0_24px_rgba(201,223,66,0.22)] cursor-pointer disabled:cursor-not-allowed transition-colors"
         >
           {loading ? (
             <>
@@ -257,24 +268,24 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
         {/* Fullscreen Guest Fallback */}
         {mode === 'fullscreen' && onGuestContinue && (
           <>
-            <div className="flex items-center gap-2.5 my-0.5">
-              <div className="flex-1 h-px bg-[#2a3134]" />
-              <span className="font-mono-tac text-[9px] tracking-widest text-[#68726f]">
+            <div className="flex items-center gap-3 my-0.5">
+              <div className="flex-1 h-px bg-white/10" />
+              <span className="font-mono-tac text-[9px] tracking-[0.2em] text-white/40 uppercase">
                 OFFLINE FALLBACK
               </span>
-              <div className="flex-1 h-px bg-[#2a3134]" />
+              <div className="flex-1 h-px bg-white/10" />
             </div>
 
             <button
               type="button"
               onClick={onGuestContinue}
               disabled={loading}
-              className="w-full py-2.5 px-3 bg-[#1c2123] hover:bg-[#252c2f] disabled:opacity-50 border border-[#455054] text-[#d6d3c9] font-mono-tac text-[11px] font-bold tracking-[0.12em] uppercase rounded-[2px] cursor-pointer transition-colors"
+              className="w-full h-11 px-4 cod-pill hover:bg-white/10 active:bg-white/15 disabled:opacity-50 text-white/90 font-display-tac text-[14px] font-bold tracking-[0.12em] uppercase rounded-full cursor-pointer transition-colors"
             >
               CONTINUE AS GUEST (LOCAL OPS)
             </button>
-            <p className="font-mono-tac text-[8.5px] text-center text-[#6e7774] tracking-wider">
-              LOCAL PROGRESS CAN BE BOUND TO A CLOUD CALLSIGN AT ANY TIME FROM BASE CAMP.
+            <p className="font-sans-tac italic text-[10.5px] text-center text-white/45 leading-snug px-1">
+              Local progress can be bound to a cloud callsign at any time from Base Camp.
             </p>
           </>
         )}
@@ -285,7 +296,7 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
   if (mode === 'bindModal') {
     return (
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-[#07090a]/88 backdrop-blur-[2px] p-3"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-[#060908]/80 backdrop-blur-md p-3.5 overflow-y-auto"
         role="dialog"
         aria-modal="true"
         aria-label="Bind Cloud Account"
@@ -296,21 +307,42 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
   }
 
   return (
-    <div className="w-full max-w-[480px] h-full mx-auto flex flex-col items-center justify-center px-4 py-6 bg-[#0d1011] tac-grid-bg tac-scanlines relative overflow-y-auto tac-scroll">
-      <div className="w-full flex flex-col items-center">
-        <div className="mb-4 text-center">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-[#181e1a] border border-[#3e4e3a] rounded-[1px] mb-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#6ea86e]" />
-            <span className="font-mono-tac text-[9px] font-bold tracking-[0.2em] text-[#95ba95] uppercase">
-              OPERATION: ASHEN HIVE
-            </span>
-          </div>
-          <p className="font-mono-tac text-[10px] tracking-widest text-[#7d8682]">
-            SECTOR 09 // TACTICAL DEFENSE NETWORK
-          </p>
-        </div>
+    <div className="w-full max-w-[480px] h-full mx-auto relative overflow-hidden bg-[#080b0a]">
+      {/* Full-bleed live 3D outpost & operator silhouette backdrop */}
+      <LobbyBackdrop3D mode="auth" className="pointer-events-none absolute inset-0 w-full h-full" />
+      {/* Moody dark gradient scrim */}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#070a09]/50 via-[#080c0b]/60 to-[#060807]/90" />
+      {/* Upper-left radial olive glow */}
+      <div className="pointer-events-none absolute inset-0 cod-olive-wash" />
 
-        {terminalCard}
+      {/* Scrollable Portrait Layout */}
+      <div className="relative z-10 w-full h-full overflow-y-auto tac-scroll flex flex-col justify-center px-4 py-6">
+        <div className="w-full max-w-[420px] mx-auto flex flex-col gap-4">
+          {/* COD Editorial Title Lockup */}
+          <div className="px-0.5">
+            <div className="flex items-center gap-1.5 mb-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#c9df42] shadow-[0_0_8px_rgba(201,223,66,0.9)]" />
+              <span className="font-mono-tac text-[10px] font-semibold tracking-[0.22em] text-white/65 uppercase">
+                TACTICAL OPERATIONS // SEC-04
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="font-display-tac text-4xl font-extrabold tracking-wider text-white leading-none uppercase drop-shadow-[0_2px_14px_rgba(0,0,0,0.6)]">
+                VANGUARD ZERO
+              </h1>
+              <span className="cod-tag-yellow px-2 py-0.5 text-[10.5px] rounded-[2px] leading-none uppercase">
+                CLOUD OPS
+              </span>
+            </div>
+
+            <p className="font-sans-tac italic text-[12px] text-white/60 mt-1.5 leading-snug">
+              Forward tactical defense network // Authenticate to synchronize armory &amp; combat telemetry.
+            </p>
+          </div>
+
+          {terminalCard}
+        </div>
       </div>
     </div>
   );

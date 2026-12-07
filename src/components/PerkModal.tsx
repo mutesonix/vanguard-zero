@@ -18,28 +18,28 @@ const CATEGORY_STYLE: Record<
   { border: string; bg: string; text: string; icon: React.ReactNode }
 > = {
   BALLISTICS: {
-    border: '#788a55',
-    bg: 'rgba(86, 99, 61, 0.24)',
-    text: '#b6cc8b',
-    icon: <Crosshair className="w-3.5 h-3.5" />,
+    border: 'rgba(201, 223, 66, 0.4)',
+    bg: 'rgba(201, 223, 66, 0.12)',
+    text: '#d7ed52',
+    icon: <Crosshair className="w-4 h-4" />,
   },
   ORDNANCE: {
-    border: '#b57b32',
-    bg: 'rgba(181, 123, 50, 0.22)',
-    text: '#e6b86a',
-    icon: <Flame className="w-3.5 h-3.5" />,
+    border: 'rgba(227, 204, 46, 0.42)',
+    bg: 'rgba(227, 204, 46, 0.12)',
+    text: '#f0db56',
+    icon: <Flame className="w-4 h-4" />,
   },
   SUPPORT: {
-    border: '#4a7a8c',
-    bg: 'rgba(74, 122, 140, 0.22)',
-    text: '#8cc9df',
-    icon: <Radio className="w-3.5 h-3.5" />,
+    border: 'rgba(130, 204, 224, 0.4)',
+    bg: 'rgba(130, 204, 224, 0.12)',
+    text: '#9fd7e8',
+    icon: <Radio className="w-4 h-4" />,
   },
   SURVIVAL: {
-    border: '#5e965e',
-    bg: 'rgba(94, 150, 94, 0.22)',
-    text: '#9ad69a',
-    icon: <HeartPulse className="w-3.5 h-3.5" />,
+    border: 'rgba(136, 190, 92, 0.42)',
+    bg: 'rgba(136, 190, 92, 0.14)',
+    text: '#a4dc78',
+    icon: <HeartPulse className="w-4 h-4" />,
   },
 };
 
@@ -49,34 +49,49 @@ export const PerkModal: React.FC<PerkModalProps> = ({
   runLevel,
   onSelect,
 }) => {
+  const levelCode = String(runLevel).padStart(2, '0');
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#080a0b]/88 backdrop-blur-[2px] p-3"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#070a09]/78 backdrop-blur-md p-3 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Field Promotion Tactical Upgrade"
     >
-      <div className="w-full max-w-[430px] tac-panel tac-corner rounded-[2px] overflow-hidden shadow-2xl border border-[#444e51]">
-        {/* ATAK Header */}
-        <div className="px-4 py-3 bg-[#15191b] border-b border-[#2f373a] tac-grid-bg">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono-tac text-[10px] font-bold tracking-[0.18em] text-[#cf9c3e] uppercase">
-              TAC-NET UPLINK // COMBAT PAUSED
-            </span>
-            <span className="font-mono-tac text-[10px] font-bold px-1.5 py-0.5 bg-[#262e1e] border border-[#56633d] text-[#a9c47f] rounded-[1px]">
-              FIELD LVL {String(runLevel).padStart(2, '0')}
-            </span>
+      <div className="w-full max-w-[430px] cod-glass-dark rounded-[2px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.78)] relative">
+        {/* Top chartreuse hairline */}
+        <div className="h-[2px] w-full bg-gradient-to-r from-[#c9df42] via-[#c9df42]/45 to-transparent" />
+
+        {/* COD Editorial Header */}
+        <div className="px-4 pt-3.5 pb-3 border-b border-white/12 relative overflow-hidden">
+          <div className="pointer-events-none absolute inset-0 cod-olive-wash opacity-85" />
+          <div className="relative">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono-tac text-[9.5px] font-semibold tracking-[0.2em] text-white/60 uppercase">
+                COMBAT LEVEL {levelCode} // FIELD PROMOTION /
+              </span>
+              <span className="font-mono-tac text-[9px] text-[#c9df42] tracking-widest uppercase">
+                PAUSED
+              </span>
+            </div>
+
+            <div className="mt-1.5 flex items-center gap-2.5 flex-wrap">
+              <h2 className="font-display-tac text-[26px] font-extrabold tracking-wider text-white leading-none uppercase">
+                SELECT FIELD UPGRADE
+              </h2>
+              <span className="cod-tag-yellow px-1.5 py-[2px] text-[10px] rounded-[2px] leading-none uppercase">
+                LIVE
+              </span>
+            </div>
+
+            <p className="font-sans-tac italic text-[11px] text-white/55 mt-1 leading-snug">
+              Choose one tactical combat modification for immediate field deployment.
+            </p>
           </div>
-          <h2 className="font-mono-tac text-[14px] font-bold tracking-wider text-[#ece9df] mt-1 uppercase">
-            FIELD PROMOTION // SELECT TACTICAL UPGRADE
-          </h2>
-          <p className="font-mono-tac text-[9.5px] text-[#848c88] mt-0.5 tracking-wide">
-            CHOOSE ONE COMBAT MODIFICATION FOR CURRENT DEPLOYMENT
-          </p>
         </div>
 
-        {/* 3 Selectable Perk Cards */}
-        <div className="p-3 flex flex-col gap-2.5 bg-[#121617]">
+        {/* 3 Selectable Smoked-Glass Perk Cards */}
+        <div className="p-3 flex flex-col gap-2.5">
           {choices.map((perk) => {
             const currentStacks = activePerks.stacks[perk.id] ?? 0;
             const nextStack = Math.min(perk.maxStacks, currentStacks + 1);
@@ -87,75 +102,90 @@ export const PerkModal: React.FC<PerkModalProps> = ({
                 key={perk.id}
                 type="button"
                 onClick={() => onSelect(perk.id)}
-                className="group w-full text-left p-3 bg-[#1a1f21] hover:bg-[#22282b] active:bg-[#262d30] border border-[#343d40] hover:border-[#cf9c3e] rounded-[2px] transition-all cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#cf9c3e]"
+                className="group relative w-full text-left cod-tile hover:border-[#c9df42]/80 hover:bg-[#5e7330]/25 active:bg-[#5e7330]/35 rounded-[2px] pl-3.5 pr-3 py-3 overflow-hidden cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#c9df42]"
               >
-                {/* Top Meta Row */}
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-mono-tac text-[10px] font-bold px-1.5 py-[1px] bg-[#101415] border border-[#3b4447] text-[#cf9c3e] rounded-[1px]">
-                      {perk.code}
-                    </span>
-                    <span
-                      className="inline-flex items-center gap-1 font-mono-tac text-[9px] font-bold px-1.5 py-[1px] rounded-[1px] border tracking-wider"
-                      style={{
-                        borderColor: cat.border,
-                        backgroundColor: cat.bg,
-                        color: cat.text,
-                      }}
-                    >
-                      {cat.icon}
-                      {perk.category}
-                    </span>
+                {/* Left olive-lime accent strip */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3px] bg-[#c9df42]/70 group-hover:bg-[#c9df42] transition-colors"
+                />
+
+                <div className="flex items-start gap-3">
+                  {/* Crisp White Icon Badge */}
+                  <div className="w-9 h-9 mt-0.5 rounded-[2px] bg-white/[0.08] border border-white/14 group-hover:border-[#c9df42]/60 group-hover:bg-[#c9df42]/15 text-white group-hover:text-[#e3f573] flex items-center justify-center shrink-0 transition-colors">
+                    {cat.icon}
                   </div>
 
-                  {/* Stack Indicator */}
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="font-mono-tac text-[9.5px] font-bold tracking-wider text-[#9ea7a3]">
-                      LVL {currentStacks}/{perk.maxStacks}
-                    </span>
-                    <div className="flex items-center gap-[2px]">
-                      {Array.from({ length: perk.maxStacks }, (_, idx) => {
-                        const isOwned = idx < currentStacks;
-                        const isNext = idx === currentStacks;
-                        return (
-                          <span
-                            key={idx}
-                            className="w-2.5 h-1.5 rounded-[1px]"
-                            style={{
-                              backgroundColor: isOwned
-                                ? '#6ea86e'
-                                : isNext
-                                  ? '#cf9c3e'
-                                  : '#2b3336',
-                            }}
-                          />
-                        );
-                      })}
+                  {/* Main Body */}
+                  <div className="min-w-0 flex-1">
+                    {/* Top Meta Row: MIL-SPEC code + Category Pill + Stack Pips */}
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                        <span className="font-mono-tac text-[9.5px] font-bold px-1.5 py-[1px] bg-black/50 border border-white/14 text-[#c9df42] rounded-[1px] tracking-wider">
+                          {perk.code}
+                        </span>
+                        <span
+                          className="font-mono-tac text-[8.5px] font-bold px-1.5 py-[1px] rounded-[1px] border tracking-wider uppercase"
+                          style={{
+                            borderColor: cat.border,
+                            backgroundColor: cat.bg,
+                            color: cat.text,
+                          }}
+                        >
+                          {perk.category}
+                        </span>
+                      </div>
+
+                      {/* Stack Indicator */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-mono-tac text-[9px] font-semibold tracking-wider text-white/60">
+                          LVL {currentStacks}/{perk.maxStacks}
+                        </span>
+                        <div className="flex items-center gap-[2px]">
+                          {Array.from({ length: perk.maxStacks }, (_, idx) => {
+                            const isOwned = idx < currentStacks;
+                            const isNext = idx === currentStacks;
+                            return (
+                              <span
+                                key={idx}
+                                className="w-2.5 h-1.5 rounded-[1px]"
+                                style={{
+                                  backgroundColor: isOwned
+                                    ? '#c9df42'
+                                    : isNext
+                                      ? '#e3cc2e'
+                                      : 'rgba(255,255,255,0.14)',
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
 
-                {/* Title & Description */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-baseline gap-2 flex-wrap">
-                      <h3 className="font-sans-tac text-[14px] font-bold text-[#ece9df] group-hover:text-[#f5d58b] transition-colors">
-                        {perk.name}
-                      </h3>
-                      <span className="font-mono-tac text-[9px] uppercase tracking-wider text-[#7e8884]">
-                        // {perk.subtitle}
-                      </span>
+                    {/* Title + Subtitle + Description */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-baseline gap-1.5 flex-wrap">
+                          <h3 className="font-display-tac text-[18px] font-extrabold tracking-wide text-white group-hover:text-[#e6f779] leading-tight uppercase transition-colors">
+                            {perk.name}
+                          </h3>
+                          <span className="font-mono-tac text-[8.5px] uppercase tracking-wider text-white/40">
+                            // {perk.subtitle}
+                          </span>
+                        </div>
+                        <p className="font-sans-tac italic text-[11.5px] text-white/65 leading-snug mt-0.5">
+                          {perk.description}
+                        </p>
+                      </div>
+
+                      <div className="shrink-0 flex flex-col items-center justify-center pl-1 text-white/45 group-hover:text-[#c9df42] transition-colors">
+                        <ChevronRight className="w-4 h-4" />
+                        <span className="font-mono-tac text-[8px] font-bold tracking-wider">
+                          MK+{nextStack}
+                        </span>
+                      </div>
                     </div>
-                    <p className="font-sans-tac text-[11.5px] text-[#b4b8b0] leading-snug mt-1">
-                      {perk.description}
-                    </p>
-                  </div>
-
-                  <div className="shrink-0 flex flex-col items-center justify-center pl-1 text-[#77817e] group-hover:text-[#cf9c3e] transition-colors">
-                    <ChevronRight className="w-5 h-5" />
-                    <span className="font-mono-tac text-[8px] font-bold tracking-wider">
-                      MK+{nextStack}
-                    </span>
                   </div>
                 </div>
               </button>
@@ -164,13 +194,16 @@ export const PerkModal: React.FC<PerkModalProps> = ({
         </div>
 
         {/* Footer Telemetry */}
-        <div className="px-4 py-2 bg-[#15191b] border-t border-[#293134] flex items-center justify-between">
-          <span className="font-mono-tac text-[9px] tracking-widest text-[#6e7774]">
-            SELECT UPGRADE TO RESUME ENGAGEMENT
+        <div className="px-4 py-2 bg-black/30 border-t border-white/10 flex items-center justify-between gap-2">
+          <span className="font-mono-tac text-[8.5px] tracking-[0.16em] text-white/45 uppercase">
+            SELECT UPGRADE TO RESUME
           </span>
-          <span className="font-mono-tac text-[9px] tracking-widest text-[#6ea86e]">
-            LINK NOMINAL
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#c9df42]" />
+            <span className="font-mono-tac text-[8.5px] tracking-[0.16em] text-[#c9df42] uppercase">
+              TAC-NET NOMINAL
+            </span>
+          </div>
         </div>
       </div>
     </div>

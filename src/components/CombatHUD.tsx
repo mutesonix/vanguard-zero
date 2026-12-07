@@ -42,13 +42,19 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
   const waveFormatted = String(snapshot.wave).padStart(2, '0');
 
   const hpBarColor =
-    hpPct <= 30 ? 'bg-[#c44536]' : hpPct <= 55 ? 'bg-[#cf9c3e]' : 'bg-[#6ea86e]';
+    hpPct <= 30
+      ? 'bg-[#d94c3d] shadow-[0_0_8px_rgba(217,76,61,0.55)]'
+      : hpPct <= 55
+        ? 'bg-[#e3cc2e] shadow-[0_0_8px_rgba(227,204,46,0.45)]'
+        : 'bg-gradient-to-r from-[#88be5c] to-[#c9df42] shadow-[0_0_8px_rgba(201,223,66,0.45)]';
 
-  // Magazine block readout (cap visible blocks to 12 for crisp alignment)
+  // Magazine block readout (cap visible blocks to 12 for crisp mobile alignment)
   const blockCount = Math.min(12, Math.max(4, snapshot.maxAmmo));
   const filledBlocks = snapshot.reloading
     ? Math.floor(snapshot.reloadProgress * blockCount)
     : Math.ceil((snapshot.ammo / Math.max(1, snapshot.maxAmmo)) * blockCount);
+
+  const isLowAmmo = snapshot.ammo <= Math.max(2, Math.floor(snapshot.maxAmmo * 0.25));
 
   const perkEntries = (Object.entries(activePerks.stacks) as [PerkId, number][]).filter(
     ([, count]) => count > 0
@@ -56,97 +62,114 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
 
   const chatterAccent =
     snapshot.chatter?.priority === 'critical'
-      ? 'border-l-[#c44536] text-[#eb8d80]'
+      ? 'border-l-[#d94c3d] text-[#ff9c92]'
       : snapshot.chatter?.priority === 'warning'
-        ? 'border-l-[#cf9c3e] text-[#e5bf6e]'
-        : 'border-l-[#6ea86e] text-[#b4ccb0]';
+        ? 'border-l-[#e3cc2e] text-[#f2de63]'
+        : 'border-l-[#c9df42] text-[#d5ea67]';
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-2 select-none">
       {/* TOP TACTICAL STACK */}
       <div className="flex flex-col gap-1.5">
-        {/* ATAK / Squad-style Top Bar */}
-        <div className="flex items-center justify-between gap-1.5 border border-[#343d40] bg-[#131718]/90 px-2 py-1.5 backdrop-blur-[2px]">
-          {/* Sector + Wave */}
-          <div className="flex flex-col leading-none">
-            <div className="font-mono-tac flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-[#d6d3c9]">
-              <span className="inline-block h-1.5 w-1.5 bg-[#6ea86e]" />
-              <span>SEC-04 // WAVE {waveFormatted}</span>
+        {/* Frosted Slim Top Bar */}
+        <div className="cod-glass rounded-[2px] px-2.5 py-1.5 flex items-center justify-between gap-2">
+          {/* Left: Wave + Micro Tag + Telemetry */}
+          <div className="min-w-0 flex flex-col leading-none">
+            <div className="flex items-center gap-1.5">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#c9df42] shadow-[0_0_6px_rgba(201,223,66,0.9)] shrink-0" />
+              <span className="font-display-tac text-[15px] font-extrabold tracking-wider text-white leading-none uppercase">
+                WAVE {waveFormatted}
+              </span>
+              <span className="cod-tag-yellow px-1.5 py-[1px] text-[9px] rounded-[1px] leading-none uppercase">
+                SEC-04
+              </span>
             </div>
-            <div className="font-mono-tac mt-1 flex items-center gap-2.5 text-[9.5px] text-[#8f9894]">
-              <span className="flex items-center gap-1">
-                <Crosshair className="h-2.5 w-2.5 text-[#cf9c3e]" />
-                <span className="text-[#d6d3c9]">{snapshot.enemiesRemaining}</span>
+
+            <div className="font-mono-tac mt-1 flex items-center gap-2.5 text-[9.5px] text-white/55 leading-none">
+              <span className="flex items-center gap-1" title="Hostiles remaining">
+                <Crosshair className="h-2.5 w-2.5 text-[#c9df42]" />
+                <span className="text-white font-semibold">{snapshot.enemiesRemaining}</span>
                 <span>/{snapshot.enemiesTotal}</span>
               </span>
-              <span className="flex items-center gap-1">
-                <Skull className="h-2.5 w-2.5 text-[#9ca39f]" />
-                <span className="text-[#d6d3c9]">{snapshot.kills}</span>
+              <span className="flex items-center gap-1" title="Confirmed kills">
+                <Skull className="h-2.5 w-2.5 text-white/55" />
+                <span className="text-white/90 font-semibold">{snapshot.kills}</span>
               </span>
-              <span className="text-[#cf9c3e]">CR {snapshot.creditsEarned}</span>
+              <span className="text-[#e3cc2e] font-semibold">
+                CR {snapshot.creditsEarned}
+              </span>
             </div>
           </div>
 
-          {/* Interactive Controls */}
-          <div className="pointer-events-auto flex items-center gap-1">
+          {/* Right: Sleek Frosted Pill Controls */}
+          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={onToggleSound}
               aria-label={soundEnabled ? 'Mute audio' : 'Unmute audio'}
-              className="flex h-7 w-7 items-center justify-center border border-[#384245] bg-[#1c2123] text-[#c7c5bc] transition-colors hover:border-[#6e7d79] hover:text-white active:bg-[#262d30]"
+              className="cod-pill flex h-8 w-8 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/12 hover:text-white active:bg-white/20 cursor-pointer"
             >
-              {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5 text-[#848c88]" />}
+              {soundEnabled ? (
+                <Volume2 className="h-3.5 w-3.5 text-[#c9df42]" />
+              ) : (
+                <VolumeX className="h-3.5 w-3.5 text-white/45" />
+              )}
             </button>
+
             <button
               type="button"
               onClick={onRetreatToBase}
               title="Retreat to Base (RTB)"
-              className="font-mono-tac flex h-7 items-center gap-1 border border-[#523431] bg-[#241817] px-2 text-[10px] font-semibold tracking-wider text-[#d98478] transition-colors hover:border-[#c44536] hover:text-[#f0a59b] active:bg-[#331e1c]"
+              className="cod-pill font-display-tac flex h-8 items-center gap-1 rounded-full px-2.5 text-[12px] font-bold tracking-wider text-white/90 uppercase transition-colors hover:border-[#d94c3d]/65 hover:bg-[#d94c3d]/25 hover:text-[#ffb4ac] active:bg-[#d94c3d]/35 cursor-pointer"
             >
-              <LogOut className="h-3 w-3" />
+              <LogOut className="h-3 w-3 text-[#eb6a5b]" />
               <span>RTB</span>
             </button>
           </div>
         </div>
 
-        {/* Boss Health Banner */}
+        {/* Slim Crimson-Glass Boss Bar */}
         {snapshot.bossName && (
-          <div className="border border-[#783129] bg-[#1a1212]/92 px-2.5 py-1.5">
-            <div className="font-mono-tac mb-1 flex items-center justify-between text-[10px] font-bold tracking-wider">
-              <span className="flex items-center gap-1.5 text-[#eb7c6c]">
-                <ShieldAlert className="h-3.5 w-3.5 text-[#c44536]" />
-                PRIORITY TARGET // {snapshot.bossName}
+          <div className="rounded-[2px] border border-[#d94c3d]/55 bg-gradient-to-r from-[#2c100f]/82 via-[#1a0c0c]/86 to-[#2c100f]/82 backdrop-blur-md px-2.5 py-1.5 shadow-[0_6px_20px_rgba(217,76,61,0.2)]">
+            <div className="mb-1 flex items-center justify-between gap-2 leading-none">
+              <span className="font-display-tac flex items-center gap-1.5 text-[13px] font-extrabold tracking-wider text-[#ff978b] uppercase min-w-0 truncate">
+                <ShieldAlert className="h-3.5 w-3.5 text-[#eb5d4e] shrink-0" />
+                <span className="truncate">PRIORITY TARGET // {snapshot.bossName}</span>
               </span>
-              <span className="text-[#d6d3c9]">
+              <span className="font-mono-tac text-[9.5px] font-semibold text-white/85 shrink-0">
                 {snapshot.bossHp}/{snapshot.bossMaxHp}
               </span>
             </div>
-            <div className="h-2 w-full bg-[#2a1b1a] p-[1px]">
+            <div className="h-1.5 w-full rounded-[1px] bg-black/55 overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-[#a8382b] to-[#d9614a] transition-[width] duration-75"
+                className="h-full bg-gradient-to-r from-[#b83628] via-[#e35646] to-[#ff8e7a] transition-[width] duration-75"
                 style={{ width: `${bossPct}%` }}
               />
             </div>
           </div>
         )}
 
-        {/* Tactical Radio Chatter Subtitle Bar */}
+        {/* Floating Radio Chatter Ticker (Wrap-Safe on 390px) */}
         {snapshot.chatter && (
           <div
-            className={`flex items-center gap-2 border border-[#2c3436] border-l-2 bg-[#121617]/86 px-2 py-1 ${chatterAccent}`}
+            className={`cod-glass rounded-[2px] border-l-[2.5px] px-2.5 py-1.5 flex items-start gap-2 ${chatterAccent}`}
           >
-            <Radio className="h-3 w-3 shrink-0 opacity-80" />
-            <div className="font-mono-tac truncate text-[10px] leading-tight">
-              <span className="mr-1.5 font-bold opacity-95">[{snapshot.chatter.callsign}]</span>
-              <span className="text-[#d6d3c9]">{snapshot.chatter.text}</span>
+            <Radio className="h-3 w-3 shrink-0 mt-0.5 opacity-90" />
+            <div className="min-w-0 flex-1 text-[10.5px] leading-snug break-words">
+              <span className="font-mono-tac mr-1.5 font-bold tracking-wider uppercase">
+                [{snapshot.chatter.callsign}]
+              </span>
+              <span className="font-sans-tac italic text-white/85">
+                {snapshot.chatter.text}
+              </span>
             </div>
           </div>
         )}
       </div>
 
       {/* BOTTOM TACTICAL STATUS STRIP */}
-      <div className="flex flex-col gap-1">
-        {/* Compact Active Field Perk Badges */}
+      <div className="flex flex-col gap-1.5">
+        {/* Compact Active Field Perk Micro-Chips */}
         {perkEntries.length > 0 && (
           <div className="flex flex-wrap items-center gap-1">
             {perkEntries.map(([id, count]) => {
@@ -154,29 +177,31 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
               return (
                 <div
                   key={id}
-                  className="font-mono-tac flex items-center gap-1 border border-[#3a4538] bg-[#141916]/88 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-[#a8bf9b]"
+                  className="cod-pill rounded-[2px] px-1.5 py-[2px] font-mono-tac flex items-center gap-1 text-[8.5px] font-semibold tracking-wider text-white/80"
                 >
                   <span>{def?.code ?? id.toUpperCase()}</span>
-                  <span className="text-[#cf9c3e]">×{count}</span>
+                  <span className="text-[#c9df42] font-bold">×{count}</span>
                 </div>
               );
             })}
           </div>
         )}
 
-        {/* Operator Vitals, Magazine & Weapon Strip */}
-        <div className="border border-[#333c3f] bg-[#121617]/90 px-2 py-1.5 backdrop-blur-[2px]">
-          <div className="flex items-center justify-between gap-2">
+        {/* Ultra-Clean Smoked-Glass Telemetry Strip */}
+        <div className="cod-glass rounded-[2px] px-2.5 py-2">
+          <div className="flex items-center justify-between gap-2.5">
             {/* HP Column */}
             <div className="min-w-0 flex-1">
-              <div className="font-mono-tac mb-0.5 flex items-center justify-between text-[9.5px] leading-none">
-                <span className="tracking-wider text-[#8d9692]">ARMOR/HP</span>
-                <span className="font-bold text-[#d6d3c9]">
+              <div className="mb-1 flex items-baseline justify-between gap-1 leading-none">
+                <span className="font-mono-tac text-[8.5px] font-semibold tracking-[0.16em] text-white/55 uppercase">
+                  HP // ARMOR
+                </span>
+                <span className="font-display-tac text-[14px] font-extrabold tracking-wide text-white leading-none">
                   {snapshot.hp}
-                  <span className="text-[#78807c]">/{snapshot.maxHp}</span>
+                  <span className="text-white/45 font-bold">/{snapshot.maxHp}</span>
                 </span>
               </div>
-              <div className="h-2 w-full bg-[#22282a] p-[1px]">
+              <div className="h-1.5 w-full rounded-[1px] bg-black/55 overflow-hidden">
                 <div
                   className={`h-full transition-[width] duration-75 ${hpBarColor}`}
                   style={{ width: `${hpPct}%` }}
@@ -184,65 +209,72 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
               </div>
             </div>
 
-            {/* Divider */}
-            <div className="h-6 w-[1px] bg-[#2c3437]" />
+            {/* Subtle Hairline Divider */}
+            <div className="h-7 w-px bg-white/12 shrink-0" />
 
-            {/* Ammo & Weapon Column */}
-            <div className="w-[144px] shrink-0">
-              <div className="font-mono-tac mb-0.5 flex items-center justify-between text-[9.5px] leading-none">
+            {/* Weapon & Magazine Column */}
+            <div className="w-[156px] shrink-0">
+              <div className="mb-1 flex items-baseline justify-between gap-1 leading-none">
                 <span
-                  className="px-1 py-[1px] text-[8.5px] font-bold tracking-wider"
-                  style={{
-                    backgroundColor: tierStyle.badgeBg,
-                    color: tierStyle.textColor,
-                    border: `1px solid ${tierStyle.borderColor}`,
-                  }}
+                  className="font-display-tac text-[13px] font-extrabold tracking-wider uppercase truncate"
+                  style={{ color: tierStyle.textColor }}
                 >
                   {snapshot.weaponLabel} {tierStyle.mkLabel}
                 </span>
+
                 {snapshot.reloading ? (
-                  <span className="font-bold text-[#cf9c3e]">
+                  <span className="font-mono-tac text-[9px] font-bold text-[#e3cc2e] shrink-0 animate-pulse">
                     RLD {Math.round(snapshot.reloadProgress * 100)}%
                   </span>
                 ) : (
-                  <span className="font-bold text-[#d6d3c9]">
+                  <span
+                    className={[
+                      'font-display-tac text-[14px] font-extrabold tracking-wide leading-none shrink-0',
+                      isLowAmmo ? 'text-[#e3cc2e]' : 'text-white',
+                    ].join(' ')}
+                  >
                     {snapshot.ammo}
-                    <span className="text-[#78807c]">/{snapshot.maxAmmo}</span>
+                    <span className="text-white/45 font-bold">/{snapshot.maxAmmo}</span>
                   </span>
                 )}
               </div>
 
-              {/* Magazine visual ticks */}
-              <div className="flex h-2 items-center gap-[2px]">
+              {/* Crisp Magazine Block Indicators */}
+              <div className="flex h-1.5 items-center gap-[2px]">
                 {Array.from({ length: blockCount }).map((_, idx) => {
                   const active = idx < filledBlocks;
                   const blockColor = snapshot.reloading
                     ? active
-                      ? 'bg-[#cf9c3e]'
-                      : 'bg-[#262b2c]'
+                      ? 'bg-[#e3cc2e]'
+                      : 'bg-white/10'
                     : active
-                      ? snapshot.ammo <= Math.max(2, Math.floor(snapshot.maxAmmo * 0.25))
-                        ? 'bg-[#cf9c3e]'
-                        : 'bg-[#b7b4a8]'
-                      : 'bg-[#252a2c]';
-                  return <div key={idx} className={`h-full flex-1 ${blockColor}`} />;
+                      ? isLowAmmo
+                        ? 'bg-[#e3cc2e]'
+                        : 'bg-[#e9ede6]'
+                      : 'bg-white/12';
+                  return (
+                    <div
+                      key={idx}
+                      className={`h-full flex-1 rounded-[0.5px] transition-colors ${blockColor}`}
+                    />
+                  );
                 })}
               </div>
             </div>
           </div>
 
-          {/* Thin Run Level & XP Bar */}
-          <div className="mt-1.5 flex items-center gap-2">
-            <span className="font-mono-tac shrink-0 text-[9px] font-bold tracking-wider text-[#8fa883]">
-              OP LVL {String(snapshot.runLevel).padStart(2, '0')}
+          {/* Thin XP Progress Line */}
+          <div className="mt-1.5 pt-1.5 border-t border-white/[0.08] flex items-center gap-2">
+            <span className="font-mono-tac shrink-0 text-[8.5px] font-bold tracking-[0.14em] text-[#c9df42] uppercase">
+              LVL {String(snapshot.runLevel).padStart(2, '0')}
             </span>
-            <div className="h-1 flex-1 bg-[#202627]">
+            <div className="h-[3px] flex-1 rounded-full bg-white/10 overflow-hidden">
               <div
-                className="h-full bg-[#6ea86e] transition-[width] duration-100"
+                className="h-full bg-[#c9df42] shadow-[0_0_8px_rgba(201,223,66,0.55)] transition-[width] duration-100"
                 style={{ width: `${xpPct}%` }}
               />
             </div>
-            <span className="font-mono-tac shrink-0 text-[8.5px] text-[#7c8580]">
+            <span className="font-mono-tac shrink-0 text-[8px] text-white/50">
               {snapshot.runXp}/{snapshot.runXpToNext} XP
             </span>
           </div>
