@@ -20,15 +20,36 @@ import type {
   WaveClearSummary,
 } from '../types/game';
 import { soundEngine } from './sound';
+import type {
+  CombatRenderState,
+  RenderDecalState,
+  RenderDroneState,
+  RenderDynamicLight,
+  RenderEnemyState,
+  RenderFloatingText,
+  RenderHazardState,
+  RenderMortarState,
+  RenderObstacleState,
+  RenderPickupState,
+  RenderShellState,
+  RenderSmokeTrail,
+  RenderSparkState,
+  RenderTracerStreak,
+} from './three/types';
 
 export const ARENA_W = 390;
 export const ARENA_H = 690;
+
+export interface CombatEngineOptions {
+  externalRenderer?: boolean;
+}
 
 export interface CombatEngineCallbacks {
   onHudUpdate: (snapshot: CombatHudSnapshot) => void;
   onLevelUp: (choices: FieldPerkDefinition[], currentPerks: ActiveRunPerkState) => void;
   onWaveClear: (summary: WaveClearSummary) => void;
   onRunOver: (summary: RunOverSummary) => void;
+  onRenderFrame?: (state: CombatRenderState, dt: number) => void;
 }
 
 type ObstacleKind = 'sandbag' | 'barrier' | 'crater';
@@ -102,9 +123,32 @@ interface Projectile {
   hitIds: Set<number>;
   incendiaryStacks: number;
   ignoreSandbagId: number | null;
+  tracer: TracerStreak | null;
+  smokeTrail: SmokeTrail | null;
+}
+
+interface TracerStreak extends RenderTracerStreak {
+  active: boolean;
+}
+
+interface SmokeTrail extends RenderSmokeTrail {
+  active: boolean;
+}
+
+interface DynamicLight {
+  x: number;
+  y: number;
+  z: number;
+  color: number;
+  intensity: number;
+  maxIntensity: number;
+  distance: number;
+  life: number;
+  maxLife: number;
 }
 
 interface MortarLob {
+  id: number;
   kind: 'acid' | 'cryo';
   startX: number;
   startY: number;
@@ -118,6 +162,7 @@ interface MortarLob {
 }
 
 interface AcidPool {
+  id: number;
   x: number;
   y: number;
   radius: number;
@@ -128,6 +173,7 @@ interface AcidPool {
 }
 
 interface CryoZone {
+  id: number;
   x: number;
   y: number;
   radius: number;
@@ -148,6 +194,7 @@ interface Pickup {
 }
 
 interface GroundDecal {
+  id: number;
   kind: 'ichor' | 'scorch' | 'rubble' | 'crater_mark';
   x: number;
   y: number;
@@ -160,6 +207,7 @@ interface GroundDecal {
 }
 
 interface ShellCasing {
+  id: number;
   x: number;
   y: number;
   vx: number;
@@ -176,14 +224,19 @@ interface ShellCasing {
 interface Particle {
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
+  vz: number;
+  gravity: number;
+  bounce: number;
   size: number;
   color: string;
   alpha: number;
   life: number;
   maxLife: number;
   drag: number;
+  kind: 'spark' | 'ichor' | 'smoke' | 'debris' | 'cryo';
 }
 
 interface ShockwaveRing {
@@ -297,6 +350,51 @@ function segmentIntersectsRect(
   return tmin;
 }
 
+// Segment vs Circle swept intersection (returns earliest t in 0..1 or null)
+function segmentIntersectsCircle(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  cx: number,
+  cy: number,
+  r: number
+): number | null {
+  const fx = x1 - cx;
+  const fy = y1 - cy;
+  const r2 = r * r;
+  const c = fx * fx + fy * fy - r2;
+  if (c <= 0) {
+    return 0;
+  }
+
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const a = dx * dx + dy * dy;
+  if (a < 1e-8) {
+    return null;
+  }
+
+  const b = 2 * (fx * dx + fy * dy);
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) {
+    return null;
+  }
+
+  const sqrtDisc = Math.sqrt(disc);
+  const t1 = (-b - sqrtDisc) / (2 * a);
+  if (t1 >= 0 && t1 <= 1) {
+    return t1;
+  }
+
+  const t2 = (-b + sqrtDisc) / (2 * a);
+  if (t1 < 0 && t2 >= 0) {
+    return 0;
+  }
+
+  return null;
+}
+
 // Resolve circle against AABB, returning pushed coordinates and whether collision occurred
 function resolveCircleRect(
   cx: number,
@@ -347,12 +445,13 @@ function resolveCircleRect(
 }
 
 export class CombatEngine {
-  private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  private canvas: HTMLCanvasElement | HTMLElement;
+  private ctx: CanvasRenderingContext2D | null = null;
   private callbacks: CombatEngineCallbacks;
+  private externalRenderer = false;
 
-  private terrainCanvas: HTMLCanvasElement;
-  private terrainCtx: CanvasRenderingContext2D;
+  private terrainCanvas: HTMLCanvasElement | null = null;
+  private terrainCtx: CanvasRenderingContext2D | null = null;
 
   private rafId: number | null = null;
   private lastTimestamp = 0;
@@ -428,9 +527,12 @@ export class CombatEngine {
     burstLeft: 0,
     burstTimer: 0,
     rotorPhase: 0,
+    muzzleFlashTimer: 0,
   };
   private orbitalAngle = 0;
   private orbitalFireTimers: number[] = [0.3, 0.6, 0.9];
+  private orbitalAngles: number[] = [-Math.PI * 0.5, -Math.PI * 0.5, -Math.PI * 0.5];
+  private orbitalMuzzleFlashes: number[] = [0, 0, 0];
 
   // Wave & Run metrics
   private wave = 1;
@@ -453,6 +555,9 @@ export class CombatEngine {
   private obstacles: Obstacle[] = [];
   private enemies: Enemy[] = [];
   private projectiles: Projectile[] = [];
+  private tracerStreaks: TracerStreak[] = [];
+  private smokeTrails: SmokeTrail[] = [];
+  private dynamicLights: DynamicLight[] = [];
   private mortars: MortarLob[] = [];
   private acidPools: AcidPool[] = [];
   private cryoZones: CryoZone[] = [];
@@ -466,6 +571,8 @@ export class CombatEngine {
 
   // Camera juice
   private shakeIntensity = 0;
+  private currentShakeX = 0;
+  private currentShakeY = 0;
   private damageVignette = 0;
 
   // Radio chatter
@@ -479,23 +586,34 @@ export class CombatEngine {
   // HUD throttle
   private hudEmitTimer = 0;
 
-  constructor(canvas: HTMLCanvasElement, callbacks: CombatEngineCallbacks) {
+  constructor(
+    canvas: HTMLCanvasElement | HTMLElement,
+    callbacks: CombatEngineCallbacks,
+    options?: CombatEngineOptions
+  ) {
     this.canvas = canvas;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Could not acquire 2D rendering context for CombatEngine');
-    }
-    this.ctx = ctx;
     this.callbacks = callbacks;
+    this.externalRenderer = Boolean(options?.externalRenderer || callbacks.onRenderFrame);
 
-    this.terrainCanvas = document.createElement('canvas');
-    this.terrainCanvas.width = ARENA_W * 2;
-    this.terrainCanvas.height = ARENA_H * 2;
-    const tctx = this.terrainCanvas.getContext('2d');
-    if (!tctx) {
-      throw new Error('Could not acquire offscreen terrain 2D context');
+    if (!this.externalRenderer) {
+      if (!(canvas instanceof HTMLCanvasElement)) {
+        throw new Error('CombatEngine requires an HTMLCanvasElement when externalRenderer is false');
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Could not acquire 2D rendering context for CombatEngine');
+      }
+      this.ctx = ctx;
+
+      this.terrainCanvas = document.createElement('canvas');
+      this.terrainCanvas.width = ARENA_W * 2;
+      this.terrainCanvas.height = ARENA_H * 2;
+      const tctx = this.terrainCanvas.getContext('2d');
+      if (!tctx) {
+        throw new Error('Could not acquire offscreen terrain 2D context');
+      }
+      this.terrainCtx = tctx;
     }
-    this.terrainCtx = tctx;
 
     this.resize();
   }
@@ -510,11 +628,13 @@ export class CombatEngine {
     this.cssHeight = cssH;
     this.dpr = dpr;
 
-    const targetW = Math.round(cssW * dpr);
-    const targetH = Math.round(cssH * dpr);
-    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
-      this.canvas.width = targetW;
-      this.canvas.height = targetH;
+    if (!this.externalRenderer && this.canvas instanceof HTMLCanvasElement) {
+      const targetW = Math.round(cssW * dpr);
+      const targetH = Math.round(cssH * dpr);
+      if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+        this.canvas.width = targetW;
+        this.canvas.height = targetH;
+      }
     }
 
     const scale = Math.min(cssW / ARENA_W, cssH / ARENA_H);
@@ -557,6 +677,18 @@ export class CombatEngine {
     this.joystick.originY = originY;
     this.joystick.currX = currX;
     this.joystick.currY = currY;
+  }
+
+  public setJoystickRaw(
+    dx: number,
+    dy: number,
+    active: boolean,
+    originX: number,
+    originY: number,
+    currX: number,
+    currY: number
+  ): void {
+    this.setJoystickInput(dx, dy, active, originX, originY, currX, currY);
   }
 
   public setKeyboardVector(dx: number, dy: number): void {
@@ -692,6 +824,9 @@ export class CombatEngine {
     // Reset arena dynamic entities cleanly
     this.enemies = [];
     this.projectiles = [];
+    this.tracerStreaks = [];
+    this.smokeTrails = [];
+    this.dynamicLights = [];
     this.mortars = [];
     this.acidPools = [];
     this.cryoZones = [];
@@ -713,6 +848,8 @@ export class CombatEngine {
 
     this.reconDrone.x = this.player.x + 30;
     this.reconDrone.y = this.player.y - 24;
+    this.reconDrone.muzzleFlashTimer = 0;
+    this.orbitalMuzzleFlashes = [0, 0, 0];
 
     this.generateTerrainTexture(waveNum);
     this.generateObstacles(waveNum);
@@ -745,6 +882,7 @@ export class CombatEngine {
 
   private generateTerrainTexture(waveNum: number): void {
     const tctx = this.terrainCtx;
+    if (!tctx) return;
     const w = ARENA_W;
     const h = ARENA_H;
     tctx.save();
@@ -1118,9 +1256,285 @@ export class CombatEngine {
       }
     }
 
-    this.render();
+    if (this.shakeIntensity > 0.1) {
+      this.currentShakeX = (Math.random() - 0.5) * 2 * this.shakeIntensity;
+      this.currentShakeY = (Math.random() - 0.5) * 2 * this.shakeIntensity;
+    } else {
+      this.currentShakeX = 0;
+      this.currentShakeY = 0;
+    }
+
+    if (this.callbacks.onRenderFrame) {
+      this.callbacks.onRenderFrame(this.getRenderState(), dt);
+    } else if (!this.externalRenderer) {
+      this.render();
+    }
+
     this.rafId = requestAnimationFrame(this.loop);
   };
+
+  public getRenderState(): CombatRenderState {
+    const p = this.player;
+    const weaponKind = this.stats?.weaponKind ?? 'rifle';
+    const weaponTier = this.stats?.weaponTier ?? 1;
+    const range = this.stats?.range ?? 290;
+    const reloadTime = this.stats?.reloadTime ?? 1.45;
+    const droneTier = this.stats?.droneTier ?? 0;
+
+    const cos = Math.cos(p.angle);
+    const sin = Math.sin(p.angle);
+    const muzzleDist = (weaponKind === 'railgun' ? 21 : 17) - p.recoilOffset * 0.4;
+    const muzzleX = p.x + cos * muzzleDist;
+    const muzzleY = p.y + sin * muzzleDist;
+
+    let targetX: number | null = null;
+    let targetY: number | null = null;
+    let targetRadius = 0;
+    if (p.lockedTargetId !== null) {
+      const target = this.enemies.find((e) => e.id === p.lockedTargetId);
+      if (target) {
+        targetX = target.x;
+        targetY = target.y;
+        targetRadius = target.radius;
+      }
+    }
+
+    const obstacles: RenderObstacleState[] = this.obstacles.map((obs) => ({
+      id: obs.id,
+      kind: obs.kind,
+      x: obs.x,
+      y: obs.y,
+      w: obs.w,
+      h: obs.h,
+      radius: obs.radius,
+      hpRatio: clamp(obs.hp / obs.maxHp, 0, 1),
+      destroyed: obs.destroyed,
+      hitFlash: obs.hitFlash,
+    }));
+
+    const enemies: RenderEnemyState[] = this.enemies.map((e) => {
+      let renderState: RenderEnemyState['state'] = 'advance';
+      if (e.state === 'charging' || e.state === 'lunge') {
+        renderState = 'charging';
+      } else if (
+        e.state === 'spit_windup' ||
+        e.state === 'charge_telegraph' ||
+        e.state === 'boss_barrage' ||
+        e.state === 'boss_spawn'
+      ) {
+        renderState = 'windup';
+      } else if (e.state === 'stunned') {
+        renderState = 'stunned';
+      }
+
+      return {
+        id: e.id,
+        kind: e.kind,
+        x: e.x,
+        y: e.y,
+        radius: e.radius,
+        angle: e.angle,
+        hpRatio: clamp(e.hp / e.maxHp, 0, 1),
+        legPhase: e.legPhase,
+        hitFlash: e.hitFlash,
+        state: renderState,
+        stateTimer: e.stateTimer,
+        chargeDirX: e.chargeDirX,
+        chargeDirY: e.chargeDirY,
+        slowed: e.slowTimer > 0,
+        burning: e.burnTimer > 0,
+      };
+    });
+
+    const tracers: RenderTracerStreak[] = this.tracerStreaks.map((tr) => ({
+      id: tr.id,
+      x0: tr.x0,
+      y0: tr.y0,
+      x1: tr.x1,
+      y1: tr.y1,
+      kind: tr.kind,
+      life: tr.life,
+      maxLife: tr.maxLife,
+      width: tr.width,
+    }));
+
+    const smokeTrails: RenderSmokeTrail[] = this.smokeTrails.map((st) => ({
+      x0: st.x0,
+      y0: st.y0,
+      x1: st.x1,
+      y1: st.y1,
+      life: st.life,
+      maxLife: st.maxLife,
+      kind: st.kind,
+    }));
+
+    const mortars: RenderMortarState[] = this.mortars.map((m) => ({
+      id: m.id,
+      startX: m.startX,
+      startY: m.startY,
+      targetX: m.targetX,
+      targetY: m.targetY,
+      progress: clamp(m.elapsed / m.duration, 0, 1),
+      radius: m.blastRadius,
+      kind: m.kind,
+    }));
+
+    const hazards: RenderHazardState[] = [
+      ...this.acidPools.map((pool) => ({
+        id: pool.id,
+        x: pool.x,
+        y: pool.y,
+        radius: pool.radius,
+        lifeRatio: clamp(pool.life / pool.maxLife, 0, 1),
+        kind: 'acid' as const,
+      })),
+      ...this.cryoZones.map((zone) => ({
+        id: zone.id,
+        x: zone.x,
+        y: zone.y,
+        radius: zone.radius,
+        lifeRatio: clamp(zone.life / zone.maxLife, 0, 1),
+        kind: 'cryo' as const,
+      })),
+    ];
+
+    const pickups: RenderPickupState[] = this.pickups.map((item) => ({
+      id: item.id,
+      x: item.x,
+      y: item.y,
+      kind: item.kind,
+      bobPhase: this.runTime * 4.5 + item.id * 1.1,
+    }));
+
+    const shells: RenderShellState[] = this.shells.map((s) => ({
+      id: s.id,
+      x: s.x,
+      y: s.y,
+      z: s.z,
+      angle: s.angle,
+      lifeRatio: clamp(s.life / s.maxLife, 0, 1),
+    }));
+
+    const sparks: RenderSparkState[] = this.particles.map((pt) => ({
+      x: pt.x,
+      y: pt.y,
+      z: pt.z,
+      vx: pt.vx,
+      vy: pt.vy,
+      vz: pt.vz,
+      color: pt.color,
+      size: pt.size,
+      lifeRatio: clamp(pt.life / pt.maxLife, 0, 1),
+      kind: pt.kind,
+    }));
+
+    const decals: RenderDecalState[] = this.decals.map((d) => ({
+      id: d.id,
+      x: d.x,
+      y: d.y,
+      radius: d.radius,
+      rotation: d.angle,
+      alpha: d.alpha * clamp(d.life / Math.min(4, d.maxLife), 0, 1),
+      kind: d.kind === 'crater_mark' ? 'scorch' : d.kind,
+    }));
+
+    const drones: RenderDroneState[] = [];
+    if (droneTier > 0) {
+      drones.push({
+        id: 900001,
+        x: this.reconDrone.x,
+        y: this.reconDrone.y,
+        angle: this.reconDrone.angle,
+        muzzleFlash: this.reconDrone.muzzleFlashTimer,
+        kind: 'equipped',
+      });
+    }
+    const orbitalStacks = this.perks.stacks.orbital_drone ?? 0;
+    for (let i = 0; i < orbitalStacks; i++) {
+      const theta = this.orbitalAngle + (i * Math.PI * 2) / orbitalStacks;
+      const ox = p.x + Math.cos(theta) * 44;
+      const oy = p.y + Math.sin(theta) * 44;
+      drones.push({
+        id: 900010 + i,
+        x: ox,
+        y: oy,
+        angle: this.orbitalAngles[i] ?? theta + Math.PI * 0.5,
+        muzzleFlash: this.orbitalMuzzleFlashes[i] ?? 0,
+        kind: 'orbital',
+      });
+    }
+
+    const floatingTexts: RenderFloatingText[] = this.floatingTexts.map((ft) => ({
+      x: ft.x,
+      y: ft.y,
+      text: ft.text,
+      color: ft.color,
+      size: ft.size,
+      lifeRatio: clamp(ft.life / ft.maxLife, 0, 1),
+    }));
+
+    const dynamicLights: RenderDynamicLight[] = this.dynamicLights.map((lt) => ({
+      x: lt.x,
+      y: lt.y,
+      z: lt.z,
+      color: lt.color,
+      intensity: lt.intensity,
+      distance: lt.distance,
+    }));
+
+    return {
+      arenaW: ARENA_W,
+      arenaH: ARENA_H,
+      wave: this.wave,
+      runTime: this.runTime,
+      shakeX: this.currentShakeX,
+      shakeY: this.currentShakeY,
+      damageVignette: this.damageVignette,
+      player: {
+        x: p.x,
+        y: p.y,
+        vx: p.vx,
+        vy: p.vy,
+        angle: p.angle,
+        moving: p.isMoving,
+        recoilOffset: p.recoilOffset,
+        muzzleFlashTimer: p.muzzleFlashTimer,
+        muzzleX,
+        muzzleY,
+        hitFlashTimer: p.hitFlashTimer,
+        reloading: p.reloading,
+        reloadProgress: p.reloading ? clamp(p.reloadTimer / reloadTime, 0, 1) : 1,
+        weaponKind,
+        weaponTier,
+        range,
+        targetX,
+        targetY,
+        targetRadius,
+        medkitPulseTimer: p.medkitPulseTimer,
+        walkCycle: p.stridePhase,
+      },
+      obstacles,
+      enemies,
+      tracers,
+      smokeTrails,
+      mortars,
+      hazards,
+      pickups,
+      shells,
+      sparks,
+      decals,
+      drones,
+      floatingTexts,
+      dynamicLights,
+      joystick: {
+        active: this.joystick.active,
+        originX: this.joystick.originX,
+        originY: this.joystick.originY,
+        currX: this.joystick.currX,
+        currY: this.joystick.currY,
+      },
+    };
+  }
 
   private update(dt: number): void {
     this.runTime += dt;
@@ -1240,17 +1654,22 @@ export class CombatEngine {
       p.stepDustTimer -= dt;
       if (p.stepDustTimer <= 0) {
         p.stepDustTimer = 0.14;
-        this.particles.push({
+        this.pushParticle({
           x: p.x - dirX * 8 + (Math.random() - 0.5) * 6,
           y: p.y - dirY * 8 + (Math.random() - 0.5) * 6,
+          z: 2,
           vx: -dirX * 14 + (Math.random() - 0.5) * 14,
           vy: -dirY * 14 + (Math.random() - 0.5) * 14,
+          vz: 12 + Math.random() * 10,
+          gravity: -6,
+          bounce: 0,
           size: 2.5 + Math.random() * 2,
           color: '#7a7362',
           alpha: 0.34,
           life: 0.34,
           maxLife: 0.34,
           drag: 3.5,
+          kind: 'smoke',
         });
       }
     } else {
@@ -1383,6 +1802,19 @@ export class CombatEngine {
     return bestVisible ?? bestFallback;
   }
 
+  private getSupersonicSpeed(kind: 'rifle' | 'shotgun' | 'railgun' | 'drone'): number {
+    switch (kind) {
+      case 'rifle':
+        return 2800;
+      case 'shotgun':
+        return 2400;
+      case 'railgun':
+        return 4600;
+      case 'drone':
+        return 2600;
+    }
+  }
+
   private fireOperatorShot(): void {
     const p = this.player;
     if (p.ammo <= 0) {
@@ -1390,13 +1822,14 @@ export class CombatEngine {
       return;
     }
 
+    const weaponKind = this.stats.weaponKind;
     p.ammo -= 1;
-    p.recoilOffset = this.stats.weaponKind === 'shotgun' ? 6.5 : this.stats.weaponKind === 'railgun' ? 7.5 : 3.6;
-    p.muzzleFlashTimer = this.stats.weaponKind === 'shotgun' ? 0.07 : 0.048;
+    p.recoilOffset = weaponKind === 'shotgun' ? 6.5 : weaponKind === 'railgun' ? 7.5 : 3.6;
+    p.muzzleFlashTimer = weaponKind === 'shotgun' ? 0.075 : weaponKind === 'railgun' ? 0.095 : 0.052;
 
     const cos = Math.cos(p.angle);
     const sin = Math.sin(p.angle);
-    const muzzleDist = this.stats.weaponKind === 'railgun' ? 21 : 17;
+    const muzzleDist = weaponKind === 'railgun' ? 21 : 17;
     const muzzleX = p.x + cos * muzzleDist;
     const muzzleY = p.y + sin * muzzleDist;
 
@@ -1412,15 +1845,43 @@ export class CombatEngine {
 
     const ricochetStacks = this.perks.stacks.hp_ricochet ?? 0;
     const incendiaryStacks = this.perks.stacks.incendiary_tracers ?? 0;
-    const pellets = this.stats.pellets;
+    // Supersonic shotgun fires a crisp 6-pellet flechette/buckshot spread
+    const pellets = weaponKind === 'shotgun' ? Math.max(6, this.stats.pellets) : this.stats.pellets;
+    const baseSpeed = this.getSupersonicSpeed(weaponKind);
+    const rangeMargin = weaponKind === 'railgun' ? 200 : weaponKind === 'shotgun' ? 50 : 120;
 
     for (let i = 0; i < pellets; i++) {
       const spreadOffset =
         pellets > 1
-          ? ((i / (pellets - 1)) - 0.5) * this.stats.spreadRad + (Math.random() - 0.5) * 0.05
+          ? ((i / (pellets - 1)) - 0.5) * this.stats.spreadRad + (Math.random() - 0.5) * 0.038
           : (Math.random() - 0.5) * this.stats.spreadRad;
       const shotAngle = p.angle + spreadOffset;
-      const speed = this.stats.projectileSpeed * (pellets > 1 ? 0.92 + Math.random() * 0.16 : 1);
+      const speed = baseSpeed * (pellets > 1 ? 0.94 + Math.random() * 0.12 : 1);
+
+      const tracerMaxLife =
+        weaponKind === 'railgun' ? 0.24 : weaponKind === 'shotgun' ? 0.075 : 0.09;
+      const tracerWidth =
+        weaponKind === 'railgun' ? 3.4 : weaponKind === 'shotgun' ? 1.35 : 1.65;
+      const tracer = this.spawnTracerStreak(
+        muzzleX,
+        muzzleY,
+        muzzleX + Math.cos(shotAngle) * 8,
+        muzzleY + Math.sin(shotAngle) * 8,
+        weaponKind,
+        tracerMaxLife,
+        tracerWidth
+      );
+
+      const smokeMaxLife =
+        weaponKind === 'railgun' ? 0.45 : weaponKind === 'shotgun' ? 0.32 : 0.36;
+      const smokeTrail = this.spawnSmokeTrail(
+        muzzleX,
+        muzzleY,
+        muzzleX + Math.cos(shotAngle) * 8,
+        muzzleY + Math.sin(shotAngle) * 8,
+        weaponKind === 'railgun' ? 'railgun' : 'bullet',
+        smokeMaxLife
+      );
 
       this.projectiles.push({
         id: this.nextEntityId++,
@@ -1435,45 +1896,68 @@ export class CombatEngine {
         armorPen: this.stats.armorPen,
         critChance: this.stats.critChance,
         critMult: this.stats.critMultiplier,
-        radius: this.stats.weaponKind === 'railgun' ? 3.2 : 2.3,
+        radius: weaponKind === 'railgun' ? 3.5 : 3.0,
         life: 0,
-        maxLife: this.stats.range / speed + 0.08,
-        weaponKind: this.stats.weaponKind,
-        pierceLeft: this.stats.weaponKind === 'railgun' ? 2 : 0,
+        maxLife: Math.max(0.09, (this.stats.range + rangeMargin) / speed),
+        weaponKind,
+        pierceLeft: weaponKind === 'railgun' ? 2 : 0,
         bouncesLeft: ricochetStacks,
         hitIds: new Set<number>(),
         incendiaryStacks,
         ignoreSandbagId: bracedSandbagId,
+        tracer,
+        smokeTrail,
       });
     }
 
-    // Muzzle smoke puff
-    this.particles.push({
-      x: muzzleX,
-      y: muzzleY,
-      vx: cos * 40 + (Math.random() - 0.5) * 20,
-      vy: sin * 40 + (Math.random() - 0.5) * 20,
-      size: this.stats.weaponKind === 'shotgun' ? 6 : 3.8,
-      color: '#a3a094',
-      alpha: 0.36,
-      life: 0.22,
-      maxLife: 0.22,
-      drag: 4,
-    });
+    // Intense brief muzzle flash dynamic light
+    if (weaponKind === 'railgun') {
+      this.spawnDynamicLight(muzzleX, muzzleY, 16, 0x8ae8ff, 40, 20, 0.11);
+      this.spawnDynamicLight(muzzleX, muzzleY, 15, 0xffc66b, 26, 16, 0.065);
+    } else if (weaponKind === 'shotgun') {
+      this.spawnDynamicLight(muzzleX, muzzleY, 16, 0xffb84d, 34, 19, 0.075);
+    } else {
+      this.spawnDynamicLight(muzzleX, muzzleY, 16, 0xffb84d, 24, 18, 0.055);
+    }
 
-    // Brass shell casing ejection to operator's right (+90 deg)
-    if (this.stats.weaponKind !== 'railgun') {
-      const rightAngle = p.angle + Math.PI * 0.5 + (Math.random() - 0.5) * 0.4;
-      const ejectSpeed = 48 + Math.random() * 34;
+    // Muzzle gas & gunsmoke puff
+    const puffCount = weaponKind === 'shotgun' ? 4 : weaponKind === 'railgun' ? 3 : 2;
+    for (let k = 0; k < puffCount; k++) {
+      const spreadA = p.angle + (Math.random() - 0.5) * 0.65;
+      const spd = 28 + Math.random() * 48;
+      this.pushParticle({
+        x: muzzleX,
+        y: muzzleY,
+        z: 15,
+        vx: Math.cos(spreadA) * spd,
+        vy: Math.sin(spreadA) * spd,
+        vz: 14 + Math.random() * 16,
+        gravity: -10,
+        bounce: 0,
+        size: weaponKind === 'shotgun' ? 5.2 + Math.random() * 2.2 : 3.4 + Math.random() * 1.4,
+        color: weaponKind === 'railgun' ? '#b8d9e6' : '#a8a498',
+        alpha: 0.36,
+        life: 0.24 + Math.random() * 0.14,
+        maxLife: 0.38,
+        drag: 4.5,
+        kind: 'smoke',
+      });
+    }
+
+    // Brass shell casing ejection to operator's right (+90 deg) with spin & concrete bounce
+    if (weaponKind !== 'railgun') {
+      const rightAngle = p.angle + Math.PI * 0.5 + (Math.random() - 0.5) * 0.36;
+      const ejectSpeed = 52 + Math.random() * 36;
       this.shells.push({
+        id: this.nextEntityId++,
         x: p.x + cos * 5,
         y: p.y + sin * 5,
         vx: Math.cos(rightAngle) * ejectSpeed,
         vy: Math.sin(rightAngle) * ejectSpeed,
-        z: 9,
-        vz: 42 + Math.random() * 20,
+        z: 13,
+        vz: 48 + Math.random() * 24,
         angle: Math.random() * Math.PI * 2,
-        vAngle: (Math.random() - 0.5) * 24,
+        vAngle: (Math.random() - 0.5) * 28,
         life: 6.5,
         maxLife: 6.5,
         settled: false,
@@ -1484,10 +1968,10 @@ export class CombatEngine {
     }
 
     // Weapon audio & camera punch
-    if (this.stats.weaponKind === 'shotgun') {
+    if (weaponKind === 'shotgun') {
       soundEngine.playShotgunBlast();
       this.addShake(4.2);
-    } else if (this.stats.weaponKind === 'railgun') {
+    } else if (weaponKind === 'railgun') {
       soundEngine.playRailgunCrack();
       this.addShake(5.5);
     } else {
@@ -1505,6 +1989,7 @@ export class CombatEngine {
 
     // 1. Equipped MQ-9X Recon Drone (hovering flank quad-rotor, fires even while moving)
     const droneTier = this.stats.droneTier;
+    this.reconDrone.muzzleFlashTimer = Math.max(0, this.reconDrone.muzzleFlashTimer - dt);
     if (droneTier !== 0) {
       const d = this.reconDrone;
       d.rotorPhase += dt * 32;
@@ -1520,6 +2005,7 @@ export class CombatEngine {
         if (d.burstLeft > 0) {
           d.burstTimer -= dt;
           if (d.burstTimer <= 0) {
+            d.muzzleFlashTimer = 0.055;
             this.fireDroneShot(d.x, d.y, d.angle, Math.round(12 * TIER_STYLES[droneTier].statMult), 0.2);
             d.burstLeft -= 1;
             d.burstTimer = 0.085;
@@ -1539,16 +2025,24 @@ export class CombatEngine {
     if (orbitalStacks > 0) {
       this.orbitalAngle += dt * 1.9;
       for (let i = 0; i < orbitalStacks; i++) {
+        this.orbitalMuzzleFlashes[i] = Math.max(0, (this.orbitalMuzzleFlashes[i] ?? 0) - dt);
         const theta = this.orbitalAngle + (i * Math.PI * 2) / orbitalStacks;
         const ox = p.x + Math.cos(theta) * 44;
         const oy = p.y + Math.sin(theta) * 44;
 
+        const nearestForAim = this.findNearestEnemy(ox, oy, 220);
+        const desiredAng = nearestForAim
+          ? Math.atan2(nearestForAim.y - oy, nearestForAim.x - ox)
+          : theta + Math.PI * 0.5;
+        this.orbitalAngles[i] = lerpAngle(this.orbitalAngles[i] ?? desiredAng, desiredAng, dt * 14);
+
         this.orbitalFireTimers[i] = (this.orbitalFireTimers[i] ?? 0.4) - dt;
         if (this.orbitalFireTimers[i] <= 0) {
-          const target = this.findNearestEnemy(ox, oy, 220);
-          if (target) {
-            const ang = Math.atan2(target.y - oy, target.x - ox);
+          if (nearestForAim) {
+            const ang = Math.atan2(nearestForAim.y - oy, nearestForAim.x - ox);
             const dmg = Math.max(10, Math.round(this.stats.damage * 0.58));
+            this.orbitalAngles[i] = ang;
+            this.orbitalMuzzleFlashes[i] = 0.055;
             this.fireDroneShot(ox, oy, ang, dmg, this.stats.armorPen * 0.6);
             this.orbitalFireTimers[i] = 0.52;
           } else {
@@ -1568,6 +2062,7 @@ export class CombatEngine {
           const cooldown = Math.max(2.1, 4.5 - (cryoStacks - 1) * 0.75);
           p.cryoTimer = cooldown;
           this.mortars.push({
+            id: this.nextEntityId++,
             kind: 'cryo',
             startX: p.x,
             startY: p.y,
@@ -1588,31 +2083,55 @@ export class CombatEngine {
   }
 
   private fireDroneShot(x: number, y: number, angle: number, damage: number, armorPen: number): void {
-    const speed = 720;
-    const spread = (Math.random() - 0.5) * 0.06;
+    const speed = this.getSupersonicSpeed('drone');
+    const spread = (Math.random() - 0.5) * 0.048;
     const a = angle + spread;
+    const mx = x + Math.cos(a) * 8;
+    const my = y + Math.sin(a) * 8;
+
+    const tracer = this.spawnTracerStreak(
+      mx,
+      my,
+      mx + Math.cos(a) * 8,
+      my + Math.sin(a) * 8,
+      'drone',
+      0.072,
+      1.25
+    );
+    const smokeTrail = this.spawnSmokeTrail(
+      mx,
+      my,
+      mx + Math.cos(a) * 8,
+      my + Math.sin(a) * 8,
+      'bullet',
+      0.26
+    );
+    this.spawnDynamicLight(mx, my, 24, 0xffca66, 15, 13, 0.045);
+
     this.projectiles.push({
       id: this.nextEntityId++,
       fromPlayer: true,
-      x: x + Math.cos(a) * 8,
-      y: y + Math.sin(a) * 8,
-      prevX: x,
-      prevY: y,
+      x: mx,
+      y: my,
+      prevX: mx,
+      prevY: my,
       vx: Math.cos(a) * speed,
       vy: Math.sin(a) * speed,
       damage,
       armorPen,
       critChance: this.stats.critChance * 0.5,
       critMult: 1.5,
-      radius: 2.0,
+      radius: 3.0,
       life: 0,
-      maxLife: 0.42,
+      maxLife: 310 / speed,
       weaponKind: 'drone',
       pierceLeft: 0,
       bouncesLeft: 0,
       hitIds: new Set<number>(),
       incendiaryStacks: 0,
       ignoreSandbagId: null,
+      tracer,
+      smokeTrail,
     });
   }
 
@@ -1656,17 +2175,22 @@ export class CombatEngine {
           e.hp -= burnDmg;
           e.hitFlash = 0.06;
           this.spawnFloatingText(e.x + (Math.random() - 0.5) * 10, e.y - e.radius, `${burnDmg}`, '#d96e38', 10);
-          this.particles.push({
+          this.pushParticle({
             x: e.x + (Math.random() - 0.5) * e.radius,
             y: e.y + (Math.random() - 0.5) * e.radius,
-            vx: (Math.random() - 0.5) * 20,
-            vy: -24 - Math.random() * 18,
+            z: 8,
+            vx: (Math.random() - 0.5) * 24,
+            vy: -18 + (Math.random() - 0.5) * 20,
+            vz: 32 + Math.random() * 26,
+            gravity: 35,
+            bounce: 0,
             size: 2.6,
-            color: '#d96e38',
-            alpha: 0.8,
+            color: '#ff7e2e',
+            alpha: 0.85,
             life: 0.3,
             maxLife: 0.3,
             drag: 2,
+            kind: 'spark',
           });
           if (e.hp <= 0) {
             this.killEnemy(i, false);
@@ -1729,6 +2253,7 @@ export class CombatEngine {
             const leadX = clamp(p.x + p.vx * 0.42 + (Math.random() - 0.5) * 20, 26, ARENA_W - 26);
             const leadY = clamp(p.y + p.vy * 0.42 + (Math.random() - 0.5) * 20, 62, ARENA_H - 26);
             this.mortars.push({
+              id: this.nextEntityId++,
               kind: 'acid',
               startX: e.x,
               startY: e.y,
@@ -1896,6 +2421,7 @@ export class CombatEngine {
         const tx = clamp(p.x + Math.cos(spreadAngle) * spreadRad, 32, ARENA_W - 32);
         const ty = clamp(p.y + Math.sin(spreadAngle) * spreadRad, 75, ARENA_H - 34);
         this.mortars.push({
+          id: this.nextEntityId++,
           kind: 'acid',
           startX: e.x,
           startY: e.y,
@@ -1937,6 +2463,8 @@ export class CombatEngine {
         // Boss Ground Slam shockwave!
         this.addShake(7.5);
         soundEngine.playEnemyDeath(false);
+        this.spawnDynamicLight(e.x, e.y, 14, 0xff9b38, 34, 26, 0.28);
+        this.spawnDebrisBurst(e.x, e.y, '#6e6a5c', 10);
         this.shockwaves.push({
           x: e.x,
           y: e.y,
@@ -2003,97 +2531,209 @@ export class CombatEngine {
   private updateProjectiles(dt: number): void {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const proj = this.projectiles[i];
-      proj.prevX = proj.x;
-      proj.prevY = proj.y;
-      proj.x += proj.vx * dt;
-      proj.y += proj.vy * dt;
+      const segX0 = proj.x;
+      const segY0 = proj.y;
+      const segX1 = proj.x + proj.vx * dt;
+      const segY1 = proj.y + proj.vy * dt;
+
+      proj.prevX = segX0;
+      proj.prevY = segY0;
+      proj.x = segX1;
+      proj.y = segY1;
       proj.life += dt;
 
-      if (
-        proj.life >= proj.maxLife ||
-        proj.x < -10 ||
-        proj.x > ARENA_W + 10 ||
-        proj.y < 30 ||
-        proj.y > ARENA_H + 10
-      ) {
-        this.projectiles.splice(i, 1);
-        continue;
-      }
+      // 1. Find closest swept obstacle intersection along (segX0, segY0) -> (segX1, segY1)
+      let bestObs: Obstacle | null = null;
+      let bestObsT = Infinity;
 
-      // Check obstacle impact (Jersey barriers block all; sandbags chip unless braced-ignored)
-      let hitCover = false;
       for (const obs of this.obstacles) {
         if (obs.destroyed || obs.kind === 'crater') continue;
         if (obs.kind === 'sandbag' && proj.ignoreSandbagId === obs.id) continue;
 
         const tHit = segmentIntersectsRect(
-          proj.prevX,
-          proj.prevY,
-          proj.x,
-          proj.y,
+          segX0,
+          segY0,
+          segX1,
+          segY1,
           obs.x,
           obs.y,
           obs.w,
           obs.h
         );
-        if (tHit !== null) {
-          const hx = proj.prevX + (proj.x - proj.prevX) * tHit;
-          const hy = proj.prevY + (proj.y - proj.prevY) * tHit;
-          this.damageObstacle(obs, proj.damage * 0.45);
-          this.spawnSparks(hx, hy, obs.kind === 'barrier' ? '#c8c4b8' : '#a89668', 4);
-          hitCover = true;
-          break;
+        if (tHit !== null && tHit < bestObsT) {
+          bestObsT = tHit;
+          bestObs = obs;
         }
       }
 
-      if (hitCover) {
-        this.projectiles.splice(i, 1);
-        continue;
-      }
+      // 2. Collect swept enemy intersections closer than the obstacle (anti-tunneling)
+      let consumed = false;
+      let ricocheted = false;
 
-      // Check enemy hit
       if (proj.fromPlayer) {
-        let consumed = false;
+        const enemyHits: { enemy: Enemy; t: number }[] = [];
 
-        for (let j = this.enemies.length - 1; j >= 0; j--) {
+        for (let j = 0; j < this.enemies.length; j++) {
           const e = this.enemies[j];
           if (proj.hitIds.has(e.id)) continue;
 
-          const hitR = e.radius + proj.radius;
-          if (distSq(proj.x, proj.y, e.x, e.y) <= hitR * hitR) {
-            proj.hitIds.add(e.id);
-            this.resolveBulletEnemyHit(proj, e, j);
+          const hitR = e.radius + Math.max(3, proj.radius);
+          const tEnemy = segmentIntersectsCircle(segX0, segY0, segX1, segY1, e.x, e.y, hitR);
+          if (tEnemy !== null && tEnemy <= bestObsT) {
+            enemyHits.push({ enemy: e, t: tEnemy });
+          }
+        }
 
-            if (proj.pierceLeft > 0) {
-              proj.pierceLeft -= 1;
-              proj.damage = Math.round(proj.damage * 0.85);
-            } else if (proj.bouncesLeft > 0) {
-              // Hollow-Point Ricochet perk
-              const nextTarget = this.findNearestEnemy(e.x, e.y, 125, proj.hitIds);
-              if (nextTarget) {
-                proj.bouncesLeft -= 1;
-                proj.damage = Math.max(4, Math.round(proj.damage * 0.65));
-                const speed = Math.hypot(proj.vx, proj.vy);
-                const ang = Math.atan2(nextTarget.y - e.y, nextTarget.x - e.x);
-                proj.x = e.x;
-                proj.y = e.y;
-                proj.vx = Math.cos(ang) * speed;
-                proj.vy = Math.sin(ang) * speed;
-                proj.life = Math.min(proj.life, proj.maxLife - 0.25);
-              } else {
-                consumed = true;
-              }
+        if (enemyHits.length > 1) {
+          enemyHits.sort((a, b) => a.t - b.t);
+        }
+
+        for (const hit of enemyHits) {
+          const e = hit.enemy;
+          const idx = this.enemies.indexOf(e);
+          if (idx === -1) continue;
+
+          const hx = segX0 + (segX1 - segX0) * hit.t;
+          const hy = segY0 + (segY1 - segY0) * hit.t;
+          proj.x = hx;
+          proj.y = hy;
+          proj.hitIds.add(e.id);
+
+          this.extendProjectileTrails(proj, hx, hy, false);
+          this.resolveBulletEnemyHit(proj, e, idx);
+
+          if (proj.pierceLeft > 0) {
+            proj.pierceLeft -= 1;
+            proj.damage = Math.round(proj.damage * 0.85);
+          } else if (proj.bouncesLeft > 0) {
+            // Hollow-Point Ricochet perk
+            const nextTarget = this.findNearestEnemy(hx, hy, 135, proj.hitIds);
+            if (nextTarget) {
+              this.finalizeProjectileTrails(proj, hx, hy);
+              proj.bouncesLeft -= 1;
+              proj.damage = Math.max(4, Math.round(proj.damage * 0.65));
+              const speed = Math.hypot(proj.vx, proj.vy);
+              const ang = Math.atan2(nextTarget.y - hy, nextTarget.x - hx);
+              proj.x = hx;
+              proj.y = hy;
+              proj.prevX = hx;
+              proj.prevY = hy;
+              proj.vx = Math.cos(ang) * speed;
+              proj.vy = Math.sin(ang) * speed;
+              proj.life = Math.min(proj.life, proj.maxLife - Math.max(0.08, 170 / speed));
+
+              // Start dedicated ricochet tracer & vapor smoke trail
+              proj.tracer = this.spawnTracerStreak(
+                hx,
+                hy,
+                hx + Math.cos(ang) * 8,
+                hy + Math.sin(ang) * 8,
+                'ricochet',
+                0.095,
+                1.5
+              );
+              proj.smokeTrail = this.spawnSmokeTrail(
+                hx,
+                hy,
+                hx + Math.cos(ang) * 8,
+                hy + Math.sin(ang) * 8,
+                'bullet',
+                0.28
+              );
+              this.spawnSparks(hx, hy, '#ffcf70', 5, -proj.vx, -proj.vy);
+              this.spawnDynamicLight(hx, hy, 12, 0xffbd4a, 16, 12, 0.055);
+              ricocheted = true;
             } else {
               consumed = true;
             }
             break;
+          } else {
+            consumed = true;
+            break;
           }
         }
-
-        if (consumed) {
-          this.projectiles.splice(i, 1);
-        }
       }
+
+      if (consumed) {
+        this.finalizeProjectileTrails(proj, proj.x, proj.y);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      if (ricocheted) {
+        continue;
+      }
+
+      // 3. Resolve obstacle impact if bullet was not consumed before reaching cover
+      if (bestObs !== null) {
+        const hx = segX0 + (segX1 - segX0) * bestObsT;
+        const hy = segY0 + (segY1 - segY0) * bestObsT;
+        this.finalizeProjectileTrails(proj, hx, hy);
+        this.damageObstacle(bestObs, proj.damage * 0.45);
+        this.spawnCoverImpactFx(hx, hy, bestObs.kind, proj.vx, proj.vy, proj.weaponKind === 'railgun');
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      // 4. Bullet flew cleanly across full segment
+      proj.x = segX1;
+      proj.y = segY1;
+      this.extendProjectileTrails(proj, segX1, segY1, true);
+
+      if (
+        proj.life >= proj.maxLife ||
+        proj.x < -12 ||
+        proj.x > ARENA_W + 12 ||
+        proj.y < 28 ||
+        proj.y > ARENA_H + 12
+      ) {
+        this.finalizeProjectileTrails(proj, segX1, segY1);
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private extendProjectileTrails(proj: Projectile, x: number, y: number, keepAlive: boolean): void {
+    const invSpd = 1 / Math.max(0.01, Math.hypot(proj.vx, proj.vy));
+    const dirX = proj.vx * invSpd;
+    const dirY = proj.vy * invSpd;
+
+    if (proj.tracer) {
+      const len = Math.hypot(x - proj.tracer.x0, y - proj.tracer.y0);
+      proj.tracer.x1 = len < 4 ? proj.tracer.x0 + dirX * 8 : x;
+      proj.tracer.y1 = len < 4 ? proj.tracer.y0 + dirY * 8 : y;
+      if (keepAlive) {
+        proj.tracer.life = proj.tracer.maxLife;
+      }
+    }
+    if (proj.smokeTrail) {
+      const len = Math.hypot(x - proj.smokeTrail.x0, y - proj.smokeTrail.y0);
+      proj.smokeTrail.x1 = len < 4 ? proj.smokeTrail.x0 + dirX * 8 : x;
+      proj.smokeTrail.y1 = len < 4 ? proj.smokeTrail.y0 + dirY * 8 : y;
+      if (keepAlive) {
+        proj.smokeTrail.life = proj.smokeTrail.maxLife;
+      }
+    }
+  }
+
+  private finalizeProjectileTrails(proj: Projectile, x: number, y: number): void {
+    const invSpd = 1 / Math.max(0.01, Math.hypot(proj.vx, proj.vy));
+    const dirX = proj.vx * invSpd;
+    const dirY = proj.vy * invSpd;
+
+    if (proj.tracer) {
+      const len = Math.hypot(x - proj.tracer.x0, y - proj.tracer.y0);
+      proj.tracer.x1 = len < 4 ? proj.tracer.x0 + dirX * 8 : x;
+      proj.tracer.y1 = len < 4 ? proj.tracer.y0 + dirY * 8 : y;
+      proj.tracer.active = false;
+      proj.tracer = null;
+    }
+    if (proj.smokeTrail) {
+      const len = Math.hypot(x - proj.smokeTrail.x0, y - proj.smokeTrail.y0);
+      proj.smokeTrail.x1 = len < 4 ? proj.smokeTrail.x0 + dirX * 8 : x;
+      proj.smokeTrail.y1 = len < 4 ? proj.smokeTrail.y0 + dirY * 8 : y;
+      proj.smokeTrail.active = false;
+      proj.smokeTrail = null;
     }
   }
 
@@ -2159,18 +2799,53 @@ export class CombatEngine {
       );
     }
 
-    // Hit audio, particles & floating combat feedback
+    // Hit audio, 3D sparks/ichor particles, dynamic lights, decals & floating combat feedback
     if (isArmoredDeflect) {
       soundEngine.playEnemyHit(true);
-      this.spawnSparks(proj.x, proj.y, '#9bb0be', 6);
+      this.spawnSparks(proj.x, proj.y, '#ffcf88', 8, incomingX, incomingY);
+      this.spawnSmokePuffs(proj.x, proj.y, '#9ea5ab', 2, 11);
+      this.spawnDynamicLight(proj.x, proj.y, 12, 0xffc05c, 18, 13, 0.06);
       this.spawnFloatingText(e.x, e.y - e.radius - 4, `ARMOR ${finalDamage}`, '#8b99a3', 10);
     } else if (isArmorPen) {
       soundEngine.playEnemyHit(false);
-      this.spawnSparks(proj.x, proj.y, '#e3a544', 6);
+      this.spawnSparks(
+        proj.x,
+        proj.y,
+        proj.weaponKind === 'railgun' ? '#9beeff' : '#ffb84d',
+        8,
+        incomingX,
+        incomingY
+      );
+      this.spawnIchorBurst(proj.x, proj.y, 4, -incomingX, -incomingY);
+      this.spawnDynamicLight(
+        proj.x,
+        proj.y,
+        12,
+        proj.weaponKind === 'railgun' ? 0x82e6ff : 0xffa838,
+        22,
+        15,
+        0.07
+      );
       this.spawnFloatingText(e.x, e.y - e.radius - 5, `PEN! ${finalDamage}`, '#e3a544', 11.5);
     } else if (isWeakpoint) {
       soundEngine.playEnemyHit(false);
-      this.spawnIchorBurst(proj.x, proj.y, 5);
+      this.spawnIchorBurst(proj.x, proj.y, 7, -incomingX, -incomingY);
+      this.addDecal({
+        id: this.nextEntityId++,
+        kind: 'ichor',
+        x: proj.x + (Math.random() - 0.5) * 8,
+        y: proj.y + (Math.random() - 0.5) * 8,
+        radius: 6 + Math.random() * 4,
+        angle: Math.random() * Math.PI * 2,
+        alpha: 0.62,
+        life: 14,
+        maxLife: 14,
+        seed: Math.random() * 1000,
+      });
+      if (proj.weaponKind === 'railgun') {
+        this.spawnSparks(proj.x, proj.y, '#9beeff', 7, -incomingX, -incomingY);
+        this.spawnDynamicLight(proj.x, proj.y, 12, 0x82e6ff, 22, 16, 0.075);
+      }
       this.spawnFloatingText(
         e.x,
         e.y - e.radius - 6,
@@ -2180,11 +2855,45 @@ export class CombatEngine {
       );
     } else if (isCrit) {
       soundEngine.playEnemyHit(false);
-      this.spawnIchorBurst(proj.x, proj.y, 5);
+      this.spawnIchorBurst(proj.x, proj.y, 6, -incomingX, -incomingY);
+      this.addDecal({
+        id: this.nextEntityId++,
+        kind: 'ichor',
+        x: proj.x + (Math.random() - 0.5) * 8,
+        y: proj.y + (Math.random() - 0.5) * 8,
+        radius: 5 + Math.random() * 3.5,
+        angle: Math.random() * Math.PI * 2,
+        alpha: 0.55,
+        life: 13,
+        maxLife: 13,
+        seed: Math.random() * 1000,
+      });
+      if (proj.weaponKind === 'railgun') {
+        this.spawnSparks(proj.x, proj.y, '#9beeff', 6, -incomingX, -incomingY);
+        this.spawnDynamicLight(proj.x, proj.y, 12, 0x82e6ff, 20, 14, 0.07);
+      }
       this.spawnFloatingText(e.x, e.y - e.radius - 5, `${finalDamage}!`, '#e5a83b', 12);
     } else {
       soundEngine.playEnemyHit(false);
-      this.spawnIchorBurst(proj.x, proj.y, 3);
+      this.spawnIchorBurst(proj.x, proj.y, 4, -incomingX, -incomingY);
+      if (Math.random() < 0.45) {
+        this.addDecal({
+          id: this.nextEntityId++,
+          kind: 'ichor',
+          x: proj.x + (Math.random() - 0.5) * 6,
+          y: proj.y + (Math.random() - 0.5) * 6,
+          radius: 3.5 + Math.random() * 3,
+          angle: Math.random() * Math.PI * 2,
+          alpha: 0.45,
+          life: 12,
+          maxLife: 12,
+          seed: Math.random() * 1000,
+        });
+      }
+      if (proj.weaponKind === 'railgun') {
+        this.spawnSparks(proj.x, proj.y, '#9beeff', 5, -incomingX, -incomingY);
+        this.spawnDynamicLight(proj.x, proj.y, 12, 0x82e6ff, 18, 14, 0.065);
+      }
       this.spawnFloatingText(e.x, e.y - e.radius - 4, `${finalDamage}`, '#d6d3c9', 10.5);
     }
 
@@ -2209,6 +2918,7 @@ export class CombatEngine {
     if (isBoss) {
       this.hitStopTimer = 0.036;
       this.addShake(11);
+      this.spawnDynamicLight(e.x, e.y, 18, 0xffaa38, 42, 32, 0.42);
       this.shockwaves.push({
         x: e.x,
         y: e.y,
@@ -2226,6 +2936,7 @@ export class CombatEngine {
 
     // Persistent alien ichor splatter decal
     this.addDecal({
+      id: this.nextEntityId++,
       kind: 'ichor',
       x: e.x,
       y: e.y,
@@ -2236,7 +2947,7 @@ export class CombatEngine {
       maxLife: 16,
       seed: Math.random() * 1000,
     });
-    this.spawnIchorBurst(e.x, e.y, isBoss ? 22 : 9);
+    this.spawnIchorBurst(e.x, e.y, isBoss ? 22 : 10);
 
     // Drop XP shards
     const shardCount = isBoss ? 5 : 1;
@@ -2319,6 +3030,7 @@ export class CombatEngine {
 
     // Leave hazardous acid pool
     this.acidPools.push({
+      id: this.nextEntityId++,
       x: m.targetX,
       y: m.targetY,
       radius: absorbedBySandbag ? m.blastRadius * 0.75 : m.blastRadius,
@@ -2327,6 +3039,22 @@ export class CombatEngine {
       tickTimer: 0.45,
       damagePerTick: Math.max(4, Math.round(m.damage * 0.34)),
     });
+
+    this.addDecal({
+      id: this.nextEntityId++,
+      kind: 'scorch',
+      x: m.targetX,
+      y: m.targetY,
+      radius: m.blastRadius * 0.72,
+      angle: Math.random() * Math.PI * 2,
+      alpha: 0.55,
+      life: 12,
+      maxLife: 12,
+      seed: Math.random() * 1000,
+    });
+
+    // Bright toxic green acid detonation dynamic light
+    this.spawnDynamicLight(m.targetX, m.targetY, 12, 0x76ff2b, 32, 24, 0.34);
 
     this.shockwaves.push({
       x: m.targetX,
@@ -2339,22 +3067,28 @@ export class CombatEngine {
       lineWidth: 2,
     });
 
-    for (let k = 0; k < 10; k++) {
+    for (let k = 0; k < 14; k++) {
       const a = Math.random() * Math.PI * 2;
-      const s = 30 + Math.random() * 55;
-      this.particles.push({
+      const s = 34 + Math.random() * 72;
+      this.pushParticle({
         x: m.targetX,
         y: m.targetY,
+        z: 4,
         vx: Math.cos(a) * s,
         vy: Math.sin(a) * s,
-        size: 2.6 + Math.random() * 2.2,
-        color: '#8ca83e',
-        alpha: 0.85,
-        life: 0.35,
-        maxLife: 0.35,
-        drag: 4,
+        vz: 65 + Math.random() * 90,
+        gravity: 300,
+        bounce: 0.2,
+        size: 2.6 + Math.random() * 2.4,
+        color: k % 3 === 0 ? '#a8ff44' : '#7ac42b',
+        alpha: 0.9,
+        life: 0.36 + Math.random() * 0.14,
+        maxLife: 0.5,
+        drag: 3.6,
+        kind: 'ichor',
       });
     }
+    this.spawnSmokePuffs(m.targetX, m.targetY, '#89b842', 4, 8);
   }
 
   private detonateCryoMortar(m: MortarLob): void {
@@ -2362,12 +3096,16 @@ export class CombatEngine {
     this.addShake(3.0);
 
     this.cryoZones.push({
+      id: this.nextEntityId++,
       x: m.targetX,
       y: m.targetY,
       radius: m.blastRadius,
       life: 2.6,
       maxLife: 2.6,
     });
+
+    // Bright icy cyan cryo detonation dynamic light
+    this.spawnDynamicLight(m.targetX, m.targetY, 14, 0x5ce1ff, 36, 28, 0.42);
 
     this.shockwaves.push({
       x: m.targetX,
@@ -2380,22 +3118,28 @@ export class CombatEngine {
       lineWidth: 2.5,
     });
 
-    for (let k = 0; k < 14; k++) {
+    for (let k = 0; k < 18; k++) {
       const a = Math.random() * Math.PI * 2;
-      const s = 45 + Math.random() * 75;
-      this.particles.push({
+      const s = 48 + Math.random() * 92;
+      this.pushParticle({
         x: m.targetX,
         y: m.targetY,
+        z: 6,
         vx: Math.cos(a) * s,
         vy: Math.sin(a) * s,
-        size: 2.4 + Math.random() * 2.5,
-        color: '#a3d3e3',
-        alpha: 0.85,
-        life: 0.42,
-        maxLife: 0.42,
-        drag: 4.5,
+        vz: 75 + Math.random() * 105,
+        gravity: 260,
+        bounce: 0.3,
+        size: 2.4 + Math.random() * 2.6,
+        color: k % 2 === 0 ? '#8ef0ff' : '#d6fbff',
+        alpha: 0.9,
+        life: 0.42 + Math.random() * 0.16,
+        maxLife: 0.58,
+        drag: 3.8,
+        kind: 'cryo',
       });
     }
+    this.spawnSmokePuffs(m.targetX, m.targetY, '#a6e4f2', 5, 10);
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -2523,6 +3267,7 @@ export class CombatEngine {
     if (obs.hp <= 0) {
       obs.destroyed = true;
       this.addDecal({
+        id: this.nextEntityId++,
         kind: 'rubble',
         x: obs.x,
         y: obs.y,
@@ -2533,7 +3278,9 @@ export class CombatEngine {
         maxLife: 30,
         seed: Math.random() * 1000,
       });
-      this.spawnSparks(obs.x, obs.y, obs.kind === 'barrier' ? '#9c9e9a' : '#9c8c62', 12);
+      this.spawnDebrisBurst(obs.x, obs.y, obs.kind === 'barrier' ? '#8c908e' : '#9c8c62', 12);
+      this.spawnSmokePuffs(obs.x, obs.y, obs.kind === 'barrier' ? '#9e9c94' : '#b2a178', 6, 12);
+      this.spawnSparks(obs.x, obs.y, '#ffb85c', 6);
       this.addShake(3.2);
     }
   }
@@ -2724,7 +3471,40 @@ export class CombatEngine {
       }
     }
 
-    // Particles
+    // Supersonic tracer streaks decay
+    for (let i = this.tracerStreaks.length - 1; i >= 0; i--) {
+      const tr = this.tracerStreaks[i];
+      if (!tr.active) {
+        tr.life -= dt;
+        if (tr.life <= 0) {
+          this.tracerStreaks.splice(i, 1);
+        }
+      }
+    }
+
+    // Gunsmoke vapor trails decay
+    for (let i = this.smokeTrails.length - 1; i >= 0; i--) {
+      const st = this.smokeTrails[i];
+      if (!st.active) {
+        st.life -= dt;
+        if (st.life <= 0) {
+          this.smokeTrails.splice(i, 1);
+        }
+      }
+    }
+
+    // Dynamic lights decay
+    for (let i = this.dynamicLights.length - 1; i >= 0; i--) {
+      const lt = this.dynamicLights[i];
+      lt.life -= dt;
+      if (lt.life <= 0) {
+        this.dynamicLights.splice(i, 1);
+        continue;
+      }
+      lt.intensity = lt.maxIntensity * clamp(lt.life / lt.maxLife, 0, 1);
+    }
+
+    // 3D Particles (sparks, ichor, smoke, debris, cryo) with gravity & bounce
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
       pt.life -= dt;
@@ -2734,6 +3514,24 @@ export class CombatEngine {
       }
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
+      pt.z += pt.vz * dt;
+      pt.vz -= pt.gravity * dt;
+
+      if (pt.z <= 0) {
+        pt.z = 0;
+        if (pt.bounce > 0 && Math.abs(pt.vz) > 16) {
+          pt.vz = -pt.vz * pt.bounce;
+          pt.vx *= 0.65;
+          pt.vy *= 0.65;
+        } else {
+          pt.vz = 0;
+          if (pt.kind === 'ichor' || pt.kind === 'debris') {
+            pt.vx *= 0.45;
+            pt.vy *= 0.45;
+          }
+        }
+      }
+
       const damp = Math.exp(-pt.drag * dt);
       pt.vx *= damp;
       pt.vy *= damp;
@@ -2778,45 +3576,263 @@ export class CombatEngine {
 
   private addDecal(decal: GroundDecal): void {
     this.decals.push(decal);
-    if (this.decals.length > 48) {
+    if (this.decals.length > 64) {
       this.decals.shift();
     }
   }
 
-  private spawnSparks(x: number, y: number, color: string, count: number): void {
+  private pushParticle(pt: Particle): void {
+    this.particles.push(pt);
+    if (this.particles.length > 240) {
+      this.particles.shift();
+    }
+  }
+
+  private spawnTracerStreak(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    kind: RenderTracerStreak['kind'],
+    maxLife: number,
+    width: number
+  ): TracerStreak {
+    const streak: TracerStreak = {
+      id: this.nextEntityId++,
+      x0,
+      y0,
+      x1,
+      y1,
+      kind,
+      life: maxLife,
+      maxLife,
+      width,
+      active: true,
+    };
+    this.tracerStreaks.push(streak);
+    if (this.tracerStreaks.length > 120) {
+      this.tracerStreaks.shift();
+    }
+    return streak;
+  }
+
+  private spawnSmokeTrail(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    kind: RenderSmokeTrail['kind'],
+    maxLife: number
+  ): SmokeTrail {
+    const trail: SmokeTrail = {
+      x0,
+      y0,
+      x1,
+      y1,
+      life: maxLife,
+      maxLife,
+      kind,
+      active: true,
+    };
+    this.smokeTrails.push(trail);
+    if (this.smokeTrails.length > 90) {
+      this.smokeTrails.shift();
+    }
+    return trail;
+  }
+
+  private spawnDynamicLight(
+    x: number,
+    y: number,
+    z: number,
+    color: number,
+    intensity: number,
+    distance: number,
+    maxLife: number
+  ): void {
+    this.dynamicLights.push({
+      x,
+      y,
+      z,
+      color,
+      intensity,
+      maxIntensity: intensity,
+      distance,
+      life: maxLife,
+      maxLife,
+    });
+    if (this.dynamicLights.length > 24) {
+      this.dynamicLights.shift();
+    }
+  }
+
+  private spawnSparks(
+    x: number,
+    y: number,
+    color: string,
+    count: number,
+    biasX = 0,
+    biasY = 0
+  ): void {
+    const biasMag = Math.hypot(biasX, biasY);
+    const hasBias = biasMag > 0.001;
+    const baseAng = hasBias ? Math.atan2(biasY, biasX) : 0;
+
     for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const spd = 55 + Math.random() * 115;
-      this.particles.push({
+      const a = hasBias
+        ? baseAng + (Math.random() - 0.5) * 1.9
+        : Math.random() * Math.PI * 2;
+      const spd = 85 + Math.random() * 175;
+      const sparkColor =
+        i % 3 === 0 ? '#fff6d6' : i % 3 === 1 ? color : '#ff8c2e';
+      const maxLife = 0.18 + Math.random() * 0.16;
+      this.pushParticle({
         x,
         y,
+        z: 11 + Math.random() * 4,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: 1.6 + Math.random() * 1.4,
-        color,
-        alpha: 0.95,
-        life: 0.16 + Math.random() * 0.14,
-        maxLife: 0.3,
-        drag: 6,
+        vz: 65 + Math.random() * 115,
+        gravity: 360,
+        bounce: 0.45,
+        size: 1.5 + Math.random() * 1.4,
+        color: sparkColor,
+        alpha: 0.98,
+        life: maxLife,
+        maxLife,
+        drag: 3.2,
+        kind: 'spark',
       });
     }
   }
 
-  private spawnIchorBurst(x: number, y: number, count: number): void {
+  private spawnSmokePuffs(
+    x: number,
+    y: number,
+    color: string,
+    count: number,
+    zHeight = 10
+  ): void {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = 35 + Math.random() * 88;
-      this.particles.push({
-        x,
-        y,
+      const spd = 14 + Math.random() * 32;
+      const maxLife = 0.28 + Math.random() * 0.18;
+      this.pushParticle({
+        x: x + (Math.random() - 0.5) * 5,
+        y: y + (Math.random() - 0.5) * 5,
+        z: zHeight + Math.random() * 4,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: 2.2 + Math.random() * 2.4,
-        color: Math.random() > 0.35 ? '#48592b' : '#2c361d',
-        alpha: 0.9,
-        life: 0.22 + Math.random() * 0.2,
-        maxLife: 0.42,
-        drag: 5.5,
+        vz: 16 + Math.random() * 20,
+        gravity: -10,
+        bounce: 0,
+        size: 3.2 + Math.random() * 2.6,
+        color,
+        alpha: 0.42,
+        life: maxLife,
+        maxLife,
+        drag: 3.4,
+        kind: 'smoke',
+      });
+    }
+  }
+
+  private spawnCoverImpactFx(
+    x: number,
+    y: number,
+    kind: ObstacleKind,
+    projVx: number,
+    projVy: number,
+    isRailgun: boolean
+  ): void {
+    const invSpd = 1 / Math.max(0.01, Math.hypot(projVx, projVy));
+    const reboundX = -projVx * invSpd;
+    const reboundY = -projVy * invSpd;
+
+    // 7-10 high-velocity hot orange-white sparks with 3D arc & gravity bounce
+    const sparkCount = isRailgun ? 10 : kind === 'barrier' ? 8 : 6;
+    const primarySpark = isRailgun ? '#99ebff' : '#ffb84d';
+    this.spawnSparks(x, y, primarySpark, sparkCount, reboundX, reboundY);
+
+    // Concrete / sandbag dust puffs
+    const dustColor = kind === 'barrier' ? '#b0aea4' : '#b5a176';
+    this.spawnSmokePuffs(x, y, dustColor, 3, 10);
+
+    // Chipped concrete / burlap debris
+    if (kind === 'barrier' || isRailgun) {
+      this.spawnDebrisBurst(x, y, kind === 'barrier' ? '#7d8180' : '#8c7e58', 3);
+    }
+
+    // Brief hot impact dynamic light
+    this.spawnDynamicLight(
+      x,
+      y,
+      12,
+      isRailgun ? 0x7ee8ff : 0xffaa38,
+      isRailgun ? 22 : 16,
+      isRailgun ? 15 : 12,
+      0.06
+    );
+  }
+
+  private spawnDebrisBurst(x: number, y: number, color: string, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 38 + Math.random() * 88;
+      const maxLife = 0.35 + Math.random() * 0.25;
+      this.pushParticle({
+        x,
+        y,
+        z: 8 + Math.random() * 6,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: 75 + Math.random() * 95,
+        gravity: 340,
+        bounce: 0.32,
+        size: 2.2 + Math.random() * 2.2,
+        color,
+        alpha: 0.92,
+        life: maxLife,
+        maxLife,
+        drag: 2.6,
+        kind: 'debris',
+      });
+    }
+  }
+
+  private spawnIchorBurst(
+    x: number,
+    y: number,
+    count: number,
+    biasX = 0,
+    biasY = 0
+  ): void {
+    const biasMag = Math.hypot(biasX, biasY);
+    const hasBias = biasMag > 0.001;
+    const baseAng = hasBias ? Math.atan2(biasY, biasX) : 0;
+
+    for (let i = 0; i < count; i++) {
+      const a = hasBias && i % 3 !== 0
+        ? baseAng + (Math.random() - 0.5) * 1.4
+        : Math.random() * Math.PI * 2;
+      const spd = 42 + Math.random() * 105;
+      const maxLife = 0.24 + Math.random() * 0.22;
+      this.pushParticle({
+        x,
+        y,
+        z: 9 + Math.random() * 4,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: 58 + Math.random() * 92,
+        gravity: 320,
+        bounce: 0.14,
+        size: 2.1 + Math.random() * 2.3,
+        color: i % 3 === 0 ? '#5b762c' : i % 2 === 0 ? '#394c1f' : '#212c14',
+        alpha: 0.92,
+        life: maxLife,
+        maxLife,
+        drag: 4.2,
+        kind: 'ichor',
       });
     }
   }
@@ -2901,6 +3917,7 @@ export class CombatEngine {
 
   private render(): void {
     const ctx = this.ctx;
+    if (!ctx || !this.terrainCanvas) return;
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
@@ -2909,8 +3926,8 @@ export class CombatEngine {
     ctx.fillRect(0, 0, this.cssWidth, this.cssHeight);
 
     // Apply logical 390x690 viewport transform + micro screen shake
-    const shakeX = this.shakeIntensity > 0.1 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;
-    const shakeY = this.shakeIntensity > 0.1 ? (Math.random() - 0.5) * 2 * this.shakeIntensity : 0;
+    const shakeX = this.currentShakeX;
+    const shakeY = this.currentShakeY;
 
     ctx.translate(this.viewOffsetX + shakeX * this.viewScale, this.viewOffsetY + shakeY * this.viewScale);
     ctx.scale(this.viewScale, this.viewScale);
@@ -3026,6 +4043,11 @@ export class CombatEngine {
           ctx.arc(Math.cos(ang) * r, Math.sin(ang) * r, 2.2 + (k % 3) * 1.4, 0, Math.PI * 2);
           ctx.fill();
         }
+      } else if (d.kind === 'scorch') {
+        ctx.fillStyle = '#1d2217';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, d.radius * 0.9, d.radius * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
       } else if (d.kind === 'rubble') {
         ctx.fillStyle = '#474944';
         for (let k = 0; k < 6; k++) {
@@ -3944,55 +4966,63 @@ export class CombatEngine {
 
   private renderProjectiles(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    for (const proj of this.projectiles) {
-      const speed = Math.max(1, Math.hypot(proj.vx, proj.vy));
-      const nx = proj.vx / speed;
-      const ny = proj.vy / speed;
-      const trailLen =
-        proj.weaponKind === 'railgun'
-          ? 34
-          : proj.weaponKind === 'shotgun'
-            ? 14
-            : proj.weaponKind === 'drone'
-              ? 13
-              : 20;
+    ctx.lineCap = 'round';
 
-      const tailX = proj.x - nx * trailLen;
-      const tailY = proj.y - ny * trailLen;
+    // Subtle lingering gunsmoke vapor trails
+    for (const st of this.smokeTrails) {
+      const ratio = clamp(st.life / st.maxLife, 0, 1);
+      ctx.strokeStyle =
+        st.kind === 'railgun'
+          ? `rgba(176, 224, 240, ${ratio * 0.35})`
+          : `rgba(182, 178, 166, ${ratio * 0.22})`;
+      ctx.lineWidth = st.kind === 'railgun' ? 2.8 : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(st.x0, st.y0);
+      ctx.lineTo(st.x1, st.y1);
+      ctx.stroke();
+    }
 
-      if (proj.weaponKind === 'railgun') {
-        ctx.strokeStyle = 'rgba(232, 188, 92, 0.92)';
-        ctx.lineWidth = 2.6;
+    // Incandescent supersonic tracer streaks
+    for (const tr of this.tracerStreaks) {
+      const ratio = clamp(tr.life / tr.maxLife, 0, 1);
+      if (tr.kind === 'railgun') {
+        ctx.strokeStyle = `rgba(126, 232, 255, ${ratio * 0.72})`;
+        ctx.lineWidth = tr.width * 1.45;
         ctx.beginPath();
-        ctx.moveTo(tailX, tailY);
-        ctx.lineTo(proj.x, proj.y);
+        ctx.moveTo(tr.x0, tr.y0);
+        ctx.lineTo(tr.x1, tr.y1);
         ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(255, 245, 218, 0.95)';
-        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = `rgba(255, 248, 224, ${ratio * 0.96})`;
+        ctx.lineWidth = Math.max(1.1, tr.width * 0.45);
         ctx.beginPath();
-        ctx.moveTo(tailX + nx * 8, tailY + ny * 8);
-        ctx.lineTo(proj.x, proj.y);
+        ctx.moveTo(tr.x0, tr.y0);
+        ctx.lineTo(tr.x1, tr.y1);
         ctx.stroke();
       } else {
-        const isIncendiary = proj.incendiaryStacks > 0;
-        ctx.strokeStyle = isIncendiary
-          ? 'rgba(235, 134, 62, 0.92)'
-          : proj.weaponKind === 'drone'
-            ? 'rgba(182, 206, 152, 0.85)'
-            : 'rgba(242, 208, 128, 0.88)';
-        ctx.lineWidth = proj.weaponKind === 'shotgun' ? 1.7 : 1.9;
+        const grad = ctx.createLinearGradient(tr.x0, tr.y0, tr.x1, tr.y1);
+        if (tr.kind === 'drone') {
+          grad.addColorStop(0, `rgba(188, 220, 148, ${ratio * 0.08})`);
+          grad.addColorStop(0.65, `rgba(218, 242, 168, ${ratio * 0.78})`);
+          grad.addColorStop(1, `rgba(255, 252, 232, ${ratio * 0.95})`);
+        } else if (tr.kind === 'ricochet') {
+          grad.addColorStop(0, `rgba(255, 164, 62, ${ratio * 0.14})`);
+          grad.addColorStop(0.7, `rgba(255, 212, 118, ${ratio * 0.85})`);
+          grad.addColorStop(1, `rgba(255, 248, 226, ${ratio})`);
+        } else {
+          grad.addColorStop(0, `rgba(255, 178, 72, ${ratio * 0.1})`);
+          grad.addColorStop(0.6, `rgba(255, 214, 122, ${ratio * 0.84})`);
+          grad.addColorStop(1, `rgba(255, 250, 230, ${ratio * 0.98})`);
+        }
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = tr.width;
         ctx.beginPath();
-        ctx.moveTo(tailX, tailY);
-        ctx.lineTo(proj.x, proj.y);
+        ctx.moveTo(tr.x0, tr.y0);
+        ctx.lineTo(tr.x1, tr.y1);
         ctx.stroke();
-
-        ctx.fillStyle = '#fff5d9';
-        ctx.beginPath();
-        ctx.arc(proj.x, proj.y, 1.5, 0, Math.PI * 2);
-        ctx.fill();
       }
     }
+
     ctx.restore();
   }
 
@@ -4052,7 +5082,7 @@ export class CombatEngine {
       ctx.globalAlpha = alpha;
       ctx.fillStyle = pt.color;
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y - pt.z * 0.35, pt.size, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }

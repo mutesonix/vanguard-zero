@@ -1,0 +1,2003 @@
+import * as THREE from 'three';
+import {
+  createDroneMesh,
+  createEnemyRig,
+  createObstacleRig,
+  createOperatorRig,
+  createPickupMesh,
+  type EnemyRig,
+  type ObstacleRig,
+  type OperatorRig,
+} from './models';
+import {
+  createFlashlightConeMaterial,
+  createReloadArcMaterial,
+  createTelegraphRingMaterial,
+  createTracerMaterial,
+} from './shaders';
+import {
+  createConcreteTextures,
+  createGroundTextures,
+  createIchorDecalTexture,
+  createSandbagTextures,
+  createScorchDecalTexture,
+  createSoftParticleTexture,
+} from './textures';
+import type {
+  CombatRenderState,
+  RenderDecalState,
+  RenderDroneState,
+  RenderEnemyState,
+  RenderHazardState,
+  RenderMortarState,
+  RenderObstacleState,
+  RenderPickupState,
+  RenderPlayerState,
+  RenderShellState,
+  RenderSmokeTrail,
+  RenderSparkState,
+  RenderTracerStreak,
+  RenderWeaponKind,
+} from './types';
+
+const SCALE = 0.1; // 1 world unit = 10 logical px
+const DEFAULT_ARENA_W = 390;
+const DEFAULT_ARENA_H = 690;
+
+const MAX_DYNAMIC_LIGHTS = 4;
+const MAX_SHELLS = 140;
+const MAX_SPARKS = 220;
+const MAX_ICHOR_DROPLETS = 180;
+const MAX_SMOKE_PUFFS = 120;
+const MAX_SMOKE_TRAILS = 36;
+const DUST_COUNT = 140;
+
+type TracerKind = RenderTracerStreak['kind'];
+
+interface TracerPoolSlot {
+  mesh: THREE.Mesh;
+  material: THREE.ShaderMaterial;
+}
+
+interface SmokeTrailSlot {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+}
+
+interface DroneVisual {
+  kind: RenderDroneState['kind'];
+  rig: {
+    group: THREE.Group;
+    update(dt: number, muzzleFlash: number): void;
+  };
+}
+
+interface MortarVisual {
+  kind: RenderMortarState['kind'];
+  ringMesh: THREE.Mesh;
+  ringMaterial: THREE.ShaderMaterial;
+  projMesh: THREE.Mesh;
+  projMaterial: THREE.MeshStandardMaterial;
+}
+
+interface HazardVisual {
+  kind: RenderHazardState['kind'];
+  group: THREE.Group;
+  poolMaterial: THREE.MeshStandardMaterial;
+  ringMaterial: THREE.MeshBasicMaterial;
+}
+
+interface DecalVisual {
+  mesh: THREE.Mesh;
+  material: THREE.MeshStandardMaterial;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function disposeObject3D(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry && typeof mesh.geometry.dispose === 'function') {
+      mesh.geometry.dispose();
+    }
+    if (mesh.material) {
+      if (Array.isArray(mesh.material)) {
+        for (const m of mesh.material) {
+          m.dispose();
+        }
+      } else if (typeof mesh.material.dispose === 'function') {
+        mesh.material.dispose();
+      }
+    }
+  });
+}
+
+/**
+ * Dual-crossed ribbon geometry aligned along +Z from z = 0..1, centered in X/Y (-0.5..+0.5).
+ * Ensures tracers remain bright and volumetric from both top-down and angled 3D perspective.
+ */
+function createCrossedTracerGeometry(): THREE.BufferGeometry {
+  const positions = new Float32Array([
+    // Horizontal quad (XZ plane)
+    -0.5, 0, 0,
+     0.5, 0, 0,
+     0.5, 0, 1,
+    -0.5, 0, 1,
+    // Vertical quad (YZ plane)
+    0, -0.5, 0,
+    0,  0.5, 0,
+    0,  0.5, 1,
+    0, -0.5, 1,
+  ]);
+
+  const uvs = new Float32Array([
+    // Horizontal quad: vUv.x = 0 (tail at z=0) -> 1 (leading tip at z=1), vUv.y = 0..1 across width
+    0, 0,
+    0, 1,
+    1, 1,
+    1, 0,
+    // Vertical quad: vUv.x = 0 (tail at z=0) -> 1 (leading tip at z=1), vUv.y = 0..1 across width
+    0, 0,
+    0, 1,
+    1, 1,
+    1, 0,
+  ]);
+
+  const indices = [
+    0, 1, 2, 0, 2, 3,
+    4, 5, 6, 4, 6, 7,
+  ];
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+export class ThreeCombatRenderer {
+  private webglCanvas: HTMLCanvasElement;
+  private overlayCanvas: HTMLCanvasElement;
+  private overlayCtx: CanvasRenderingContext2D;
+
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private fog: THREE.FogExp2;
+
+  // Viewport sizing
+  private cssWidth = DEFAULT_ARENA_W;
+  private cssHeight = DEFAULT_ARENA_H;
+  private dpr = 1;
+  private lastArenaW = DEFAULT_ARENA_W;
+  private lastArenaH = DEFAULT_ARENA_H;
+
+  // Dynamically calibrated camera baseline
+  private baseCamY = 92;
+  private baseCamZ = 34;
+  private baseLookZ = 1.8;
+
+  // Shared procedural textures
+  private groundTextures: {
+    map: THREE.CanvasTexture;
+    bumpMap: THREE.CanvasTexture;
+    roughnessMap: THREE.CanvasTexture;
+  };
+  private concreteTextures: {
+    map: THREE.CanvasTexture;
+    bumpMap: THREE.CanvasTexture;
+  };
+  private sandbagTextures: {
+    map: THREE.CanvasTexture;
+    bumpMap: THREE.CanvasTexture;
+  };
+  private softParticleTex: THREE.CanvasTexture;
+  private ichorDecalTex: THREE.CanvasTexture;
+  private scorchDecalTex: THREE.CanvasTexture;
+
+  // Lights
+  private hemiLight: THREE.HemisphereLight;
+  private dirLight: THREE.DirectionalLight;
+  private flashlight: THREE.SpotLight;
+  private flashlightTarget: THREE.Object3D;
+  private flashlightCone: THREE.Mesh;
+  private flashlightConeMat: THREE.ShaderMaterial;
+  private muzzleLight: THREE.PointLight;
+  private muzzleFlashMesh: THREE.Mesh;
+  private muzzleFlashMat: THREE.MeshBasicMaterial;
+  private dynamicLights: THREE.PointLight[] = [];
+
+  // IR Laser sight
+  private laserBeam: THREE.Mesh;
+  private laserBeamMat: THREE.MeshBasicMaterial;
+  private laserDot: THREE.Mesh;
+  private laserDotMat: THREE.MeshBasicMaterial;
+
+  // Perimeter beacons (animated dim amber pulse)
+  private beaconMaterials: THREE.MeshStandardMaterial[] = [];
+
+  // Drifting battlefield dust
+  private dustPoints: THREE.Points;
+  private dustPositions: Float32Array;
+  private dustVelocities: Float32Array;
+
+  // Player & Diegetic Rings
+  private operatorRig: OperatorRig;
+  private currentWeaponKind: RenderWeaponKind | null = null;
+  private reloadRingMesh: THREE.Mesh;
+  private reloadRingMat: THREE.ShaderMaterial;
+  private medkitRingMesh: THREE.Mesh;
+  private medkitRingMat: THREE.MeshBasicMaterial;
+
+  // Pooled / Synced entity maps
+  private obstacleMap = new Map<number, ObstacleRig>();
+  private enemyMap = new Map<number, { kind: RenderEnemyState['kind']; rig: EnemyRig }>();
+  private droneMap = new Map<number, DroneVisual>();
+  private pickupMap = new Map<number, { kind: RenderPickupState['kind']; group: THREE.Group }>();
+  private decalMap = new Map<number, DecalVisual>();
+  private mortarMap = new Map<number, MortarVisual>();
+  private hazardMap = new Map<number, HazardVisual>();
+
+  // Reusable active-id sets to avoid per-frame allocations
+  private activeIds = new Set<number>();
+
+  // Shared geometries for pooled visuals
+  private unitPlaneXZ: THREE.PlaneGeometry;
+  private unitCircleXZ: THREE.CircleGeometry;
+  private unitRingXZ: THREE.RingGeometry;
+  private mortarProjGeom: THREE.SphereGeometry;
+  private tracerGeom: THREE.BufferGeometry;
+  private smokeTrailGeom: THREE.PlaneGeometry;
+
+  // Tracer pools keyed by kind (each slot uses createTracerMaterial with kind's palette)
+  private tracerPools: Record<TracerKind, TracerPoolSlot[]>;
+  private smokeTrailPool: SmokeTrailSlot[] = [];
+
+  // Instanced VFX meshes
+  private shellInstanced: THREE.InstancedMesh;
+  private sparkInstanced: THREE.InstancedMesh;
+  private ichorInstanced: THREE.InstancedMesh;
+  private smokeInstanced: THREE.InstancedMesh;
+
+  // Scratch math objects (zero GC per frame)
+  private _dummy = new THREE.Object3D();
+  private _color = new THREE.Color();
+  private _vec3A = new THREE.Vector3();
+  private _vec3B = new THREE.Vector3();
+  private _projVec = new THREE.Vector3();
+  private _raycaster = new THREE.Raycaster();
+  private _ndc = new THREE.Vector2();
+  private _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private _rayHit = new THREE.Vector3();
+  private _camQuat = new THREE.Quaternion();
+
+  private destroyed = false;
+
+  constructor(webglCanvas: HTMLCanvasElement, overlayCanvas: HTMLCanvasElement) {
+    this.webglCanvas = webglCanvas;
+    this.overlayCanvas = overlayCanvas;
+
+    const octx = overlayCanvas.getContext('2d');
+    if (!octx) {
+      throw new Error('Could not acquire 2D overlay context for ThreeCombatRenderer');
+    }
+    this.overlayCtx = octx;
+
+    // 1. WebGL2 PBR Renderer
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: webglCanvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    // 2. Scene & Gritty MilSim Atmosphere
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x0d1011);
+    this.fog = new THREE.FogExp2(0x111516, 0.0082);
+    this.scene.fog = this.fog;
+
+    // 3. Perspective Tactical Camera
+    this.camera = new THREE.PerspectiveCamera(42, DEFAULT_ARENA_W / DEFAULT_ARENA_H, 1, 260);
+    this.camera.position.set(0, this.baseCamY, this.baseCamZ);
+    this.camera.lookAt(0, 0, this.baseLookZ);
+
+    // 4. Procedural PBR Textures
+    this.groundTextures = createGroundTextures();
+    this.configureRepeat(this.groundTextures.map, 6, 9);
+    this.configureRepeat(this.groundTextures.bumpMap, 6, 9);
+    this.configureRepeat(this.groundTextures.roughnessMap, 6, 9);
+
+    this.concreteTextures = createConcreteTextures();
+    this.sandbagTextures = createSandbagTextures();
+    this.softParticleTex = createSoftParticleTexture();
+    this.ichorDecalTex = createIchorDecalTexture();
+    this.scorchDecalTex = createScorchDecalTexture();
+
+    // 5. Shared Geometries
+    this.unitPlaneXZ = new THREE.PlaneGeometry(1, 1);
+    this.unitPlaneXZ.rotateX(-Math.PI * 0.5);
+
+    this.unitCircleXZ = new THREE.CircleGeometry(1, 24);
+    this.unitCircleXZ.rotateX(-Math.PI * 0.5);
+
+    this.unitRingXZ = new THREE.RingGeometry(0.92, 1.0, 28);
+    this.unitRingXZ.rotateX(-Math.PI * 0.5);
+
+    this.mortarProjGeom = new THREE.SphereGeometry(0.44, 10, 10);
+    this.tracerGeom = createCrossedTracerGeometry();
+
+    this.smokeTrailGeom = new THREE.PlaneGeometry(1, 1);
+    this.smokeTrailGeom.rotateX(-Math.PI * 0.5);
+    this.smokeTrailGeom.translate(0, 0, 0.5);
+
+    // 6. Tactical Lighting Rig
+    this.hemiLight = new THREE.HemisphereLight(0x6b7e8a, 0x2f2a22, 1.15);
+    this.scene.add(this.hemiLight);
+
+    this.dirLight = new THREE.DirectionalLight(0xb8cad8, 1.85);
+    this.dirLight.position.set(-22, 46, -16);
+    this.dirLight.castShadow = true;
+    this.dirLight.shadow.mapSize.set(2048, 2048);
+    this.dirLight.shadow.camera.left = -26;
+    this.dirLight.shadow.camera.right = 26;
+    this.dirLight.shadow.camera.top = 40;
+    this.dirLight.shadow.camera.bottom = -40;
+    this.dirLight.shadow.camera.near = 8;
+    this.dirLight.shadow.camera.far = 120;
+    this.dirLight.shadow.bias = -0.0004;
+    this.dirLight.shadow.normalBias = 0.03;
+    this.scene.add(this.dirLight);
+
+    // Weapon-mounted tactical flashlight (SpotLight + Volumetric GLSL Cone)
+    this.flashlightTarget = new THREE.Object3D();
+    this.scene.add(this.flashlightTarget);
+
+    this.flashlight = new THREE.SpotLight(0xfff1d6, 32, 36, 0.44, 0.65, 1.4);
+    this.flashlight.castShadow = true;
+    this.flashlight.shadow.mapSize.set(512, 512);
+    this.flashlight.shadow.camera.near = 1.0;
+    this.flashlight.shadow.camera.far = 38;
+    this.flashlight.shadow.bias = -0.0005;
+    this.flashlight.target = this.flashlightTarget;
+    this.scene.add(this.flashlight);
+
+    const coneLength = 22;
+    const coneRadius = Math.tan(0.36) * coneLength;
+    const coneGeom = new THREE.ConeGeometry(coneRadius, coneLength, 24, 1, true);
+    // Align cone so apex sits at (0,0,0) and opens outward along +Z
+    coneGeom.rotateX(-Math.PI * 0.5);
+    coneGeom.translate(0, 0, coneLength * 0.5);
+
+    this.flashlightConeMat = createFlashlightConeMaterial();
+    this.flashlightCone = new THREE.Mesh(coneGeom, this.flashlightConeMat);
+    this.flashlightCone.renderOrder = 3;
+    this.flashlightCone.frustumCulled = false;
+    this.scene.add(this.flashlightCone);
+
+    // Dynamic harsh muzzle flash PointLight + 3D spiky flash star
+    this.muzzleLight = new THREE.PointLight(0xffbe52, 0, 22, 1.5);
+    this.scene.add(this.muzzleLight);
+
+    const flashGeom = createCrossedTracerGeometry();
+    this.muzzleFlashMat = new THREE.MeshBasicMaterial({
+      color: 0xffdf8a,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    this.muzzleFlashMesh = new THREE.Mesh(flashGeom, this.muzzleFlashMat);
+    this.muzzleFlashMesh.visible = false;
+    this.muzzleFlashMesh.renderOrder = 5;
+    this.scene.add(this.muzzleFlashMesh);
+
+    // Pooled dynamic event PointLights
+    for (let i = 0; i < MAX_DYNAMIC_LIGHTS; i++) {
+      const pl = new THREE.PointLight(0xffaa44, 0, 14, 1.6);
+      this.scene.add(pl);
+      this.dynamicLights.push(pl);
+    }
+
+    // IR Laser Sight Beam + Glowing Contact Dot
+    const laserGeom = new THREE.BoxGeometry(0.045, 0.045, 1);
+    laserGeom.translate(0, 0, 0.5);
+    this.laserBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xff3b26,
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.laserBeam = new THREE.Mesh(laserGeom, this.laserBeamMat);
+    this.laserBeam.renderOrder = 4;
+    this.scene.add(this.laserBeam);
+
+    const dotGeom = new THREE.SphereGeometry(0.16, 8, 8);
+    this.laserDotMat = new THREE.MeshBasicMaterial({
+      color: 0xff4832,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.laserDot = new THREE.Mesh(dotGeom, this.laserDotMat);
+    this.laserDot.visible = false;
+    this.laserDot.renderOrder = 4;
+    this.scene.add(this.laserDot);
+
+    // 7. 3D Battlefield Environment
+    this.buildEnvironment();
+
+    // 8. Ambient Drifting Battlefield Dust Motes
+    const { points, positions, velocities } = this.createDustField();
+    this.dustPoints = points;
+    this.dustPositions = positions;
+    this.dustVelocities = velocities;
+    this.scene.add(this.dustPoints);
+
+    // 9. Operator Rig & Diegetic Reload / Medkit Rings
+    this.operatorRig = createOperatorRig();
+    this.scene.add(this.operatorRig.group);
+
+    this.reloadRingMat = createReloadArcMaterial();
+    const reloadGeom = new THREE.PlaneGeometry(3.8, 3.8);
+    reloadGeom.rotateX(-Math.PI * 0.5);
+    this.reloadRingMesh = new THREE.Mesh(reloadGeom, this.reloadRingMat);
+    this.reloadRingMesh.position.y = 0.055;
+    this.reloadRingMesh.visible = false;
+    this.reloadRingMesh.renderOrder = 2;
+    this.scene.add(this.reloadRingMesh);
+
+    this.medkitRingMat = new THREE.MeshBasicMaterial({
+      color: 0x62d474,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.medkitRingMesh = new THREE.Mesh(this.unitRingXZ, this.medkitRingMat);
+    this.medkitRingMesh.position.y = 0.07;
+    this.medkitRingMesh.visible = false;
+    this.medkitRingMesh.renderOrder = 2;
+    this.scene.add(this.medkitRingMesh);
+
+    // 10. Pre-allocated Tracer & Smoke Trail Pools
+    this.tracerPools = {
+      rifle: this.createTracerSubPool(24, 0xfff6d4, 0xffb638),
+      shotgun: this.createTracerSubPool(20, 0xffe4a8, 0xff6e1f),
+      railgun: this.createTracerSubPool(8, 0xffffff, 0x3de8ff),
+      drone: this.createTracerSubPool(12, 0xe8ffba, 0x7ce846),
+      ricochet: this.createTracerSubPool(10, 0xfff0c2, 0xff8c29),
+    };
+
+    for (let i = 0; i < MAX_SMOKE_TRAILS; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.softParticleTex,
+        color: 0xbcc4c9,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(this.smokeTrailGeom, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 2;
+      this.scene.add(mesh);
+      this.smokeTrailPool.push({ mesh, material: mat });
+    }
+
+    // 11. Instanced VFX Meshes (Shells, Sparks, Wet Ichor, Smoke Puffs)
+    const shellGeom = new THREE.CylinderGeometry(0.055, 0.055, 0.22, 6);
+    shellGeom.rotateZ(Math.PI * 0.5);
+    const shellMat = new THREE.MeshStandardMaterial({
+      color: 0xd9a841,
+      metalness: 0.85,
+      roughness: 0.25,
+    });
+    this.shellInstanced = new THREE.InstancedMesh(shellGeom, shellMat, MAX_SHELLS);
+    this.shellInstanced.count = 0;
+    this.shellInstanced.frustumCulled = false;
+    this.scene.add(this.shellInstanced);
+
+    const sparkGeom = new THREE.BoxGeometry(0.075, 0.075, 0.52);
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.sparkInstanced = new THREE.InstancedMesh(sparkGeom, sparkMat, MAX_SPARKS);
+    this.sparkInstanced.count = 0;
+    this.sparkInstanced.frustumCulled = false;
+    this.sparkInstanced.renderOrder = 4;
+    this.scene.add(this.sparkInstanced);
+
+    const ichorGeom = new THREE.SphereGeometry(0.14, 6, 5);
+    const ichorMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.16,
+      metalness: 0.1,
+    });
+    this.ichorInstanced = new THREE.InstancedMesh(ichorGeom, ichorMat, MAX_ICHOR_DROPLETS);
+    this.ichorInstanced.count = 0;
+    this.ichorInstanced.frustumCulled = false;
+    this.scene.add(this.ichorInstanced);
+
+    const smokeGeom = new THREE.PlaneGeometry(0.95, 0.95);
+    const smokeMat = new THREE.MeshBasicMaterial({
+      map: this.softParticleTex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    });
+    this.smokeInstanced = new THREE.InstancedMesh(smokeGeom, smokeMat, MAX_SMOKE_PUFFS);
+    this.smokeInstanced.count = 0;
+    this.smokeInstanced.frustumCulled = false;
+    this.smokeInstanced.renderOrder = 3;
+    this.scene.add(this.smokeInstanced);
+
+    // Initial sizing
+    const rect = webglCanvas.getBoundingClientRect();
+    this.resize(rect.width || DEFAULT_ARENA_W, rect.height || DEFAULT_ARENA_H);
+  }
+
+  private configureRepeat(tex: THREE.CanvasTexture, rx: number, ry: number): void {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(rx, ry);
+    tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    tex.needsUpdate = true;
+  }
+
+  private createTracerSubPool(
+    count: number,
+    colorCore: number,
+    colorGlow: number
+  ): TracerPoolSlot[] {
+    const slots: TracerPoolSlot[] = [];
+    for (let i = 0; i < count; i++) {
+      const material = createTracerMaterial(colorCore, colorGlow);
+      const mesh = new THREE.Mesh(this.tracerGeom, material);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 4;
+      this.scene.add(mesh);
+      slots.push({ mesh, material });
+    }
+    return slots;
+  }
+
+  private buildEnvironment(): void {
+    const arenaWorldW = DEFAULT_ARENA_W * SCALE; // 39
+    const arenaWorldH = DEFAULT_ARENA_H * SCALE; // 69
+    const halfW = arenaWorldW * 0.5; // 19.5
+    const halfH = arenaWorldH * 0.5; // 34.5
+
+    // 1. Expansive PBR Ground Plane (64 x 96+ extends cleanly past perimeter walls)
+    const groundGeom = new THREE.PlaneGeometry(76, 108);
+    groundGeom.rotateX(-Math.PI * 0.5);
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: this.groundTextures.map,
+      bumpMap: this.groundTextures.bumpMap,
+      bumpScale: 0.24,
+      roughnessMap: this.groundTextures.roughnessMap,
+      roughness: 0.92,
+      metalness: 0.06,
+    });
+    const ground = new THREE.Mesh(groundGeom, groundMat);
+    ground.receiveShadow = true;
+    this.scene.add(ground);
+
+    // 2. Subtle Tactical Sector Boundary Strips & Grid Markings
+    const stripMat = new THREE.MeshBasicMaterial({
+      color: 0xa6813a,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+    });
+    const stripThickness = 0.22;
+    const northStrip = new THREE.Mesh(
+      new THREE.PlaneGeometry(arenaWorldW, stripThickness).rotateX(-Math.PI * 0.5),
+      stripMat
+    );
+    northStrip.position.set(0, 0.018, -halfH + 0.15);
+    this.scene.add(northStrip);
+
+    const southStrip = new THREE.Mesh(
+      new THREE.PlaneGeometry(arenaWorldW, stripThickness).rotateX(-Math.PI * 0.5),
+      stripMat
+    );
+    southStrip.position.set(0, 0.018, halfH - 0.15);
+    this.scene.add(southStrip);
+
+    const westStrip = new THREE.Mesh(
+      new THREE.PlaneGeometry(stripThickness, arenaWorldH).rotateX(-Math.PI * 0.5),
+      stripMat
+    );
+    westStrip.position.set(-halfW + 0.15, 0.018, 0);
+    this.scene.add(westStrip);
+
+    const eastStrip = new THREE.Mesh(
+      new THREE.PlaneGeometry(stripThickness, arenaWorldH).rotateX(-Math.PI * 0.5),
+      stripMat
+    );
+    eastStrip.position.set(halfW - 0.15, 0.018, 0);
+    this.scene.add(eastStrip);
+
+    // Faint tactical grid lines inside sector
+    const gridMat = new THREE.LineBasicMaterial({
+      color: 0x3b4749,
+      transparent: true,
+      opacity: 0.22,
+    });
+    const gridPts: number[] = [];
+    for (let x = -13; x <= 13; x += 6.5) {
+      gridPts.push(x, 0.014, -halfH, x, 0.014, halfH);
+    }
+    for (let z = -27; z <= 27; z += 9) {
+      gridPts.push(-halfW, 0.014, z, halfW, 0.014, z);
+    }
+    const gridGeom = new THREE.BufferGeometry();
+    gridGeom.setAttribute('position', new THREE.Float32BufferAttribute(gridPts, 3));
+    this.scene.add(new THREE.LineSegments(gridGeom, gridMat));
+
+    // 3. Low Concrete Perimeter Retaining Walls
+    const wallMat = new THREE.MeshStandardMaterial({
+      map: this.concreteTextures.map,
+      bumpMap: this.concreteTextures.bumpMap,
+      bumpScale: 0.16,
+      color: 0x7e8380,
+      roughness: 0.88,
+      metalness: 0.08,
+    });
+    const wallHeight = 1.15;
+    const wallThick = 1.2;
+
+    const createWall = (w: number, h: number, d: number, x: number, z: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+      m.position.set(x, h * 0.5, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      this.scene.add(m);
+    };
+
+    // North & South retaining curbs
+    createWall(arenaWorldW + wallThick * 2, wallHeight, wallThick, 0, -halfH - wallThick * 0.5);
+    createWall(arenaWorldW + wallThick * 2, wallHeight * 0.72, wallThick, 0, halfH + wallThick * 0.5);
+    // West & East retaining curbs
+    createWall(wallThick, wallHeight, arenaWorldH, -halfW - wallThick * 0.5, 0);
+    createWall(wallThick, wallHeight, arenaWorldH, halfW + wallThick * 0.5, 0);
+
+    // 4. Corner Tactical Stanchion Beacons (dim amber warning lenses)
+    const postGeom = new THREE.BoxGeometry(0.65, 2.2, 0.65);
+    const postMat = new THREE.MeshStandardMaterial({
+      color: 0x393f40,
+      roughness: 0.72,
+      metalness: 0.42,
+    });
+    const lensGeom = new THREE.SphereGeometry(0.24, 10, 8);
+    const corners: [number, number][] = [
+      [-halfW - 0.55, -halfH - 0.55],
+      [ halfW + 0.55, -halfH - 0.55],
+      [-halfW - 0.55,  halfH + 0.55],
+      [ halfW + 0.55,  halfH + 0.55],
+    ];
+
+    for (const [cx, cz] of corners) {
+      const post = new THREE.Mesh(postGeom, postMat);
+      post.position.set(cx, 1.1, cz);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      this.scene.add(post);
+
+      const lensMat = new THREE.MeshStandardMaterial({
+        color: 0xd98e2b,
+        emissive: 0xff9b26,
+        emissiveIntensity: 1.4,
+        roughness: 0.2,
+      });
+      this.beaconMaterials.push(lensMat);
+      const lens = new THREE.Mesh(lensGeom, lensMat);
+      lens.position.set(cx, 2.35, cz);
+      this.scene.add(lens);
+    }
+  }
+
+  private createDustField(): {
+    points: THREE.Points;
+    positions: Float32Array;
+    velocities: Float32Array;
+  } {
+    const positions = new Float32Array(DUST_COUNT * 3);
+    const velocities = new Float32Array(DUST_COUNT * 3);
+
+    for (let i = 0; i < DUST_COUNT; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 48;
+      positions[i * 3 + 1] = 0.5 + Math.random() * 8.5;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 76;
+
+      velocities[i * 3] = 0.35 + Math.random() * 0.55;
+      velocities[i * 3 + 1] = (Math.random() - 0.5) * 0.14;
+      velocities[i * 3 + 2] = 0.12 + Math.random() * 0.3;
+    }
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+    const mat = new THREE.PointsMaterial({
+      map: this.softParticleTex,
+      color: 0xbcb5a2,
+      size: 0.65,
+      transparent: true,
+      opacity: 0.25,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+
+    const points = new THREE.Points(geom, mat);
+    points.frustumCulled = false;
+    return { points, positions, velocities };
+  }
+
+  private toWorldX(lx: number, arenaW: number): number {
+    return (lx - arenaW * 0.5) * SCALE;
+  }
+
+  private toWorldZ(ly: number, arenaH: number): number {
+    return (ly - arenaH * 0.5) * SCALE;
+  }
+
+  /**
+   * Calibrates camera height/distance dynamically so the entire 39x69 world arena
+   * fits cleanly inside any mobile portrait (9:16) or desktop viewport with dramatic
+   * Helldivers / Thunder Tier One oblique 3D depth and zero cut-off edges.
+   */
+  private calibrateCamera(width: number, height: number): void {
+    const aspect = Math.max(0.25, width / Math.max(1, height));
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+
+    const halfW = this.lastArenaW * SCALE * 0.5 + 0.8;
+    const halfH = this.lastArenaH * SCALE * 0.5 + 0.6;
+    const lookZ = 1.2;
+    const pitchRatio = 0.44; // dramatic south-overhead 3D tactical angle
+
+    // Check if arena fits tightly inside mobile portrait bounds with dynamic follow
+    const corners = [
+      new THREE.Vector3(-halfW, 0, -halfH),
+      new THREE.Vector3( halfW, 0, -halfH),
+      new THREE.Vector3(-halfW, 0,  halfH),
+      new THREE.Vector3( halfW, 0,  halfH),
+      new THREE.Vector3(-halfW, 2.2, -halfH),
+      new THREE.Vector3( halfW, 2.2, -halfH),
+    ];
+
+    const fits = (camY: number): boolean => {
+      const camZ = lookZ + camY * pitchRatio;
+      this.camera.position.set(0, camY, camZ);
+      this.camera.lookAt(0, 0, lookZ);
+      this.camera.updateMatrixWorld(true);
+      for (let i = 0; i < corners.length; i++) {
+        this._projVec.copy(corners[i]).project(this.camera);
+        if (Math.abs(this._projVec.x) > 1.06) return false;
+        if (this._projVec.y > 0.90 || this._projVec.y < -0.90) return false;
+      }
+      return true;
+    };
+
+    let lo = 46;
+    let hi = 155;
+    for (let i = 0; i < 16; i++) {
+      const mid = (lo + hi) * 0.5;
+      if (fits(mid)) {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+    }
+
+    this.baseCamY = hi * 0.88;
+    this.baseLookZ = lookZ;
+    this.baseCamZ = lookZ + this.baseCamY * pitchRatio;
+
+    // Keep atmospheric fog crisp regardless of viewport-driven camera altitude
+    this.fog.density = 0.0058 * (64 / Math.max(54, this.baseCamY));
+
+    this.camera.position.set(0, this.baseCamY, this.baseCamZ);
+    this.camera.lookAt(0, 0, this.baseLookZ);
+    this.camera.updateMatrixWorld(true);
+  }
+
+  public resize(width: number, height: number): void {
+    if (this.destroyed) return;
+    const cssW = Math.max(1, Math.round(width));
+    const cssH = Math.max(1, Math.round(height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    this.cssWidth = cssW;
+    this.cssHeight = cssH;
+    this.dpr = dpr;
+
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(cssW, cssH, false);
+
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (this.overlayCanvas.width !== targetW || this.overlayCanvas.height !== targetH) {
+      this.overlayCanvas.width = targetW;
+      this.overlayCanvas.height = targetH;
+    }
+
+    this.calibrateCamera(cssW, cssH);
+  }
+
+  /**
+   * Raycasts a screen client point onto the 3D ground plane Y = 0 and maps it
+   * back into logical arena coordinates (0..arenaW, 0..arenaH).
+   */
+  public screenToLogical(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = this.webglCanvas.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    const localX = clientX - rect.left;
+    const localY = clientY - rect.top;
+
+    this._ndc.set((localX / w) * 2 - 1, -(localY / h) * 2 + 1);
+    this._raycaster.setFromCamera(this._ndc, this.camera);
+
+    const hit = this._raycaster.ray.intersectPlane(this._groundPlane, this._rayHit);
+    if (hit) {
+      return {
+        x: hit.x / SCALE + this.lastArenaW * 0.5,
+        y: hit.z / SCALE + this.lastArenaH * 0.5,
+      };
+    }
+
+    // Fallback linear screen mapping
+    const scale = Math.min(w / this.lastArenaW, h / this.lastArenaH);
+    const offsetX = (w - this.lastArenaW * scale) * 0.5;
+    const offsetY = (h - this.lastArenaH * scale) * 0.5;
+    return {
+      x: (localX - offsetX) / scale,
+      y: (localY - offsetY) / scale,
+    };
+  }
+
+  public render(state: CombatRenderState, dt: number): void {
+    if (this.destroyed) return;
+    const safeDt = Math.min(Math.max(dt, 0), 0.1);
+
+    if (state.arenaW !== this.lastArenaW || state.arenaH !== this.lastArenaH) {
+      this.lastArenaW = state.arenaW;
+      this.lastArenaH = state.arenaH;
+      this.calibrateCamera(this.cssWidth, this.cssHeight);
+    }
+
+    const px = this.toWorldX(state.player.x, state.arenaW);
+    const pz = this.toWorldZ(state.player.y, state.arenaH);
+
+    // 1. Update Tactical Camera with subtle operator tracking & impact shake
+    this.updateCamera(px, pz, state.shakeX, state.shakeY);
+
+    // 2. Sync Operator, Flashlight, Muzzle Flash, IR Laser, Reload Ring
+    this.syncPlayerAndLighting(state, px, pz, safeDt);
+
+    // 3. Sync Dynamic Event Lights
+    this.syncDynamicLights(state);
+
+    // 4. Sync Battlefield Entities (zero-GC Map lifecycle)
+    this.syncObstacles(state.obstacles, state.arenaW, state.arenaH);
+    this.syncEnemies(state.enemies, state.arenaW, state.arenaH, safeDt);
+    this.syncDrones(state.drones, state.arenaW, state.arenaH, state.runTime, safeDt);
+    this.syncPickups(state.pickups, state.arenaW, state.arenaH);
+    this.syncDecals(state.decals, state.arenaW, state.arenaH);
+    this.syncMortars(state.mortars, state.arenaW, state.arenaH, state.runTime);
+    this.syncHazards(state.hazards, state.arenaW, state.arenaH, state.runTime);
+
+    // 5. Sync High-Speed Ballistics & Instanced Particle Systems
+    this.syncTracers(state.tracers, state.arenaW, state.arenaH);
+    this.syncSmokeTrails(state.smokeTrails, state.arenaW, state.arenaH);
+    this.syncShells(state.shells, state.arenaW, state.arenaH);
+    this.syncSparks(state.sparks, state.arenaW, state.arenaH);
+
+    // 6. Animate Environment Details (dust drift, corner beacons)
+    this.updateEnvironment(state.runTime, safeDt);
+
+    // 7. Render 3D WebGL PBR Scene
+    this.renderer.render(this.scene, this.camera);
+
+    // 8. Render Crisp 2D Projected Tactical Overlay
+    this.renderOverlay(state);
+  }
+
+  private updateCamera(px: number, pz: number, shakeX: number, shakeY: number): void {
+    const trackX = px * 0.16;
+    const trackZ = pz * 0.12;
+    const shakeWX = shakeX * SCALE * 0.7;
+    const shakeWZ = shakeY * SCALE * 0.7;
+
+    this.camera.position.set(
+      trackX + shakeWX,
+      this.baseCamY,
+      this.baseCamZ + trackZ + shakeWZ
+    );
+    this.camera.lookAt(
+      px * 0.12 + shakeWX * 0.35,
+      0,
+      this.baseLookZ + pz * 0.08 + shakeWZ * 0.35
+    );
+    this.camera.updateMatrixWorld();
+  }
+
+  private syncPlayerAndLighting(
+    state: CombatRenderState,
+    px: number,
+    pz: number,
+    dt: number
+  ): void {
+    const player: RenderPlayerState = state.player;
+
+    if (this.currentWeaponKind !== player.weaponKind) {
+      this.currentWeaponKind = player.weaponKind;
+      this.operatorRig.setWeapon(player.weaponKind);
+    }
+
+    this.operatorRig.update(player, dt);
+    this.operatorRig.group.position.x = px;
+    this.operatorRig.group.position.z = pz;
+
+    const dirX = Math.cos(player.angle);
+    const dirZ = Math.sin(player.angle);
+
+    // Compute world muzzle position aligned with engine tracers
+    const hasMuzzle = player.muzzleX !== 0 || player.muzzleY !== 0;
+    const mx = hasMuzzle ? this.toWorldX(player.muzzleX, state.arenaW) : px + dirX * 1.45;
+    const mz = hasMuzzle ? this.toWorldZ(player.muzzleY, state.arenaH) : pz + dirZ * 1.45;
+    const my = clamp(this.operatorRig.muzzleLocalPos?.y ?? 1.15, 0.9, 1.5);
+
+    // Weapon-mounted Tactical Flashlight (SpotLight + Volumetric Cone)
+    this.flashlight.position.set(mx, my + 0.12, mz);
+    this.flashlightTarget.position.set(mx + dirX * 18, 0.25, mz + dirZ * 18);
+    this.flashlightTarget.updateMatrixWorld();
+    this.flashlight.intensity = player.reloading ? 22 : 32;
+
+    this.flashlightCone.position.set(mx, my, mz);
+    this.flashlightCone.lookAt(mx + dirX * 22, 0.3, mz + dirZ * 22);
+    const fUniforms = this.flashlightConeMat.uniforms;
+    if (fUniforms.uTime) fUniforms.uTime.value = state.runTime;
+    if (fUniforms.uOpacity) {
+      const flashBoost = player.muzzleFlashTimer > 0 ? 0.12 : 0;
+      fUniforms.uOpacity.value = (player.reloading ? 0.16 : 0.24) + flashBoost;
+    }
+
+    // Dynamic Harsh Muzzle Flash PointLight + 3D Flash Star
+    if (player.muzzleFlashTimer > 0) {
+      const ratio = clamp(player.muzzleFlashTimer / 0.06, 0, 1);
+      const isRail = player.weaponKind === 'railgun';
+      this.muzzleLight.color.setHex(isRail ? 0x7ce8ff : 0xffbe52);
+      this.muzzleLight.position.set(mx + dirX * 0.35, my + 0.2, mz + dirZ * 0.35);
+      this.muzzleLight.intensity = (isRail ? 55 : 45) * ratio;
+
+      this.muzzleFlashMat.color.setHex(isRail ? 0x9cf3ff : 0xffdf8a);
+      this.muzzleFlashMat.opacity = 0.85 * ratio;
+      this.muzzleFlashMesh.visible = true;
+      this.muzzleFlashMesh.position.set(mx, my, mz);
+      this.muzzleFlashMesh.lookAt(mx + dirX * 4, my, mz + dirZ * 4);
+      const flashLen = (isRail ? 2.2 : player.weaponKind === 'shotgun' ? 1.8 : 1.35) * (0.65 + ratio * 0.55);
+      const flashWid = (isRail ? 0.95 : player.weaponKind === 'shotgun' ? 1.05 : 0.72) * (0.65 + ratio * 0.45);
+      this.muzzleFlashMesh.scale.set(flashWid, flashWid, flashLen);
+    } else {
+      this.muzzleLight.intensity = 0;
+      this.muzzleFlashMesh.visible = false;
+    }
+
+    // IR Laser Sight Beam & Target Contact Dot
+    if (player.reloading) {
+      this.laserBeam.visible = false;
+      this.laserDot.visible = false;
+    } else if (player.targetX !== null && player.targetY !== null) {
+      const tx = this.toWorldX(player.targetX, state.arenaW);
+      const tz = this.toWorldZ(player.targetY, state.arenaH);
+      const dist = Math.hypot(tx - mx, tz - mz);
+      if (dist > 0.25) {
+        this.laserBeam.visible = true;
+        this.laserBeam.position.set(mx, my - 0.05, mz);
+        this.laserBeam.lookAt(tx, 0.95, tz);
+        this.laserBeam.scale.set(1, 1, dist);
+        this.laserBeamMat.opacity = player.moving ? 0.32 : 0.62;
+
+        this.laserDot.visible = true;
+        this.laserDot.position.set(tx, 0.95, tz);
+        const pulse = 0.85 + Math.sin(state.runTime * 18) * 0.2;
+        this.laserDot.scale.setScalar(pulse);
+        this.laserDotMat.opacity = player.moving ? 0.55 : 0.95;
+      } else {
+        this.laserBeam.visible = false;
+        this.laserDot.visible = false;
+      }
+    } else if (!player.moving) {
+      // Dimmed scanning beam while stationary with no lock
+      const scanDist = Math.max(6, player.range * SCALE * 0.55);
+      this.laserBeam.visible = true;
+      this.laserBeam.position.set(mx, my - 0.05, mz);
+      this.laserBeam.lookAt(mx + dirX * scanDist, 0.85, mz + dirZ * scanDist);
+      this.laserBeam.scale.set(0.7, 0.7, scanDist);
+      this.laserBeamMat.opacity = 0.22;
+      this.laserDot.visible = false;
+    } else {
+      this.laserBeam.visible = false;
+      this.laserDot.visible = false;
+    }
+
+    // Diegetic Reload Progress Ring under Operator
+    this.reloadRingMesh.position.set(px, 0.055, pz);
+    this.reloadRingMesh.visible = player.reloading;
+    const rUniforms = this.reloadRingMat.uniforms;
+    if (rUniforms.uProgress) rUniforms.uProgress.value = clamp(player.reloadProgress, 0, 1);
+    if (rUniforms.uActive) rUniforms.uActive.value = player.reloading ? 1.0 : 0.0;
+
+    // Medkit healing pulse ring
+    if (player.medkitPulseTimer > 0) {
+      const p = clamp(player.medkitPulseTimer / 0.8, 0, 1);
+      const r = 1.6 + (1 - p) * 2.8;
+      this.medkitRingMesh.visible = true;
+      this.medkitRingMesh.position.set(px, 0.075, pz);
+      this.medkitRingMesh.scale.set(r, 1, r);
+      this.medkitRingMat.opacity = p * 0.75;
+    } else {
+      this.medkitRingMesh.visible = false;
+    }
+  }
+
+  private syncDynamicLights(state: CombatRenderState): void {
+    const src = state.dynamicLights;
+    const count = Math.min(src.length, MAX_DYNAMIC_LIGHTS);
+
+    for (let i = 0; i < MAX_DYNAMIC_LIGHTS; i++) {
+      const pl = this.dynamicLights[i];
+      if (i < count) {
+        const d = src[i];
+        pl.position.set(
+          this.toWorldX(d.x, state.arenaW),
+          Math.max(0.4, d.z * SCALE),
+          this.toWorldZ(d.y, state.arenaH)
+        );
+        pl.color.setHex(d.color);
+        pl.intensity = d.intensity;
+        pl.distance = Math.max(4, d.distance * SCALE);
+      } else {
+        pl.intensity = 0;
+      }
+    }
+  }
+
+  private syncObstacles(
+    obstacles: RenderObstacleState[],
+    arenaW: number,
+    arenaH: number
+  ): void {
+    this.activeIds.clear();
+
+    for (let i = 0; i < obstacles.length; i++) {
+      const obs = obstacles[i];
+      this.activeIds.add(obs.id);
+
+      let rig = this.obstacleMap.get(obs.id);
+      if (!rig) {
+        rig = createObstacleRig(obs, {
+          concrete: this.concreteTextures,
+          sandbag: this.sandbagTextures,
+        });
+        this.scene.add(rig.group);
+        this.obstacleMap.set(obs.id, rig);
+      }
+
+      rig.update(obs);
+      rig.group.position.x = this.toWorldX(obs.x, arenaW);
+      rig.group.position.z = this.toWorldZ(obs.y, arenaH);
+    }
+
+    for (const [id, rig] of this.obstacleMap.entries()) {
+      if (!this.activeIds.has(id)) {
+        this.scene.remove(rig.group);
+        disposeObject3D(rig.group);
+        this.obstacleMap.delete(id);
+      }
+    }
+  }
+
+  private syncEnemies(
+    enemies: RenderEnemyState[],
+    arenaW: number,
+    arenaH: number,
+    dt: number
+  ): void {
+    this.activeIds.clear();
+
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      this.activeIds.add(e.id);
+
+      let entry = this.enemyMap.get(e.id);
+      if (!entry || entry.kind !== e.kind) {
+        if (entry) {
+          this.scene.remove(entry.rig.group);
+          disposeObject3D(entry.rig.group);
+        }
+        const rig = createEnemyRig(e.kind, e.radius * SCALE);
+        this.scene.add(rig.group);
+        entry = { kind: e.kind, rig };
+        this.enemyMap.set(e.id, entry);
+      }
+
+      entry.rig.update(e, dt);
+      entry.rig.group.position.x = this.toWorldX(e.x, arenaW);
+      entry.rig.group.position.z = this.toWorldZ(e.y, arenaH);
+    }
+
+    for (const [id, entry] of this.enemyMap.entries()) {
+      if (!this.activeIds.has(id)) {
+        this.scene.remove(entry.rig.group);
+        disposeObject3D(entry.rig.group);
+        this.enemyMap.delete(id);
+      }
+    }
+  }
+
+  private syncDrones(
+    drones: RenderDroneState[],
+    arenaW: number,
+    arenaH: number,
+    runTime: number,
+    dt: number
+  ): void {
+    this.activeIds.clear();
+
+    for (let i = 0; i < drones.length; i++) {
+      const d = drones[i];
+      this.activeIds.add(d.id);
+
+      let visual = this.droneMap.get(d.id);
+      if (!visual || visual.kind !== d.kind) {
+        if (visual) {
+          this.scene.remove(visual.rig.group);
+          disposeObject3D(visual.rig.group);
+        }
+        const rig = createDroneMesh(d.kind);
+        this.scene.add(rig.group);
+        visual = { kind: d.kind, rig };
+        this.droneMap.set(d.id, visual);
+      }
+
+      visual.rig.update(dt, d.muzzleFlash);
+      const bobY = 2.4 + Math.sin(runTime * 4.2 + d.id * 1.7) * 0.16;
+      visual.rig.group.position.set(
+        this.toWorldX(d.x, arenaW),
+        bobY,
+        this.toWorldZ(d.y, arenaH)
+      );
+      visual.rig.group.rotation.y = Math.PI * 0.5 - d.angle;
+    }
+
+    for (const [id, visual] of this.droneMap.entries()) {
+      if (!this.activeIds.has(id)) {
+        this.scene.remove(visual.rig.group);
+        disposeObject3D(visual.rig.group);
+        this.droneMap.delete(id);
+      }
+    }
+  }
+
+  private syncPickups(
+    pickups: RenderPickupState[],
+    arenaW: number,
+    arenaH: number
+  ): void {
+    this.activeIds.clear();
+
+    for (let i = 0; i < pickups.length; i++) {
+      const p = pickups[i];
+      this.activeIds.add(p.id);
+
+      let entry = this.pickupMap.get(p.id);
+      if (!entry || entry.kind !== p.kind) {
+        if (entry) {
+          this.scene.remove(entry.group);
+          disposeObject3D(entry.group);
+        }
+        const group = createPickupMesh(p.kind);
+        this.scene.add(group);
+        entry = { kind: p.kind, group };
+        this.pickupMap.set(p.id, entry);
+      }
+
+      entry.group.position.set(
+        this.toWorldX(p.x, arenaW),
+        0.45 + Math.sin(p.bobPhase) * 0.16,
+        this.toWorldZ(p.y, arenaH)
+      );
+      entry.group.rotation.y = p.bobPhase * 0.85;
+    }
+
+    for (const [id, entry] of this.pickupMap.entries()) {
+      if (!this.activeIds.has(id)) {
+        this.scene.remove(entry.group);
+        disposeObject3D(entry.group);
+        this.pickupMap.delete(id);
+      }
+    }
+  }
+
+  private syncDecals(
+    decals: RenderDecalState[],
+    arenaW: number,
+    arenaH: number
+  ): void {
+    this.activeIds.clear();
+
+    for (let i = 0; i < decals.length; i++) {
+      const d = decals[i];
+      this.activeIds.add(d.id);
+
+      let visual = this.decalMap.get(d.id);
+      if (!visual) {
+        const isIchor = d.kind === 'ichor';
+        const isRubble = d.kind === 'rubble';
+        const material = new THREE.MeshStandardMaterial({
+          map: isIchor ? this.ichorDecalTex : this.scorchDecalTex,
+          color: isRubble ? 0x6f685d : 0xffffff,
+          transparent: true,
+          opacity: d.alpha,
+          // Wet alien ichor has glossy roughness so tactical flashlight glints off wet blood
+          roughness: isIchor ? 0.16 : 0.94,
+          metalness: isIchor ? 0.14 : 0.0,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: isIchor ? -2 : -1,
+        });
+        const mesh = new THREE.Mesh(this.unitPlaneXZ, material);
+        mesh.receiveShadow = true;
+        mesh.renderOrder = 1;
+        this.scene.add(mesh);
+        visual = { mesh, material };
+        this.decalMap.set(d.id, visual);
+      }
+
+      const worldRadius = Math.max(0.3, d.radius * SCALE);
+      visual.mesh.position.set(
+        this.toWorldX(d.x, arenaW),
+        0.028 + (d.id % 6) * 0.002,
+        this.toWorldZ(d.y, arenaH)
+      );
+      visual.mesh.scale.set(worldRadius * 2, 1, worldRadius * 2);
+      visual.mesh.rotation.y = -d.rotation;
+      visual.material.opacity = clamp(d.alpha, 0, 1);
+    }
+
+    for (const [id, visual] of this.decalMap.entries()) {
+      if (!this.activeIds.has(id)) {
+        this.scene.remove(visual.mesh);
+        visual.material.dispose();
+        this.decalMap.delete(id);
+      }
+    }
+  }
+
+  private syncMortars(
+    mortars: RenderMortarState[],
+    arenaW: number,
+    arenaH: number,
+    runTime: number
+  ): void {
+    this.activeIds.clear();
+
+    for (let i = 0; i < mortars.length; i++) {
+      const m = mortars[i];
+      this.activeIds.add(m.id);
+
+      let visual = this.mortarMap.get(m.id);
+      if (!visual || visual.kind !== m.kind) {
+        if (visual) {
+          this.scene.remove(visual.ringMesh);
+          this.scene.remove(visual.projMesh);
+          visual.ringMaterial.dispose();
+          visual.projMaterial.dispose();
+        }
+        const isAcid = m.kind === 'acid';
+        const ringMaterial = createTelegraphRingMaterial(isAcid ? 0x86e03b : 0x52d8ff);
+        const ringMesh = new THREE.Mesh(this.unitPlaneXZ, ringMaterial);
+        ringMesh.position.y = 0.06;
+        ringMesh.renderOrder = 2;
+        this.scene.add(ringMesh);
+
+        const projMaterial = new THREE.MeshStandardMaterial({
+          color: isAcid ? 0x7be030 : 0x62e2ff,
+          emissive: isAcid ? 0x66cc24 : 0x2ec4f5,
+          emissiveIntensity: 1.8,
+          roughness: 0.18,
+          metalness: 0.1,
+        });
+        const projMesh = new THREE.Mesh(this.mortarProjGeom, projMaterial);
+        projMesh.castShadow = true;
+        this.scene.add(projMesh);
+
+        visual = { kind: m.kind, ringMesh, ringMaterial, projMesh, projMaterial };
+        this.mortarMap.set(m.id, visual);
+      }
+
+      const sx = this.toWorldX(m.startX, arenaW);
+      const sz = this.toWorldZ(m.startY, arenaH);
+      const tx = this.toWorldX(m.targetX, arenaW);
+      const tz = this.toWorldZ(m.targetY, arenaH);
+      const t = clamp(m.progress, 0, 1);
+
+      const worldRadius = Math.max(0.6, m.radius * SCALE);
+      visual.ringMesh.position.set(tx, 0.06, tz);
+      visual.ringMesh.scale.set(worldRadius * 2, 1, worldRadius * 2);
+
+      const rU = visual.ringMaterial.uniforms;
+      if (rU.uProgress) rU.uProgress.value = t;
+      if (rU.uTime) rU.uTime.value = runTime;
+
+      // Parabolic 3D lob trajectory
+      const arcHeight = 11.5;
+      const py = 1.0 * (1 - t) + 0.35 * t + Math.sin(t * Math.PI) * arcHeight;
+      visual.projMesh.position.set(
+        sx + (tx - sx) * t,
+        py,
+        sz + (tz - sz) * t
+      );
+      const wobble = 0.85 + Math.sin(runTime * 22 + m.id) * 0.16;
+      visual.projMesh.scale.set(wobble, 1 / wobble, wobble);
+    }
+
+    for (const [id, visual] of this.mortarMap.entries()) {
+      if (!this.activeIds.has(id)) {
+        this.scene.remove(visual.ringMesh);
+        this.scene.remove(visual.projMesh);
+        visual.ringMaterial.dispose();
+        visual.projMaterial.dispose();
+        this.mortarMap.delete(id);
+      }
+    }
+  }
+
+  private syncHazards(
+    hazards: RenderHazardState[],
+    arenaW: number,
+    arenaH: number,
+    runTime: number
+  ): void {
+    this.activeIds.clear();
+
+    for (let i = 0; i < hazards.length; i++) {
+      const h = hazards[i];
+      this.activeIds.add(h.id);
+
+      let visual = this.hazardMap.get(h.id);
+      if (!visual || visual.kind !== h.kind) {
+        if (visual) {
+          this.scene.remove(visual.group);
+          visual.poolMaterial.dispose();
+          visual.ringMaterial.dispose();
+        }
+        const isAcid = h.kind === 'acid';
+        const group = new THREE.Group();
+
+        const poolMaterial = new THREE.MeshStandardMaterial({
+          color: isAcid ? 0x3b6e1c : 0x2c7894,
+          emissive: isAcid ? 0x59b820 : 0x38c2eb,
+          emissiveIntensity: 0.78,
+          roughness: isAcid ? 0.12 : 0.25,
+          metalness: 0.12,
+          transparent: true,
+          opacity: 0.68,
+          depthWrite: false,
+        });
+        const poolMesh = new THREE.Mesh(this.unitCircleXZ, poolMaterial);
+        poolMesh.position.y = 0.044;
+        poolMesh.renderOrder = 2;
+        group.add(poolMesh);
+
+        const ringMaterial = new THREE.MeshBasicMaterial({
+          color: isAcid ? 0x9bf542 : 0x72e6ff,
+          transparent: true,
+          opacity: 0.55,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const ringMesh = new THREE.Mesh(this.unitRingXZ, ringMaterial);
+        ringMesh.position.y = 0.052;
+        ringMesh.renderOrder = 2;
+        group.add(ringMesh);
+
+        this.scene.add(group);
+        visual = { kind: h.kind, group, poolMaterial, ringMaterial };
+        this.hazardMap.set(h.id, visual);
+      }
+
+      const fade = clamp(h.lifeRatio * 2.6, 0, 1);
+      const pulse = 1 + Math.sin(runTime * 5.5 + h.id) * 0.03;
+      const r = Math.max(0.5, h.radius * SCALE) * pulse;
+
+      visual.group.position.set(
+        this.toWorldX(h.x, arenaW),
+        0,
+        this.toWorldZ(h.y, arenaH)
+      );
+      visual.group.scale.set(r, 1, r);
+      visual.poolMaterial.opacity = 0.62 * fade;
+      visual.poolMaterial.emissiveIntensity = 0.65 + Math.sin(runTime * 7 + h.id) * 0.18;
+      visual.ringMaterial.opacity = 0.55 * fade;
+    }
+
+    for (const [id, visual] of this.hazardMap.entries()) {
+      if (!this.activeIds.has(id)) {
+        this.scene.remove(visual.group);
+        visual.poolMaterial.dispose();
+        visual.ringMaterial.dispose();
+        this.hazardMap.delete(id);
+      }
+    }
+  }
+
+  private syncTracers(
+    tracers: RenderTracerStreak[],
+    arenaW: number,
+    arenaH: number
+  ): void {
+    const used: Record<TracerKind, number> = {
+      rifle: 0,
+      shotgun: 0,
+      railgun: 0,
+      drone: 0,
+      ricochet: 0,
+    };
+
+    for (let i = 0; i < tracers.length; i++) {
+      const tr = tracers[i];
+      const pool = this.tracerPools[tr.kind] ?? this.tracerPools.rifle;
+      const idx = used[tr.kind];
+      if (idx >= pool.length) continue;
+
+      const x0 = this.toWorldX(tr.x0, arenaW);
+      const z0 = this.toWorldZ(tr.y0, arenaH);
+      const x1 = this.toWorldX(tr.x1, arenaW);
+      const z1 = this.toWorldZ(tr.y1, arenaH);
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      if (len < 0.05) continue;
+
+      used[tr.kind] = idx + 1;
+      const slot = pool[idx];
+      const lifeRatio = clamp(tr.life / Math.max(0.001, tr.maxLife), 0, 1);
+
+      const widthMult = tr.kind === 'railgun' ? 2.25 : tr.kind === 'shotgun' ? 1.35 : 1.15;
+      const worldWidth = Math.max(0.14, tr.width * SCALE * widthMult);
+      const yPos = tr.kind === 'drone' ? 2.15 : 1.15;
+
+      slot.mesh.visible = true;
+      slot.mesh.position.set(x0, yPos, z0);
+      slot.mesh.lookAt(x1, yPos, z1);
+      slot.mesh.scale.set(worldWidth, worldWidth, len);
+
+      const u = slot.material.uniforms;
+      if (u.uOpacity) u.uOpacity.value = lifeRatio;
+      if (u.uLengthFade) u.uLengthFade.value = tr.kind === 'railgun' ? 1.0 : 0.82;
+    }
+
+    // Hide unused pool slots
+    (Object.keys(this.tracerPools) as TracerKind[]).forEach((kind) => {
+      const pool = this.tracerPools[kind];
+      for (let i = used[kind]; i < pool.length; i++) {
+        pool[i].mesh.visible = false;
+      }
+    });
+  }
+
+  private syncSmokeTrails(
+    trails: RenderSmokeTrail[],
+    arenaW: number,
+    arenaH: number
+  ): void {
+    let used = 0;
+
+    for (let i = 0; i < trails.length && used < MAX_SMOKE_TRAILS; i++) {
+      const st = trails[i];
+      const x0 = this.toWorldX(st.x0, arenaW);
+      const z0 = this.toWorldZ(st.y0, arenaH);
+      const x1 = this.toWorldX(st.x1, arenaW);
+      const z1 = this.toWorldZ(st.y1, arenaH);
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      if (len < 0.1) continue;
+
+      const slot = this.smokeTrailPool[used++];
+      const lifeRatio = clamp(st.life / Math.max(0.001, st.maxLife), 0, 1);
+      const age = 1 - lifeRatio;
+      const isRail = st.kind === 'railgun';
+
+      const yPos = 1.12 + age * (isRail ? 0.9 : 0.55);
+      const width = (isRail ? 0.55 : 0.24) * (1 + age * 1.45);
+
+      slot.mesh.visible = true;
+      slot.mesh.position.set(x0, yPos, z0);
+      slot.mesh.lookAt(x1, yPos, z1);
+      slot.mesh.scale.set(width, 1, len);
+
+      slot.material.color.setHex(isRail ? 0x9ceeff : 0xb8c0c4);
+      slot.material.opacity = lifeRatio * (isRail ? 0.42 : 0.24);
+    }
+
+    for (let i = used; i < MAX_SMOKE_TRAILS; i++) {
+      this.smokeTrailPool[i].mesh.visible = false;
+    }
+  }
+
+  private syncShells(
+    shells: RenderShellState[],
+    arenaW: number,
+    arenaH: number
+  ): void {
+    const count = Math.min(shells.length, MAX_SHELLS);
+
+    for (let i = 0; i < count; i++) {
+      const s = shells[i];
+      const scaleFade = s.lifeRatio < 0.18 ? s.lifeRatio / 0.18 : 1;
+      this._dummy.position.set(
+        this.toWorldX(s.x, arenaW),
+        Math.max(0.06, s.z * SCALE),
+        this.toWorldZ(s.y, arenaH)
+      );
+      this._dummy.rotation.set(0, -s.angle, s.z > 0.5 ? s.angle * 1.5 : 0);
+      this._dummy.scale.setScalar(Math.max(0.01, scaleFade));
+      this._dummy.updateMatrix();
+      this.shellInstanced.setMatrixAt(i, this._dummy.matrix);
+    }
+
+    this.shellInstanced.count = count;
+    if (count > 0) {
+      this.shellInstanced.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private syncSparks(
+    sparks: RenderSparkState[],
+    arenaW: number,
+    arenaH: number
+  ): void {
+    let sparkCount = 0;
+    let ichorCount = 0;
+    let smokeCount = 0;
+
+    this._camQuat.copy(this.camera.quaternion);
+
+    for (let i = 0; i < sparks.length; i++) {
+      const p = sparks[i];
+      const wx = this.toWorldX(p.x, arenaW);
+      const wy = Math.max(0.08, p.z * SCALE);
+      const wz = this.toWorldZ(p.y, arenaH);
+      const sizeScale = Math.max(0.15, p.size * SCALE * 0.9);
+      const life = clamp(p.lifeRatio, 0, 1);
+
+      this._color.set(p.color || '#ffaa44');
+
+      if (p.kind === 'spark' || p.kind === 'cryo') {
+        if (sparkCount >= MAX_SPARKS) continue;
+        this._dummy.position.set(wx, wy, wz);
+        const speed = Math.hypot(p.vx, p.vy);
+        if (speed > 1) {
+          this._vec3A.set(wx + p.vx * 0.01, wy + p.vz * 0.01, wz + p.vy * 0.01);
+          this._dummy.lookAt(this._vec3A);
+        } else {
+          this._dummy.rotation.set(0, 0, 0);
+        }
+        const stretch = clamp(0.6 + speed * 0.008, 0.6, 2.4);
+        this._dummy.scale.set(sizeScale * life, sizeScale * life, sizeScale * stretch * (0.4 + life * 0.6));
+        this._dummy.updateMatrix();
+        this.sparkInstanced.setMatrixAt(sparkCount, this._dummy.matrix);
+        this.sparkInstanced.setColorAt(sparkCount, this._color);
+        sparkCount++;
+      } else if (p.kind === 'smoke') {
+        if (smokeCount >= MAX_SMOKE_PUFFS) continue;
+        const grow = 0.75 + (1 - life) * 1.45;
+        this._dummy.position.set(wx, wy + 0.25, wz);
+        this._dummy.quaternion.copy(this._camQuat);
+        this._dummy.scale.setScalar(sizeScale * grow * 2.1);
+        this._dummy.updateMatrix();
+        this.smokeInstanced.setMatrixAt(smokeCount, this._dummy.matrix);
+        // Darken smoke softly as it dissipates
+        this._color.multiplyScalar(0.35 + life * 0.65);
+        this.smokeInstanced.setColorAt(smokeCount, this._color);
+        smokeCount++;
+      } else {
+        // 'ichor' | 'debris'
+        if (ichorCount >= MAX_ICHOR_DROPLETS) continue;
+        this._dummy.position.set(wx, wy, wz);
+        this._dummy.rotation.set(life * 4, life * 6, 0);
+        this._dummy.scale.setScalar(sizeScale * (0.45 + life * 0.75));
+        this._dummy.updateMatrix();
+        this.ichorInstanced.setMatrixAt(ichorCount, this._dummy.matrix);
+        this.ichorInstanced.setColorAt(ichorCount, this._color);
+        ichorCount++;
+      }
+    }
+
+    this.sparkInstanced.count = sparkCount;
+    if (sparkCount > 0) {
+      this.sparkInstanced.instanceMatrix.needsUpdate = true;
+      if (this.sparkInstanced.instanceColor) this.sparkInstanced.instanceColor.needsUpdate = true;
+    }
+
+    this.ichorInstanced.count = ichorCount;
+    if (ichorCount > 0) {
+      this.ichorInstanced.instanceMatrix.needsUpdate = true;
+      if (this.ichorInstanced.instanceColor) this.ichorInstanced.instanceColor.needsUpdate = true;
+    }
+
+    this.smokeInstanced.count = smokeCount;
+    if (smokeCount > 0) {
+      this.smokeInstanced.instanceMatrix.needsUpdate = true;
+      if (this.smokeInstanced.instanceColor) this.smokeInstanced.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private updateEnvironment(runTime: number, dt: number): void {
+    // Drift ambient dust motes
+    const pos = this.dustPositions;
+    const vel = this.dustVelocities;
+    for (let i = 0; i < DUST_COUNT; i++) {
+      const idx = i * 3;
+      pos[idx] += vel[idx] * dt;
+      pos[idx + 1] += vel[idx + 1] * dt;
+      pos[idx + 2] += vel[idx + 2] * dt;
+
+      if (pos[idx] > 24) pos[idx] = -24;
+      if (pos[idx + 1] > 9.5) pos[idx + 1] = 0.5;
+      if (pos[idx + 1] < 0.4) pos[idx + 1] = 9.0;
+      if (pos[idx + 2] > 38) pos[idx + 2] = -38;
+    }
+    const attr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+    attr.needsUpdate = true;
+
+    // Subtle corner amber beacon pulse
+    const pulse = 1.0 + Math.sin(runTime * 2.8) * 0.45;
+    for (let i = 0; i < this.beaconMaterials.length; i++) {
+      this.beaconMaterials[i].emissiveIntensity = pulse;
+    }
+  }
+
+  private projectWorld(
+    wx: number,
+    wy: number,
+    wz: number
+  ): { x: number; y: number; visible: boolean } {
+    this._projVec.set(wx, wy, wz).project(this.camera);
+    const visible = this._projVec.z >= -1 && this._projVec.z <= 1;
+    return {
+      x: (this._projVec.x * 0.5 + 0.5) * this.cssWidth,
+      y: (-this._projVec.y * 0.5 + 0.5) * this.cssHeight,
+      visible,
+    };
+  }
+
+  /**
+   * Renders razor-sharp 2D tactical HUD overlays aligned to 3D world projections:
+   * damage vignette, enemy micro health bars, target lock-on brackets,
+   * floating damage numbers, and floating MilSim virtual joystick.
+   */
+  private renderOverlay(state: CombatRenderState): void {
+    const ctx = this.overlayCtx;
+    const w = this.cssWidth;
+    const h = this.cssHeight;
+
+    // Ensure canvas transform is exact even if CombatEngine.resize touched overlayCanvas
+    const targetW = Math.round(w * this.dpr);
+    const targetH = Math.round(h * this.dpr);
+    if (this.overlayCanvas.width !== targetW || this.overlayCanvas.height !== targetH) {
+      this.overlayCanvas.width = targetW;
+      this.overlayCanvas.height = targetH;
+    }
+
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    // 1. Subtle Combat Damage Vignette
+    if (state.damageVignette > 0.005) {
+      const alpha = clamp(state.damageVignette * 0.65, 0, 0.72);
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      const outerR = Math.hypot(cx, cy);
+      const grad = ctx.createRadialGradient(cx, cy, outerR * 0.38, cx, cy, outerR);
+      grad.addColorStop(0, 'rgba(180, 32, 24, 0)');
+      grad.addColorStop(1, `rgba(190, 36, 26, ${alpha.toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // 2. Compact Enemy Health Bars (damaged non-boss hostiles)
+    for (let i = 0; i < state.enemies.length; i++) {
+      const e = state.enemies[i];
+      if (e.kind === 'boss') continue;
+      if (e.hpRatio >= 0.995 && !e.slowed && !e.burning) continue;
+
+      const ex = this.toWorldX(e.x, state.arenaW);
+      const ez = this.toWorldZ(e.y, state.arenaH);
+      const barY = e.kind === 'charger' ? 2.85 : e.kind === 'spitter' ? 2.3 : 1.85;
+      const pt = this.projectWorld(ex, barY, ez);
+      if (!pt.visible) continue;
+
+      const barW = e.kind === 'charger' ? 32 : 24;
+      const barH = 3.5;
+      const bx = Math.round(pt.x - barW * 0.5);
+      const by = Math.round(pt.y - 6);
+
+      ctx.fillStyle = 'rgba(12, 16, 17, 0.82)';
+      ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+
+      const fillW = Math.max(0, Math.round(barW * clamp(e.hpRatio, 0, 1)));
+      ctx.fillStyle =
+        e.hpRatio < 0.35 ? '#d94d3b' : e.hpRatio < 0.65 ? '#cf9c3e' : '#85ad65';
+      ctx.fillRect(bx, by, fillW, barH);
+
+      if (e.slowed || e.burning) {
+        let pipX = bx + barW + 3;
+        if (e.slowed) {
+          ctx.fillStyle = '#5ee0ff';
+          ctx.fillRect(pipX, by, 3, barH);
+          pipX += 4;
+        }
+        if (e.burning) {
+          ctx.fillStyle = '#ff8438';
+          ctx.fillRect(pipX, by, 3, barH);
+        }
+      }
+    }
+
+    // 3. Tactical Target Lock-On Reticle Brackets
+    if (state.player.targetX !== null && state.player.targetY !== null) {
+      const tx = this.toWorldX(state.player.targetX, state.arenaW);
+      const tz = this.toWorldZ(state.player.targetY, state.arenaH);
+      const pt = this.projectWorld(tx, 1.05, tz);
+      if (pt.visible) {
+        const pulse = Math.sin(state.runTime * 11) * 1.8;
+        const r = clamp(state.player.targetRadius * 1.05, 14, 34) + pulse;
+        const arm = Math.max(5, r * 0.36);
+
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.strokeStyle = state.player.moving
+          ? 'rgba(207, 156, 62, 0.72)'
+          : 'rgba(228, 76, 54, 0.92)';
+        ctx.lineWidth = 1.6;
+
+        // 4-corner MilSim L-brackets
+        ctx.beginPath();
+        // Top-left
+        ctx.moveTo(-r, -r + arm);
+        ctx.lineTo(-r, -r);
+        ctx.lineTo(-r + arm, -r);
+        // Top-right
+        ctx.moveTo(r - arm, -r);
+        ctx.lineTo(r, -r);
+        ctx.lineTo(r, -r + arm);
+        // Bottom-right
+        ctx.moveTo(r, r - arm);
+        ctx.lineTo(r, r);
+        ctx.lineTo(r - arm, r);
+        // Bottom-left
+        ctx.moveTo(-r + arm, r);
+        ctx.lineTo(-r, r);
+        ctx.lineTo(-r, r - arm);
+        ctx.stroke();
+
+        // Micro lock label
+        ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillStyle = state.player.moving
+          ? 'rgba(207, 156, 62, 0.85)'
+          : 'rgba(238, 108, 86, 0.95)';
+        ctx.fillText(state.player.moving ? 'TRK' : 'LOCK', 0, -r - 2.5);
+        ctx.restore();
+      }
+    }
+
+    // 4. Floating Damage Numbers & Tactical Callouts
+    if (state.floatingTexts.length > 0) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i < state.floatingTexts.length; i++) {
+        const ft = state.floatingTexts[i];
+        const fx = this.toWorldX(ft.x, state.arenaW);
+        const fz = this.toWorldZ(ft.y, state.arenaH);
+        const rise = 2.0 + (1 - clamp(ft.lifeRatio, 0, 1)) * 1.45;
+        const pt = this.projectWorld(fx, rise, fz);
+        if (!pt.visible) continue;
+
+        const alpha = clamp(ft.lifeRatio * 1.6, 0, 1);
+        const fontSize = Math.round(clamp(ft.size * 1.05, 10, 20));
+        ctx.globalAlpha = alpha;
+        ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(10, 13, 14, 0.9)';
+        ctx.strokeText(ft.text, pt.x, pt.y);
+        ctx.fillStyle = ft.color;
+        ctx.fillText(ft.text, pt.x, pt.y);
+      }
+      ctx.restore();
+    }
+
+    // 5. Floating MilSim Virtual Joystick Ring
+    if (state.joystick.active) {
+      const scale = Math.min(w / state.arenaW, h / state.arenaH);
+      const offsetX = (w - state.arenaW * scale) * 0.5;
+      const offsetY = (h - state.arenaH * scale) * 0.5;
+
+      const ox = offsetX + state.joystick.originX * scale;
+      const oy = offsetY + state.joystick.originY * scale;
+      const cx = offsetX + state.joystick.currX * scale;
+      const cy = offsetY + state.joystick.currY * scale;
+      const outerR = 44 * scale;
+      const puckR = 15 * scale;
+
+      ctx.save();
+      // Subtle translucent base pad
+      ctx.beginPath();
+      ctx.arc(ox, oy, outerR, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(18, 24, 25, 0.34)';
+      ctx.fill();
+
+      // Segmented tactical outer ring
+      ctx.strokeStyle = 'rgba(186, 198, 190, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([8, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Cardinal ticks
+      ctx.strokeStyle = 'rgba(207, 156, 62, 0.55)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(ox - outerR - 4, oy);
+      ctx.lineTo(ox - outerR + 4, oy);
+      ctx.moveTo(ox + outerR - 4, oy);
+      ctx.lineTo(ox + outerR + 4, oy);
+      ctx.moveTo(ox, oy - outerR - 4);
+      ctx.lineTo(ox, oy - outerR + 4);
+      ctx.moveTo(ox, oy + outerR - 4);
+      ctx.lineTo(ox, oy + outerR + 4);
+      ctx.stroke();
+
+      // Vector tether
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(cx, cy);
+      ctx.strokeStyle = 'rgba(207, 156, 62, 0.6)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Thumb puck
+      ctx.beginPath();
+      ctx.arc(cx, cy, puckR, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(207, 156, 62, 0.28)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(229, 189, 106, 0.92)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Center dot
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+      ctx.fillStyle = '#f0d592';
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  public destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+
+    // Dispose synced maps
+    for (const rig of this.obstacleMap.values()) {
+      this.scene.remove(rig.group);
+      disposeObject3D(rig.group);
+    }
+    this.obstacleMap.clear();
+
+    for (const entry of this.enemyMap.values()) {
+      this.scene.remove(entry.rig.group);
+      disposeObject3D(entry.rig.group);
+    }
+    this.enemyMap.clear();
+
+    for (const visual of this.droneMap.values()) {
+      this.scene.remove(visual.rig.group);
+      disposeObject3D(visual.rig.group);
+    }
+    this.droneMap.clear();
+
+    for (const entry of this.pickupMap.values()) {
+      this.scene.remove(entry.group);
+      disposeObject3D(entry.group);
+    }
+    this.pickupMap.clear();
+
+    for (const visual of this.decalMap.values()) {
+      this.scene.remove(visual.mesh);
+      visual.material.dispose();
+    }
+    this.decalMap.clear();
+
+    for (const visual of this.mortarMap.values()) {
+      this.scene.remove(visual.ringMesh);
+      this.scene.remove(visual.projMesh);
+      visual.ringMaterial.dispose();
+      visual.projMaterial.dispose();
+    }
+    this.mortarMap.clear();
+
+    for (const visual of this.hazardMap.values()) {
+      this.scene.remove(visual.group);
+      visual.poolMaterial.dispose();
+      visual.ringMaterial.dispose();
+    }
+    this.hazardMap.clear();
+
+    // Dispose tracer & smoke trail pools
+    (Object.keys(this.tracerPools) as TracerKind[]).forEach((kind) => {
+      for (const slot of this.tracerPools[kind]) {
+        this.scene.remove(slot.mesh);
+        slot.material.dispose();
+      }
+    });
+    for (const slot of this.smokeTrailPool) {
+      this.scene.remove(slot.mesh);
+      slot.material.dispose();
+    }
+
+    // Dispose remaining scene objects
+    disposeObject3D(this.scene);
+
+    // Dispose shared geometries
+    this.unitPlaneXZ.dispose();
+    this.unitCircleXZ.dispose();
+    this.unitRingXZ.dispose();
+    this.mortarProjGeom.dispose();
+    this.tracerGeom.dispose();
+    this.smokeTrailGeom.dispose();
+
+    // Dispose procedural textures
+    this.groundTextures.map.dispose();
+    this.groundTextures.bumpMap.dispose();
+    this.groundTextures.roughnessMap.dispose();
+    this.concreteTextures.map.dispose();
+    this.concreteTextures.bumpMap.dispose();
+    this.sandbagTextures.map.dispose();
+    this.sandbagTextures.bumpMap.dispose();
+    this.softParticleTex.dispose();
+    this.ichorDecalTex.dispose();
+    this.scorchDecalTex.dispose();
+
+    this.renderer.dispose();
+  }
+}

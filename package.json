@@ -12,9 +12,11 @@
     "cf:migrate:remote": "wrangler d1 execute vanguard-zero-db --remote --file=./schema.sql"
   },
   "dependencies": {
+    "@types/three": "^0.187.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250501.0",

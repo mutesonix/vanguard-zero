@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { GEAR_META, computeOperatorStats } from '../data/gameData';
 import { CombatEngine } from '../engine/CombatEngine';
 import { soundEngine } from '../engine/sound';
+import { ThreeCombatRenderer } from '../engine/three/ThreeCombatRenderer';
 import type {
   ActiveRunPerkState,
   CombatHudSnapshot,
@@ -74,8 +75,10 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
   onToggleSound,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<CombatEngine | null>(null);
+  const threeRendererRef = useRef<ThreeCombatRenderer | null>(null);
 
   const [hudSnapshot, setHudSnapshot] = useState<CombatHudSnapshot>(() =>
     createInitialSnapshot(saveData, activePerks)
@@ -126,12 +129,28 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
     engine.setKeyboardVector(dx, dy);
   };
 
-  // Mount & start CombatEngine once
+  // Mount & start ThreeCombatRenderer + CombatEngine once (unified 60fps loop)
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const container = containerRef.current;
+    const webglCanvas = webglCanvasRef.current;
+    const overlayCanvas = overlayCanvasRef.current;
+    if (!container || !webglCanvas || !overlayCanvas) return;
 
-    const engine = new CombatEngine(canvas, {
+    let threeRenderer: ThreeCombatRenderer | null = null;
+    try {
+      threeRenderer = new ThreeCombatRenderer(webglCanvas, overlayCanvas);
+      threeRendererRef.current = threeRenderer;
+    } catch (err) {
+      console.warn(
+        '[VANGUARD ZERO] WebGL 3D renderer unavailable; falling back to 2D tactical canvas.',
+        err
+      );
+      webglCanvas.style.display = 'none';
+      threeRenderer = null;
+      threeRendererRef.current = null;
+    }
+
+    const engine = new CombatEngine(overlayCanvas, {
       onHudUpdate: (snapshot) => {
         setHudSnapshot(snapshot);
       },
@@ -144,27 +163,43 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
       onRunOver: (summary) => {
         onRunOverRef.current(summary);
       },
+      ...(threeRenderer
+        ? {
+            onRenderFrame: (state, dt) => {
+              threeRenderer?.render(state, dt);
+            },
+          }
+        : {}),
     });
 
     engineRef.current = engine;
     engine.setSoundEnabled(saveDataRef.current.soundEnabled);
+
+    const syncSizes = () => {
+      engine.resize();
+      if (threeRenderer) {
+        const rect = container.getBoundingClientRect();
+        threeRenderer.resize(rect.width, rect.height);
+      }
+    };
+
+    syncSizes();
     engine.startRun(saveDataRef.current);
 
     const observer = new ResizeObserver(() => {
-      engine.resize();
+      syncSizes();
     });
-    if (containerRef.current) {
-      observer.observe(containerRef.current);
-    }
+    observer.observe(container);
 
-    const handleWindowResize = () => engine.resize();
-    window.addEventListener('resize', handleWindowResize);
+    window.addEventListener('resize', syncSizes);
 
     return () => {
       observer.disconnect();
-      window.removeEventListener('resize', handleWindowResize);
+      window.removeEventListener('resize', syncSizes);
       engine.destroy();
       engineRef.current = null;
+      threeRenderer?.destroy();
+      threeRendererRef.current = null;
     };
   }, []);
 
@@ -246,13 +281,16 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
     };
   }, []);
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (paused) return;
+    // Let HUD buttons handle their own taps without engaging the joystick
+    if ((e.target as HTMLElement | null)?.closest('button')) return;
+
     soundEngine.unlock();
 
     const engine = engineRef.current;
-    const canvas = canvasRef.current;
-    if (!engine || !canvas) return;
+    const container = containerRef.current;
+    if (!engine || !container) return;
 
     // Single active thumb joystick
     if (pointerStateRef.current.pointerId !== null) return;
@@ -265,7 +303,7 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
     };
 
     try {
-      canvas.setPointerCapture(e.pointerId);
+      container.setPointerCapture(e.pointerId);
     } catch {
       // Ignore pointer capture error in synthetic events
     }
@@ -273,7 +311,7 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
     engine.setJoystickInput(0, 0, true, pt.x, pt.y, pt.x, pt.y);
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const pState = pointerStateRef.current;
     if (pState.pointerId !== e.pointerId) return;
     const engine = engineRef.current;
@@ -311,13 +349,13 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
     engine.setJoystickInput(dx, dy, true, pState.originX, pState.originY, currX, currY);
   };
 
-  const releasePointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const releasePointer = (e: React.PointerEvent<HTMLDivElement>) => {
     const pState = pointerStateRef.current;
     if (pState.pointerId !== e.pointerId) return;
 
     pState.pointerId = null;
     try {
-      canvasRef.current?.releasePointerCapture(e.pointerId);
+      containerRef.current?.releasePointerCapture(e.pointerId);
     } catch {
       // Ignore if already released
     }
@@ -327,16 +365,20 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full overflow-hidden bg-[#121412] select-none"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={releasePointer}
+      onPointerCancel={releasePointer}
+      onLostPointerCapture={releasePointer}
+      className="relative h-full w-full overflow-hidden bg-[#0d1011] touch-none select-none"
     >
       <canvas
-        ref={canvasRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={releasePointer}
-        onPointerCancel={releasePointer}
-        onLostPointerCapture={releasePointer}
-        className="block h-full w-full touch-none select-none"
+        ref={webglCanvasRef}
+        className="absolute inset-0 w-full h-full block"
+      />
+      <canvas
+        ref={overlayCanvasRef}
+        className="absolute inset-0 w-full h-full block pointer-events-none"
       />
       <CombatHUD
         snapshot={hudSnapshot}
