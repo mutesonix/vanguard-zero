@@ -8,7 +8,7 @@ import {
 } from '../engine/three/textures';
 
 export interface LobbyBackdrop3DProps {
-  weaponKind?: 'rifle' | 'shotgun' | 'railgun';
+  weaponKind?: 'pistol' | 'rifle' | 'shotgun' | 'railgun';
   hasDrone?: boolean;
   mode?: 'lobby' | 'auth';
   className?: string;
@@ -29,7 +29,7 @@ interface SmokePuff {
 }
 
 interface DynamicSceneRefs {
-  weaponKind: 'rifle' | 'shotgun' | 'railgun';
+  weaponKind: 'pistol' | 'rifle' | 'shotgun' | 'railgun';
   hasDrone: boolean;
   mode: 'lobby' | 'auth';
   weaponSwapImpulse: number;
@@ -234,6 +234,186 @@ function createBeveledPlateGeometry(
   });
   geo.center();
   return geo;
+}
+
+function buildWeaponPistol(mats: {
+  gunmetal: THREE.MeshStandardMaterial;
+  gunmetalDark: THREE.MeshStandardMaterial;
+  polymer: THREE.MeshStandardMaterial;
+  metallicBuckle: THREE.MeshStandardMaterial;
+  redGlint: THREE.MeshStandardMaterial;
+  nvgLed: THREE.MeshStandardMaterial;
+  opticGlass: THREE.MeshStandardMaterial;
+  laserBeamMat: THREE.MeshBasicMaterial;
+}): THREE.Group {
+  const g = new THREE.Group();
+
+  // Offset so grip sits dead-center inside clasped low-ready hands across chest
+  g.position.set(0.006, 0.010, 0.048);
+
+  // Ergonomic contoured tactical grip + stippled side panels + flared magwell & extended baseplate
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.112, 0.034), mats.polymer);
+  grip.position.set(-0.012, -0.056, 0);
+  grip.rotation.z = -0.26;
+  grip.castShadow = true;
+  g.add(grip);
+
+  const gripPanel = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.082, 0.038), mats.gunmetalDark);
+  gripPanel.position.set(-0.012, -0.054, 0);
+  gripPanel.rotation.z = -0.26;
+  g.add(gripPanel);
+
+  const magBaseplate = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.020, 0.038), mats.gunmetal);
+  magBaseplate.position.set(-0.026, -0.114, 0);
+  magBaseplate.rotation.z = -0.22;
+  magBaseplate.castShadow = true;
+  g.add(magBaseplate);
+
+  // Lower polymer frame, beavertail tang & machined dust cover
+  const lowerFrame = new THREE.Mesh(new THREE.BoxGeometry(0.215, 0.030, 0.034), mats.gunmetalDark);
+  lowerFrame.position.set(0.082, 0.004, 0);
+  lowerFrame.castShadow = true;
+  g.add(lowerFrame);
+
+  const beavertail = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.018, 0.030), mats.gunmetalDark);
+  beavertail.position.set(-0.034, 0.006, 0);
+  g.add(beavertail);
+
+  // Trigger guard & curved match trigger
+  const guardBottom = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.009, 0.022), mats.polymer);
+  guardBottom.position.set(0.056, -0.046, 0);
+  g.add(guardBottom);
+
+  const guardFront = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.038, 0.022), mats.polymer);
+  guardFront.position.set(0.090, -0.028, 0);
+  g.add(guardFront);
+
+  const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.028, 0.010), mats.gunmetal);
+  trigger.position.set(0.046, -0.024, 0);
+  trigger.rotation.z = 0.28;
+  g.add(trigger);
+
+  // Slide stop lever & takedown latch on camera-facing outer side (+Z)
+  const slideStop = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.009, 0.007), mats.metallicBuckle);
+  slideStop.position.set(0.028, 0.014, 0.020);
+  g.add(slideStop);
+
+  const takedownLatch = new THREE.Mesh(
+    new THREE.BoxGeometry(0.022, 0.011, 0.008),
+    mats.metallicBuckle
+  );
+  takedownLatch.position.set(0.082, 0.006, 0.020);
+  g.add(takedownLatch);
+
+  // Machined matte gunmetal M9-S slide + top crown bevel + ejection port + skeletonized hammer
+  const slide = new THREE.Mesh(new THREE.BoxGeometry(0.236, 0.044, 0.038), mats.gunmetal);
+  slide.position.set(0.088, 0.036, 0);
+  slide.castShadow = true;
+  g.add(slide);
+
+  const slideCrown = new THREE.Mesh(new THREE.BoxGeometry(0.228, 0.010, 0.030), mats.gunmetal);
+  slideCrown.position.set(0.088, 0.060, 0);
+  g.add(slideCrown);
+
+  const ejectionPort = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.016, 0.034), mats.gunmetalDark);
+  ejectionPort.position.set(0.095, 0.056, 0.004);
+  g.add(ejectionPort);
+
+  // Rear & front slide cocking serrations
+  for (let i = 0; i < 5; i++) {
+    const serration = new THREE.Mesh(
+      new THREE.BoxGeometry(0.005, 0.032, 0.0405),
+      mats.gunmetalDark
+    );
+    serration.position.set(-0.014 + i * 0.011, 0.036, 0);
+    g.add(serration);
+  }
+  for (let i = 0; i < 3; i++) {
+    const frontSerration = new THREE.Mesh(
+      new THREE.BoxGeometry(0.005, 0.030, 0.0405),
+      mats.gunmetalDark
+    );
+    frontSerration.position.set(0.162 + i * 0.011, 0.036, 0);
+    g.add(frontSerration);
+  }
+
+  // Exposed rear hammer spur
+  const hammer = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.022, 0.014), mats.gunmetalDark);
+  hammer.position.set(-0.034, 0.028, 0);
+  hammer.rotation.z = -0.35;
+  g.add(hammer);
+
+  // 3-Dot Tactical Iron Sights (rear notch + front blade + tritium front dot)
+  const rearSight = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.016, 0.032), mats.gunmetalDark);
+  rearSight.position.set(-0.016, 0.070, 0);
+  g.add(rearSight);
+
+  const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.018, 0.010), mats.gunmetalDark);
+  frontSight.position.set(0.194, 0.071, 0);
+  g.add(frontSight);
+
+  const tritiumDot = new THREE.Mesh(new THREE.SphereGeometry(0.0042, 8, 8), mats.nvgLed);
+  tritiumDot.position.set(0.194, 0.074, 0.005);
+  g.add(tritiumDot);
+
+  // Extended threaded tactical barrel + knurled thread protector collar
+  const barrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0115, 0.0115, 0.052, 12),
+    mats.gunmetalDark
+  );
+  barrel.rotation.z = Math.PI / 2;
+  barrel.position.set(0.226, 0.036, 0);
+  barrel.castShadow = true;
+  g.add(barrel);
+
+  const threadCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0138, 0.0138, 0.018, 12),
+    mats.metallicBuckle
+  );
+  threadCap.rotation.z = Math.PI / 2;
+  threadCap.position.set(0.242, 0.036, 0);
+  g.add(threadCap);
+
+  const muzzleBore = new THREE.Mesh(new THREE.CircleGeometry(0.0085, 10), mats.polymer);
+  muzzleBore.rotation.y = Math.PI / 2;
+  muzzleBore.position.set(0.253, 0.036, 0);
+  g.add(muzzleBore);
+
+  // Underbarrel micro Picatinny rail + compact SureFire-style tactical weapon light & laser diode
+  const underRail = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.011, 0.026), mats.gunmetalDark);
+  underRail.position.set(0.146, -0.014, 0);
+  g.add(underRail);
+
+  const tacLightBody = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.032, 0.034), mats.polymer);
+  tacLightBody.position.set(0.158, -0.034, 0);
+  tacLightBody.castShadow = true;
+  g.add(tacLightBody);
+
+  const lightBezel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.016, 0.015, 0.024, 12),
+    mats.gunmetal
+  );
+  lightBezel.rotation.z = Math.PI / 2;
+  lightBezel.position.set(0.206, -0.034, 0);
+  g.add(lightBezel);
+
+  const lightLens = new THREE.Mesh(new THREE.CircleGeometry(0.013, 12), mats.opticGlass);
+  lightLens.rotation.y = Math.PI / 2;
+  lightLens.position.set(0.219, -0.034, 0);
+  g.add(lightLens);
+
+  const microLaser = new THREE.Mesh(new THREE.CircleGeometry(0.0038, 8), mats.redGlint);
+  microLaser.rotation.y = Math.PI / 2;
+  microLaser.position.set(0.200, -0.048, 0);
+  g.add(microLaser);
+
+  const beamGeo = new THREE.CylinderGeometry(0.0009, 0.0032, 0.24, 8, 1, true);
+  beamGeo.rotateZ(-Math.PI / 2);
+  const laserBeam = new THREE.Mesh(beamGeo, mats.laserBeamMat);
+  laserBeam.position.set(0.322, -0.048, 0);
+  g.add(laserBeam);
+
+  return g;
 }
 
 function buildWeaponRifle(mats: {
@@ -1826,6 +2006,10 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
       const weaponAndArmsGroup = new THREE.Group();
       chestGroup.add(weaponAndArmsGroup);
 
+      // 1) Two-handed long-gun low-ready stance (rifle / shotgun / railgun)
+      const longGunArmsGroup = new THREE.Group();
+      weaponAndArmsGroup.add(longGunArmsGroup);
+
       // Exact anatomical anchors in chestGroup space
       const rightShoulder = new THREE.Vector3(-0.228, 0.395, 0.005);
       const rightElbow = new THREE.Vector3(-0.268, 0.175, 0.068);
@@ -1836,12 +2020,12 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
       const leftWrist = new THREE.Vector3(0.148, 0.132, 0.285);
 
       // Right arm
-      weaponAndArmsGroup.add(
+      longGunArmsGroup.add(
         createLimbMesh(rightShoulder, rightElbow, 0.068, 0.056, combatShirtMat, 12),
         createLimbMesh(rightElbow, rightWrist, 0.054, 0.044, combatShirtMat, 12)
       );
       // Left arm
-      weaponAndArmsGroup.add(
+      longGunArmsGroup.add(
         createLimbMesh(leftShoulder, leftElbow, 0.068, 0.056, combatShirtMat, 12),
         createLimbMesh(leftElbow, leftWrist, 0.054, 0.044, combatShirtMat, 12)
       );
@@ -1852,32 +2036,85 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
         elbowPad.scale.set(0.95, 1.0, 0.85);
         elbowPad.position.copy(elbow);
         elbowPad.castShadow = true;
-        weaponAndArmsGroup.add(elbowPad);
+        longGunArmsGroup.add(elbowPad);
       }
 
       const rightGlove = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.068, 0.068), polymerMat);
       rightGlove.position.copy(rightWrist).add(new THREE.Vector3(0.012, -0.005, 0.014));
       rightGlove.rotation.set(0.1, -0.25, -0.22);
       rightGlove.castShadow = true;
-      weaponAndArmsGroup.add(rightGlove);
+      longGunArmsGroup.add(rightGlove);
 
       const leftGlove = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.062, 0.068), polymerMat);
       leftGlove.position.copy(leftWrist).add(new THREE.Vector3(0.012, 0.008, 0.008));
       leftGlove.rotation.set(0.15, -0.2, -0.18);
       leftGlove.castShadow = true;
-      weaponAndArmsGroup.add(leftGlove);
+      longGunArmsGroup.add(leftGlove);
 
       // Tactical Wrist GPS / Forearm Watch on left wrist
       const wristGps = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.022, 0.048), gunmetalDarkMat);
       wristGps.position.copy(leftWrist).add(new THREE.Vector3(0.025, 0.036, -0.026));
       wristGps.rotation.set(0.3, -0.4, -0.2);
-      weaponAndArmsGroup.add(wristGps);
+      longGunArmsGroup.add(wristGps);
+
+      // 2) Disciplined two-handed low-ready sidearm stance (M9-S Service Pistol across chest)
+      const pistolArmsGroup = new THREE.Group();
+      weaponAndArmsGroup.add(pistolArmsGroup);
+
+      const pRightElbow = new THREE.Vector3(-0.242, 0.186, 0.112);
+      const pRightWrist = new THREE.Vector3(-0.046, 0.182, 0.284);
+
+      const pLeftElbow = new THREE.Vector3(0.232, 0.174, 0.128);
+      const pLeftWrist = new THREE.Vector3(0.026, 0.176, 0.298);
+
+      pistolArmsGroup.add(
+        createLimbMesh(rightShoulder, pRightElbow, 0.068, 0.056, combatShirtMat, 12),
+        createLimbMesh(pRightElbow, pRightWrist, 0.054, 0.044, combatShirtMat, 12),
+        createLimbMesh(leftShoulder, pLeftElbow, 0.068, 0.056, combatShirtMat, 12),
+        createLimbMesh(pLeftElbow, pLeftWrist, 0.054, 0.044, combatShirtMat, 12)
+      );
+
+      for (const elbow of [pRightElbow, pLeftElbow]) {
+        const elbowPad = new THREE.Mesh(new THREE.SphereGeometry(0.056, 12, 10), armorPlateMat);
+        elbowPad.scale.set(0.95, 1.0, 0.85);
+        elbowPad.position.copy(elbow);
+        elbowPad.castShadow = true;
+        pistolArmsGroup.add(elbowPad);
+      }
+
+      const pRightGlove = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.068, 0.068), polymerMat);
+      pRightGlove.position.copy(pRightWrist).add(new THREE.Vector3(0.020, -0.004, 0.012));
+      pRightGlove.rotation.set(0.08, -0.18, -0.18);
+      pRightGlove.castShadow = true;
+      pistolArmsGroup.add(pRightGlove);
+
+      const pLeftGlove = new THREE.Mesh(new THREE.BoxGeometry(0.070, 0.064, 0.068), polymerMat);
+      pLeftGlove.position.copy(pLeftWrist).add(new THREE.Vector3(-0.020, -0.004, 0.010));
+      pLeftGlove.rotation.set(0.12, 0.18, -0.14);
+      pLeftGlove.castShadow = true;
+      pistolArmsGroup.add(pLeftGlove);
+
+      const pWristGps = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.022, 0.048), gunmetalDarkMat);
+      pWristGps.position.copy(pLeftWrist).add(new THREE.Vector3(0.032, 0.034, -0.024));
+      pWristGps.rotation.set(0.28, -0.35, -0.18);
+      pistolArmsGroup.add(pWristGps);
 
       // Hero Weapon Mount (low-ready tactical carry across chest)
       const weaponMount = new THREE.Group();
       weaponMount.position.set(-0.02, 0.212, 0.252);
       weaponMount.rotation.set(0.06, -0.22, -0.24);
       weaponAndArmsGroup.add(weaponMount);
+
+      const pistolModel = buildWeaponPistol({
+        gunmetal: gunmetalMat,
+        gunmetalDark: gunmetalDarkMat,
+        polymer: polymerMat,
+        metallicBuckle: metallicBuckleMat,
+        redGlint: redGlintMat,
+        nvgLed: nvgLedMat,
+        opticGlass: opticGlassMat,
+        laserBeamMat,
+      });
 
       const rifleModel = buildWeaponRifle({
         gunmetal: gunmetalMat,
@@ -1908,7 +2145,7 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
         capacitorGlow: capacitorGlowMat,
       });
 
-      weaponMount.add(rifleModel, shotgunModel, railgunBuilt.group);
+      weaponMount.add(pistolModel, rifleModel, shotgunModel, railgunBuilt.group);
 
       // --- OPTIONAL HOVERING 3D RECON DRONE (behind operator's right shoulder) ---
       const droneBuilt = buildReconDrone({
@@ -2092,10 +2329,14 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
         const { weaponKind: activeWeapon, hasDrone: droneEnabled, mode: activeMode } =
           dynamicRef.current;
 
-        // 1. Live weapon visibility swap + subtle tactical settle impulse
+        // 1. Live weapon visibility swap + matching arm stance + subtle tactical settle impulse
+        const isPistol = activeWeapon === 'pistol';
+        pistolModel.visible = isPistol;
         rifleModel.visible = activeWeapon === 'rifle';
         shotgunModel.visible = activeWeapon === 'shotgun';
         railgunBuilt.group.visible = activeWeapon === 'railgun';
+        pistolArmsGroup.visible = isPistol;
+        longGunArmsGroup.visible = !isPistol;
 
         if (dynamicRef.current.weaponSwapImpulse > 0.001) {
           dynamicRef.current.weaponSwapImpulse = Math.max(
@@ -2184,9 +2425,11 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
         chestGroup.rotation.z = Math.sin(elapsed * 0.52) * 0.008;
 
         // Subtle weapon low-ready sway + weapon swap settle
+        const baseMountRotZ = isPistol ? -0.18 : -0.24;
+        const baseMountRotY = isPistol ? -0.16 : -0.22;
         weaponMount.position.y = 0.212 + Math.sin(elapsed * 1.48 - 0.35) * 0.004 - swapKick * 0.028;
-        weaponMount.rotation.z = -0.24 + Math.sin(elapsed * 0.74) * 0.012 + swapKick * 0.09;
-        weaponMount.rotation.y = -0.22 + Math.cos(elapsed * 0.58) * 0.01;
+        weaponMount.rotation.z = baseMountRotZ + Math.sin(elapsed * 0.74) * 0.012 + swapKick * 0.09;
+        weaponMount.rotation.y = baseMountRotY + Math.cos(elapsed * 0.58) * 0.01;
 
         // Alert tactical head scan (slow organic gaze sweep with micro-pauses)
         const headSweep =

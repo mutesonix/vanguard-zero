@@ -9,6 +9,7 @@ import type {
 
 export interface OperatorRig {
   group: THREE.Group;
+  weapons: Record<RenderWeaponKind, THREE.Group>;
   setWeapon(kind: RenderWeaponKind): void;
   update(state: RenderPlayerState, dt: number): void;
   muzzleLocalPos: THREE.Vector3;
@@ -369,6 +370,78 @@ export function createOperatorRig(): OperatorRig {
   const weaponRecoilGroup = new THREE.Group();
   weaponAnchor.add(weaponRecoilGroup);
 
+  // 0) M9-S Service Pistol ('pistol') — compact tactical sidearm, muzzle tip at local x = 0.71 -> operator local x = 0.93
+  const pistolGroup = new THREE.Group();
+  {
+    // Compact textured tactical grip + magazine baseplate
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.155, 0.056), gunPolymerMat);
+    grip.position.set(0.28, -0.064, 0);
+    grip.rotation.z = 0.24;
+    pistolGroup.add(grip);
+
+    const magBase = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.024, 0.062), gunAccentMat);
+    magBase.position.set(0.262, -0.142, 0);
+    magBase.rotation.z = 0.24;
+    pistolGroup.add(magBase);
+
+    // Lower polymer frame / dust cover
+    const lowerFrame = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.052, 0.058), gunPolymerMat);
+    lowerFrame.position.set(0.40, 0.018, 0);
+    pistolGroup.add(lowerFrame);
+
+    // Trigger guard & trigger blade
+    const guardBottom = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.016, 0.042), gunPolymerMat);
+    guardBottom.position.set(0.385, -0.044, 0);
+    pistolGroup.add(guardBottom);
+
+    const guardFront = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.054, 0.042), gunPolymerMat);
+    guardFront.position.set(0.436, -0.018, 0);
+    pistolGroup.add(guardFront);
+
+    const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.036, 0.018), gunSteelMat);
+    trigger.position.set(0.366, -0.016, 0);
+    trigger.rotation.z = -0.25;
+    pistolGroup.add(trigger);
+
+    // Matte gunmetal machined slide + ejection port + hammer + iron sights
+    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.072, 0.066), gunSteelMat);
+    slide.position.set(0.40, 0.066, 0);
+    pistolGroup.add(slide);
+
+    const ejectionPort = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.014, 0.048), gunPolymerMat);
+    ejectionPort.position.set(0.41, 0.100, 0.008);
+    pistolGroup.add(ejectionPort);
+
+    const hammer = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.028, 0.024), gunSteelMat);
+    hammer.position.set(0.214, 0.062, 0);
+    hammer.rotation.z = 0.35;
+    pistolGroup.add(hammer);
+
+    const rearSight = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.022, 0.054), gunPolymerMat);
+    rearSight.position.set(0.25, 0.110, 0);
+    pistolGroup.add(rearSight);
+
+    const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.024, 0.018), gunAccentMat);
+    frontSight.position.set(0.56, 0.110, 0);
+    pistolGroup.add(frontSight);
+
+    // Underbarrel micro-rail & compact tac-light
+    const microRail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.020, 0.048), gunAccentMat);
+    microRail.position.set(0.50, -0.015, 0);
+    pistolGroup.add(microRail);
+
+    const tacLight = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.021, 0.10, 7), gunPolymerMat);
+    tacLight.rotation.z = Math.PI * 0.5;
+    tacLight.position.set(0.52, -0.036, 0);
+    pistolGroup.add(tacLight);
+
+    // Short protruding tactical muzzle barrel
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.022, 0.13, 8), gunSteelMat);
+    barrel.rotation.z = Math.PI * 0.5;
+    barrel.position.set(0.625, 0.064, 0);
+    pistolGroup.add(barrel);
+  }
+
   // 1) M41-V Carbine ('rifle') — muzzle tip at local x = 1.33 -> operator local x = 1.55
   const rifleGroup = new THREE.Group();
   {
@@ -495,16 +568,24 @@ export function createOperatorRig(): OperatorRig {
     railgunGroup.add(grip);
   }
 
-  weaponRecoilGroup.add(rifleGroup, shotgunGroup, railgunGroup);
+  const weapons: Record<RenderWeaponKind, THREE.Group> = {
+    pistol: pistolGroup,
+    rifle: rifleGroup,
+    shotgun: shotgunGroup,
+    railgun: railgunGroup,
+  };
+
+  weaponRecoilGroup.add(pistolGroup, rifleGroup, shotgunGroup, railgunGroup);
 
   // Muzzle flash star attached to weapon tip
   const muzzleFlash = createMuzzleFlashStar(1.0);
   weaponRecoilGroup.add(muzzleFlash);
 
-  const weaponTipXMap: Record<RenderWeaponKind, number> = {
-    rifle: 1.33,
-    shotgun: 1.24,
-    railgun: 1.44,
+  const weaponTipMap: Record<RenderWeaponKind, { x: number; y: number }> = {
+    pistol: { x: 0.71, y: 0.064 },
+    rifle: { x: 1.33, y: 0.03 },
+    shotgun: { x: 1.24, y: 0.03 },
+    railgun: { x: 1.44, y: 0.03 },
   };
 
   const muzzleLocalPos = new THREE.Vector3(1.55, 1.18, 0.22);
@@ -512,13 +593,40 @@ export function createOperatorRig(): OperatorRig {
 
   const setWeapon = (kind: RenderWeaponKind): void => {
     activeWeapon = kind;
-    rifleGroup.visible = kind === 'rifle';
-    shotgunGroup.visible = kind === 'shotgun';
-    railgunGroup.visible = kind === 'railgun';
+    (Object.keys(weapons) as RenderWeaponKind[]).forEach((k) => {
+      weapons[k].visible = k === kind;
+    });
 
-    const tipX = weaponTipXMap[kind];
-    muzzleFlash.position.set(tipX, 0.03, 0);
-    muzzleLocalPos.set(0.22 + tipX, 1.18, 0.22);
+    // Adjust arms between extended two-handed tactical pistol stance and long-gun carry
+    if (kind === 'pistol') {
+      rightUpperArm.position.set(0.15, 0.35, 0.30);
+      rightUpperArm.rotation.set(0, 0.14, 0.88);
+      rightForearm.position.set(0.36, 0.27, 0.25);
+      rightForearm.rotation.set(0, 0.16, 0);
+      rightHand.position.set(0.50, 0.25, 0.22);
+
+      leftUpperArm.position.set(0.15, 0.35, -0.27);
+      leftUpperArm.rotation.set(0, -0.34, 0.88);
+      leftForearm.position.set(0.36, 0.26, -0.02);
+      leftForearm.rotation.set(0, -0.66, 0);
+      leftHand.position.set(0.49, 0.24, 0.19);
+    } else {
+      rightUpperArm.position.set(0.08, 0.36, 0.32);
+      rightUpperArm.rotation.set(0, 0, 0.45);
+      rightForearm.position.set(0.25, 0.25, 0.28);
+      rightForearm.rotation.set(0, 0.22, 0);
+      rightHand.position.set(0.39, 0.24, 0.22);
+
+      leftUpperArm.position.set(0.14, 0.36, -0.29);
+      leftUpperArm.rotation.set(0, -0.35, 0.65);
+      leftForearm.position.set(0.45, 0.24, -0.05);
+      leftForearm.rotation.set(0, -0.68, 0);
+      leftHand.position.set(0.64, 0.22, 0.17);
+    }
+
+    const tip = weaponTipMap[kind];
+    muzzleFlash.position.set(tip.x, tip.y, 0);
+    muzzleLocalPos.set(0.22 + tip.x, 1.18 + (tip.y - 0.03), 0.22);
   };
 
   setWeapon('rifle');
@@ -572,7 +680,9 @@ export function createOperatorRig(): OperatorRig {
           ? 1.35
           : state.weaponKind === 'railgun'
             ? 1.25
-            : 0.95;
+            : state.weaponKind === 'pistol'
+              ? 0.72
+              : 0.95;
       const jitter = 0.85 + (Math.sin(flashSpin * 3.7) * 0.5 + 0.5) * 0.35;
       muzzleFlash.scale.setScalar(wScale * jitter);
     } else {
@@ -602,6 +712,7 @@ export function createOperatorRig(): OperatorRig {
 
   return {
     group,
+    weapons,
     setWeapon,
     update,
     muzzleLocalPos,

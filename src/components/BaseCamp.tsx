@@ -1,29 +1,40 @@
 import React, { useMemo, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronRight,
   CloudOff,
+  Cpu,
   Crosshair,
   Link2,
   Loader2,
   LogOut,
+  Medal,
   RefreshCw,
   Sliders,
   Trophy,
   Volume2,
   VolumeX,
   Wrench,
+  X,
 } from 'lucide-react';
 import {
   GEAR_META,
+  OPERATION_MILESTONES,
   PASSIVE_UPGRADE_DEFS,
   TIER_STYLES,
   computeOperatorStats,
   getOperatorXpForLevel,
   getPassiveCost,
 } from '../data/gameData';
+import { soundEngine } from '../engine/sound';
 import type { AuthUser, LeaderboardEntry } from '../types/api';
-import type { PassiveUpgrades, PlayerSaveData } from '../types/game';
-import { countAvailableMerges } from '../utils/storage';
+import type { GearItem, OperationMilestoneDef, PassiveUpgrades, PlayerSaveData } from '../types/game';
+import {
+  claimOperationMilestone,
+  countAvailableMerges,
+  countClaimableMilestones,
+  getMilestoneProgress,
+} from '../utils/storage';
 import { ArmoryModal } from './ArmoryModal';
 import { GearTile } from './GearTile';
 import { LobbyBackdrop3D } from './LobbyBackdrop3D';
@@ -66,14 +77,20 @@ const TAB_HEADER_META: Record<
 function formatPassiveBonus(key: keyof PassiveUpgrades, level: number): string {
   switch (key) {
     case 'hp':
-      return `+${level * 18} HP`;
+      return `+${level * 16} HP`;
     case 'fireRate':
-      return `+${level * 4}% ROF`;
+      return `+${(level * 3.5).toFixed(1)}% ROF`;
     case 'armorPen':
-      return `+${level * 4}% AP`;
+      return `+${(level * 3.5).toFixed(1)}% AP`;
     case 'critChance':
-      return `+${(level * 2.5).toFixed(1)}% CRIT`;
+      return `+${(level * 2.2).toFixed(1)}% CRIT`;
   }
+}
+
+function getRequirementLabel(def: OperationMilestoneDef): string {
+  if (def.requirementType === 'wave') return `WAVE ${def.target}`;
+  if (def.requirementType === 'kills') return `${def.target} KILLS`;
+  return `${def.target} RUNS`;
 }
 
 function RankCrestIcon() {
@@ -113,12 +130,16 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
   onManualSync,
 }) => {
   const [activeTab, setActiveTab] = useState<BaseTab>('command');
+  const [missionsDrawerOpen, setMissionsDrawerOpen] = useState(false);
+  const [trainingSection, setTrainingSection] = useState<'passives' | 'missions'>('passives');
+  const [claimedToast, setClaimedToast] = useState<string | null>(null);
 
   const stats = useMemo(() => computeOperatorStats(saveData), [saveData]);
   const xpNeeded = getOperatorXpForLevel(saveData.operatorLevel);
   const xpPct = Math.min(100, Math.round((saveData.operatorXp / Math.max(1, xpNeeded)) * 100));
 
   const mergeCount = useMemo(() => countAvailableMerges(saveData), [saveData]);
+  const claimableMilestones = useMemo(() => countClaimableMilestones(saveData), [saveData]);
 
   const canAffordAnyPassive = useMemo(() => {
     return PASSIVE_UPGRADE_DEFS.some((def) => {
@@ -126,6 +147,18 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
       return lvl < def.maxLevel && saveData.credits >= getPassiveCost(def, lvl);
     });
   }, [saveData.credits, saveData.passives]);
+
+  const handleClaimMilestone = (def: OperationMilestoneDef) => {
+    const progress = getMilestoneProgress(saveData, def);
+    if (!progress.completed || progress.claimed) return;
+    const next = claimOperationMilestone(saveData, def.id);
+    onUpdateSave(next);
+    soundEngine.playCratePickup();
+    const gearText = def.rewardGear
+      ? ` + ${GEAR_META[def.rewardGear.kind].code} ${TIER_STYLES[def.rewardGear.tier].mkLabel}`
+      : '';
+    setClaimedToast(`${def.code} CLAIMED: +${def.rewardCredits} CR · +${def.rewardParts} PT${gearText}`);
+  };
 
   const handleUpgradePassive = (key: keyof PassiveUpgrades) => {
     const def = PASSIVE_UPGRADE_DEFS.find((d) => d.key === key);
@@ -305,7 +338,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                 label: 'TRAINING',
                 short: 'TRN',
                 icon: <Sliders className="w-[17px] h-[17px]" />,
-                dot: canAffordAnyPassive,
+                dot: canAffordAnyPassive || claimableMilestones > 0,
                 dotClass: 'bg-[#e3cc2e] shadow-[0_0_6px_rgba(227,204,46,0.85)]',
               },
             ] as const
@@ -418,12 +451,18 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
           >
             {renderSyncIndicator()}
             <div className="flex flex-col leading-none min-w-0">
-              <span className="font-mono-tac text-[8.5px] font-bold uppercase tracking-wider text-white/90 max-w-[66px] truncate">
+              <span className="font-mono-tac text-[8.5px] font-bold uppercase tracking-wider text-white/90 max-w-[82px] truncate">
                 {user?.username ?? 'GUEST'}
               </span>
-              <span className="font-mono-tac text-[9.5px] font-bold text-[#e3cc2e] mt-[2px]">
-                {saveData.credits} CR
-              </span>
+              <div className="flex items-center gap-1 mt-[2px]">
+                <span className="font-mono-tac text-[9px] font-bold text-[#e3cc2e]">
+                  {saveData.credits} CR
+                </span>
+                <span className="text-white/25 text-[8px]">·</span>
+                <span className="font-mono-tac text-[9px] font-bold text-[#c9df42]">
+                  {saveData.parts} PT
+                </span>
+              </div>
             </div>
           </button>
         </header>
@@ -434,18 +473,43 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
             <div className="flex-1 min-h-0 flex flex-col">
               <div className="flex-1 min-h-0 overflow-y-auto tac-scroll px-3 pb-2.5 flex flex-col">
                 {/* Upper ~38% Open Atmospheric Showcase for the Photorealistic Operator */}
-                <div className="min-h-[36%] shrink-0 flex flex-col justify-between py-1">
-                  <div className="inline-flex items-center gap-2 self-start px-2 py-0.5 rounded-[2px] bg-black/35 backdrop-blur-sm border border-white/10">
-                    <span className="font-mono-tac text-[8.5px] tracking-wider text-white/60">
-                      MAX WAVE{' '}
-                      <strong className="text-[#c9df42]">
-                        {String(saveData.highestWave).padStart(2, '0')}
-                      </strong>
-                    </span>
-                    <span className="text-white/20">·</span>
-                    <span className="font-mono-tac text-[8.5px] tracking-wider text-white/60">
-                      KIA <strong className="text-white/90">{saveData.totalKills}</strong>
-                    </span>
+                <div className="min-h-[34%] shrink-0 flex flex-col justify-between py-1 gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-2 px-2 py-0.5 rounded-[2px] bg-black/35 backdrop-blur-sm border border-white/10">
+                      <span className="font-mono-tac text-[8.5px] tracking-wider text-white/60">
+                        MAX WAVE{' '}
+                        <strong className="text-[#c9df42]">
+                          {String(saveData.highestWave).padStart(2, '0')}
+                        </strong>
+                      </span>
+                      <span className="text-white/20">·</span>
+                      <span className="font-mono-tac text-[8.5px] tracking-wider text-white/60">
+                        KIA <strong className="text-white/90">{saveData.totalKills}</strong>
+                      </span>
+                    </div>
+
+                    {/* Archero Operation Milestones Quick Drawer Button */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClaimedToast(null);
+                        setMissionsDrawerOpen(true);
+                      }}
+                      className={[
+                        'relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] border font-display-tac text-[12px] font-bold tracking-[0.12em] uppercase cursor-pointer transition-all',
+                        claimableMilestones > 0
+                          ? 'bg-[#e3cc2e]/20 hover:bg-[#e3cc2e]/30 border-[#e3cc2e]/75 text-[#f6e466] shadow-[0_0_16px_rgba(227,204,46,0.3)]'
+                          : 'cod-pill hover:border-white/30 text-white/85',
+                      ].join(' ')}
+                    >
+                      <Medal className="w-3.5 h-3.5 text-[#e3cc2e] shrink-0" />
+                      <span>MISSIONS</span>
+                      {claimableMilestones > 0 && (
+                        <span className="cod-tag-yellow px-1.5 py-[1px] text-[9.5px] leading-none rounded-[1px] shadow-[0_0_10px_rgba(227,204,46,0.75)] animate-pulse">
+                          {claimableMilestones}
+                        </span>
+                      )}
+                    </button>
                   </div>
                 </div>
 
@@ -459,7 +523,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                       className="font-mono-tac text-[9px] font-bold px-1.5 py-[2px] rounded-[1px] bg-black/45 border border-white/12 leading-none"
                       style={{ color: weaponTierStyle.textColor }}
                     >
-                      {weaponTierStyle.mkLabel} · {weaponTierStyle.wearTag}
+                      {weaponTierStyle.mkLabel} · LV.{stats.weaponLevel} · {weaponTierStyle.wearTag}
                     </span>
                   </div>
 
@@ -642,88 +706,386 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
 
           {activeTab === 'training' && (
             <div className="flex-1 min-h-0 overflow-y-auto tac-scroll px-3 pb-3 flex flex-col gap-2">
-              <div className="flex items-center justify-between px-2 py-1.5 rounded-[2px] bg-black/35 backdrop-blur-md border border-white/10">
-                <p className="font-mono-tac text-[8.5px] text-white/60 tracking-wider uppercase truncate">
-                  PERMANENT PASSIVES // PERSIST ACROSS ALL RUNS
-                </p>
-                <span className="font-mono-tac text-[9.5px] font-bold text-[#e3cc2e] shrink-0 ml-2">
-                  {saveData.credits} CR
-                </span>
+              {/* Sub-Navigation Toggle: Passives vs Operation Milestones */}
+              <div className="grid grid-cols-2 gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setTrainingSection('passives')}
+                  className={[
+                    'py-1.5 px-2.5 rounded-[2px] border font-display-tac text-[13px] font-bold tracking-[0.14em] uppercase cursor-pointer transition-all',
+                    trainingSection === 'passives'
+                      ? 'bg-[#c9df42]/18 border-[#c9df42]/70 text-[#dff266]'
+                      : 'cod-glass text-white/60 hover:text-white/90',
+                  ].join(' ')}
+                >
+                  PASSIVES
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClaimedToast(null);
+                    setTrainingSection('missions');
+                  }}
+                  className={[
+                    'py-1.5 px-2.5 rounded-[2px] border font-display-tac text-[13px] font-bold tracking-[0.14em] uppercase flex items-center justify-center gap-1.5 cursor-pointer transition-all',
+                    trainingSection === 'missions'
+                      ? 'bg-[#c9df42]/18 border-[#c9df42]/70 text-[#dff266]'
+                      : 'cod-glass text-white/60 hover:text-white/90',
+                  ].join(' ')}
+                >
+                  <Medal className="w-3.5 h-3.5 text-[#e3cc2e]" />
+                  <span>MISSIONS</span>
+                  {claimableMilestones > 0 && (
+                    <span className="cod-tag-yellow px-1.5 py-[1px] text-[9px] leading-none rounded-[1px]">
+                      {claimableMilestones}
+                    </span>
+                  )}
+                </button>
               </div>
 
-              {PASSIVE_UPGRADE_DEFS.map((def) => {
-                const level = saveData.passives[def.key];
-                const isMaxed = level >= def.maxLevel;
-                const cost = getPassiveCost(def, level);
-                const affordable = !isMaxed && saveData.credits >= cost;
-                const progressPct = Math.round((level / def.maxLevel) * 100);
+              <div className="flex items-center justify-between px-2 py-1.5 rounded-[2px] bg-black/35 backdrop-blur-md border border-white/10">
+                <p className="font-mono-tac text-[8px] text-white/60 tracking-wider uppercase truncate">
+                  {trainingSection === 'passives'
+                    ? 'PERMANENT PASSIVES // PERSIST ACROSS ALL RUNS'
+                    : 'OPERATION MILESTONES // GUARANTEED SUPPLY DROPS'}
+                </p>
+                <div className="flex items-center gap-1.5 shrink-0 ml-2 font-mono-tac text-[9px] font-bold">
+                  <span className="text-[#e3cc2e]">{saveData.credits} CR</span>
+                  <span className="text-white/25">·</span>
+                  <span className="text-[#c9df42]">{saveData.parts} PT</span>
+                </div>
+              </div>
+
+              {claimedToast && trainingSection === 'missions' && (
+                <div className="px-2.5 py-1.5 rounded-[2px] bg-[#c9df42]/16 border border-[#c9df42]/55 font-mono-tac text-[9px] font-bold text-[#c9df42] tracking-wider">
+                  ▸ {claimedToast}
+                </div>
+              )}
+
+              {trainingSection === 'passives' ? (
+                PASSIVE_UPGRADE_DEFS.map((def) => {
+                  const level = saveData.passives[def.key];
+                  const isMaxed = level >= def.maxLevel;
+                  const cost = getPassiveCost(def, level);
+                  const affordable = !isMaxed && saveData.credits >= cost;
+                  const progressPct = Math.round((level / def.maxLevel) * 100);
+
+                  return (
+                    <div
+                      key={def.key}
+                      className="cod-glass rounded-[3px] p-3 flex flex-col gap-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono-tac text-[8.5px] font-bold px-1.5 py-[1.5px] bg-black/45 border border-white/12 text-[#e3cc2e] rounded-[1px] shrink-0">
+                              {def.code}
+                            </span>
+                            <h3 className="font-display-tac text-[18px] font-bold uppercase text-white leading-none tracking-wide truncate">
+                              {def.name}
+                            </h3>
+                          </div>
+                          <div className="flex items-center gap-2 mt-1">
+                            <span className="font-mono-tac text-[9px] text-white/55">
+                              {def.effectPerLevel}
+                            </span>
+                            <span className="font-mono-tac text-[9.5px] font-bold text-[#c9df42]">
+                              TOTAL: {formatPassiveBonus(def.key, level)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <span className="font-mono-tac text-[9.5px] font-bold px-1.5 py-0.5 rounded-[1px] bg-black/40 border border-white/10 text-white/80 shrink-0">
+                          LVL {level}/{def.maxLevel}
+                        </span>
+                      </div>
+
+                      {/* Glowing Olive-Lime Progress Bar */}
+                      <div className="w-full h-1.5 bg-black/55 border border-white/10 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-[#6c8a32] via-[#a7c93c] to-[#c9df42] shadow-[0_0_10px_rgba(201,223,66,0.5)] transition-all duration-200"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+
+                      {/* Upgrade Action Row */}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono-tac text-[8.5px] uppercase tracking-wider text-white/45">
+                          {def.shortLabel}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!affordable}
+                          onClick={() => handleUpgradePassive(def.key)}
+                          className={[
+                            'px-3 py-1.5 rounded-[2px] border font-display-tac text-[13px] tracking-[0.12em] uppercase transition-all',
+                            isMaxed
+                              ? 'bg-[#c9df42]/15 border-[#c9df42]/45 text-[#c9df42] font-bold cursor-default'
+                              : affordable
+                                ? 'bg-[#c9df42] hover:bg-[#d8ee52] border-[#e2f56e] text-[#0c100a] font-extrabold shadow-[0_0_14px_rgba(201,223,66,0.28)] cursor-pointer'
+                                : 'bg-white/[0.04] border-white/10 text-white/35 font-bold cursor-not-allowed',
+                          ].join(' ')}
+                        >
+                          {isMaxed ? '✓ MAXED' : `UPGRADE (${cost} CR)`}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {OPERATION_MILESTONES.map((def) => {
+                    const progress = getMilestoneProgress(saveData, def);
+                    const pct = Math.min(
+                      100,
+                      Math.round((progress.current / Math.max(1, progress.target)) * 100)
+                    );
+                    const claimable = progress.completed && !progress.claimed;
+                    const previewGear: GearItem | null = def.rewardGear
+                      ? {
+                          id: `preview_${def.id}`,
+                          kind: def.rewardGear.kind,
+                          tier: def.rewardGear.tier,
+                          level: 1,
+                        }
+                      : null;
+
+                    return (
+                      <div
+                        key={def.id}
+                        className={[
+                          'cod-glass rounded-[3px] p-2.5 flex flex-col gap-2 transition-colors',
+                          claimable
+                            ? 'border-[#e3cc2e]/65 bg-gradient-to-r from-[#2c3318]/75 to-[#131715]/85'
+                            : progress.claimed
+                              ? 'opacity-65'
+                              : '',
+                        ].join(' ')}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono-tac text-[8px] font-bold px-1.5 py-[1.5px] bg-black/45 border border-white/12 text-[#e3cc2e] rounded-[1px] shrink-0">
+                                {def.code}
+                              </span>
+                              <h3 className="font-display-tac text-[16px] font-bold uppercase text-white leading-none tracking-wide truncate">
+                                {def.title}
+                              </h3>
+                            </div>
+                            <div className="mt-1.5 w-full h-1.5 bg-black/55 border border-white/10 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-[#6c8a32] via-[#a7c93c] to-[#c9df42] transition-all duration-200"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between mt-1 font-mono-tac text-[8px] text-white/55">
+                              <span>{getRequirementLabel(def)}</span>
+                              <span className={progress.completed ? 'text-[#c9df42] font-bold' : ''}>
+                                {progress.current} / {progress.target}
+                              </span>
+                            </div>
+                          </div>
+
+                          {previewGear && (
+                            <div className="w-[62px] h-[58px] shrink-0">
+                              <GearTile item={previewGear} compact />
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                          <div className="flex items-center gap-2 font-mono-tac text-[9px] font-bold flex-wrap">
+                            <span className="text-[#e3cc2e]">+{def.rewardCredits} CR</span>
+                            <span className="text-[#c9df42] inline-flex items-center gap-0.5">
+                              <Cpu className="w-2.5 h-2.5" />+{def.rewardParts} PT
+                            </span>
+                            {def.rewardGear && (
+                              <span
+                                className="text-[8.5px]"
+                                style={{ color: TIER_STYLES[def.rewardGear.tier].textColor }}
+                              >
+                                {GEAR_META[def.rewardGear.kind].code}{' '}
+                                {TIER_STYLES[def.rewardGear.tier].mkLabel}
+                              </span>
+                            )}
+                          </div>
+
+                          {progress.claimed ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-[2px] bg-white/10 text-white/55 font-mono-tac text-[8.5px] font-bold uppercase shrink-0">
+                              <CheckCircle2 className="w-3 h-3 text-[#c9df42]" />
+                              CLAIMED
+                            </span>
+                          ) : claimable ? (
+                            <button
+                              type="button"
+                              onClick={() => handleClaimMilestone(def)}
+                              className="px-3 py-1 rounded-[2px] bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[12.5px] font-extrabold tracking-[0.12em] uppercase shadow-[0_0_16px_rgba(201,223,66,0.35)] cursor-pointer transition-colors shrink-0"
+                            >
+                              CLAIM REWARD
+                            </button>
+                          ) : (
+                            <span className="px-2 py-1 rounded-[2px] bg-white/[0.04] border border-white/10 font-mono-tac text-[8px] text-white/40 uppercase shrink-0">
+                              LOCKED
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Operation Milestones Quick Drawer / Modal (from COMMAND tab) */}
+      {missionsDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#060908]/84 backdrop-blur-md p-2.5"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Operation Milestones and Rewards"
+        >
+          <div className="w-full max-w-[430px] max-h-[calc(100dvh-24px)] flex flex-col cod-glass-dark rounded-[2px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.85)]">
+            <div className="h-[2px] w-full bg-gradient-to-r from-[#e3cc2e] via-[#c9df42]/65 to-transparent shrink-0" />
+
+            <header className="px-3.5 py-2.5 border-b border-white/12 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <p className="font-mono-tac text-[8.5px] tracking-[0.18em] text-white/55 uppercase">
+                  VANGUARD ZERO / REWARDS /
+                </p>
+                <div className="flex items-center gap-1.5 mt-0.5">
+                  <h2 className="font-display-tac text-[22px] font-extrabold leading-none text-white uppercase tracking-wide">
+                    OPERATION MILESTONES
+                  </h2>
+                  {claimableMilestones > 0 && (
+                    <span className="cod-tag-yellow px-1.5 py-[2px] text-[9.5px] leading-none rounded-[1px]">
+                      {claimableMilestones} READY
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMissionsDrawerOpen(false)}
+                aria-label="Close Operation Milestones"
+                className="w-8 h-8 flex items-center justify-center cod-pill hover:border-white/30 text-white/80 hover:text-white rounded-full cursor-pointer transition-colors shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </header>
+
+            {claimedToast && (
+              <div className="px-3.5 py-1.5 bg-[#c9df42]/16 border-b border-[#c9df42]/40 font-mono-tac text-[9px] font-bold text-[#c9df42] tracking-wider shrink-0">
+                ▸ {claimedToast}
+              </div>
+            )}
+
+            <div className="flex-1 min-h-0 overflow-y-auto tac-scroll p-3 flex flex-col gap-2">
+              {OPERATION_MILESTONES.map((def) => {
+                const progress = getMilestoneProgress(saveData, def);
+                const pct = Math.min(
+                  100,
+                  Math.round((progress.current / Math.max(1, progress.target)) * 100)
+                );
+                const claimable = progress.completed && !progress.claimed;
+                const previewGear: GearItem | null = def.rewardGear
+                  ? {
+                      id: `drawer_preview_${def.id}`,
+                      kind: def.rewardGear.kind,
+                      tier: def.rewardGear.tier,
+                      level: 1,
+                    }
+                  : null;
 
                 return (
                   <div
-                    key={def.key}
-                    className="cod-glass rounded-[3px] p-3 flex flex-col gap-2"
+                    key={def.id}
+                    className={[
+                      'cod-glass rounded-[3px] p-2.5 flex flex-col gap-2',
+                      claimable
+                        ? 'border-[#e3cc2e]/65 bg-gradient-to-r from-[#2c3318]/75 to-[#131715]/85'
+                        : progress.claimed
+                          ? 'opacity-60'
+                          : '',
+                    ].join(' ')}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono-tac text-[8.5px] font-bold px-1.5 py-[1.5px] bg-black/45 border border-white/12 text-[#e3cc2e] rounded-[1px] shrink-0">
+                          <span className="font-mono-tac text-[8px] font-bold px-1.5 py-[1.5px] bg-black/45 border border-white/12 text-[#e3cc2e] rounded-[1px] shrink-0">
                             {def.code}
                           </span>
-                          <h3 className="font-display-tac text-[18px] font-bold uppercase text-white leading-none tracking-wide truncate">
-                            {def.name}
+                          <h3 className="font-display-tac text-[16px] font-bold uppercase text-white leading-none tracking-wide truncate">
+                            {def.title}
                           </h3>
                         </div>
-                        <div className="flex items-center gap-2 mt-1">
-                          <span className="font-mono-tac text-[9px] text-white/55">
-                            {def.effectPerLevel}
-                          </span>
-                          <span className="font-mono-tac text-[9.5px] font-bold text-[#c9df42]">
-                            TOTAL: {formatPassiveBonus(def.key, level)}
+                        <div className="mt-1.5 w-full h-1.5 bg-black/55 border border-white/10 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-[#6c8a32] via-[#a7c93c] to-[#c9df42] transition-all duration-200"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between mt-1 font-mono-tac text-[8px] text-white/55">
+                          <span>{getRequirementLabel(def)}</span>
+                          <span className={progress.completed ? 'text-[#c9df42] font-bold' : ''}>
+                            {progress.current} / {progress.target}
                           </span>
                         </div>
                       </div>
 
-                      <span className="font-mono-tac text-[9.5px] font-bold px-1.5 py-0.5 rounded-[1px] bg-black/40 border border-white/10 text-white/80 shrink-0">
-                        LVL {level}/{def.maxLevel}
-                      </span>
+                      {previewGear && (
+                        <div className="w-[62px] h-[58px] shrink-0">
+                          <GearTile item={previewGear} compact />
+                        </div>
+                      )}
                     </div>
 
-                    {/* Glowing Olive-Lime Progress Bar */}
-                    <div className="w-full h-1.5 bg-black/55 border border-white/10 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-gradient-to-r from-[#6c8a32] via-[#a7c93c] to-[#c9df42] shadow-[0_0_10px_rgba(201,223,66,0.5)] transition-all duration-200"
-                        style={{ width: `${progressPct}%` }}
-                      />
-                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                      <div className="flex items-center gap-2 font-mono-tac text-[9px] font-bold flex-wrap">
+                        <span className="text-[#e3cc2e]">+{def.rewardCredits} CR</span>
+                        <span className="text-[#c9df42] inline-flex items-center gap-0.5">
+                          <Cpu className="w-2.5 h-2.5" />+{def.rewardParts} PT
+                        </span>
+                        {def.rewardGear && (
+                          <span
+                            className="text-[8.5px]"
+                            style={{ color: TIER_STYLES[def.rewardGear.tier].textColor }}
+                          >
+                            {GEAR_META[def.rewardGear.kind].code}{' '}
+                            {TIER_STYLES[def.rewardGear.tier].mkLabel}
+                          </span>
+                        )}
+                      </div>
 
-                    {/* Upgrade Action Row */}
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono-tac text-[8.5px] uppercase tracking-wider text-white/45">
-                        {def.shortLabel}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={!affordable}
-                        onClick={() => handleUpgradePassive(def.key)}
-                        className={[
-                          'px-3 py-1.5 rounded-[2px] border font-display-tac text-[13px] tracking-[0.12em] uppercase transition-all',
-                          isMaxed
-                            ? 'bg-[#c9df42]/15 border-[#c9df42]/45 text-[#c9df42] font-bold cursor-default'
-                            : affordable
-                              ? 'bg-[#c9df42] hover:bg-[#d8ee52] border-[#e2f56e] text-[#0c100a] font-extrabold shadow-[0_0_14px_rgba(201,223,66,0.28)] cursor-pointer'
-                              : 'bg-white/[0.04] border-white/10 text-white/35 font-bold cursor-not-allowed',
-                        ].join(' ')}
-                      >
-                        {isMaxed ? '✓ MAXED' : `UPGRADE (${cost} CR)`}
-                      </button>
+                      {progress.claimed ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-[2px] bg-white/10 text-white/55 font-mono-tac text-[8.5px] font-bold uppercase shrink-0">
+                          <CheckCircle2 className="w-3 h-3 text-[#c9df42]" />
+                          CLAIMED
+                        </span>
+                      ) : claimable ? (
+                        <button
+                          type="button"
+                          onClick={() => handleClaimMilestone(def)}
+                          className="px-3 py-1 rounded-[2px] bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[12.5px] font-extrabold tracking-[0.12em] uppercase shadow-[0_0_16px_rgba(201,223,66,0.35)] cursor-pointer transition-colors shrink-0"
+                        >
+                          CLAIM REWARD
+                        </button>
+                      ) : (
+                        <span className="px-2 py-1 rounded-[2px] bg-white/[0.04] border border-white/10 font-mono-tac text-[8px] text-white/40 uppercase shrink-0">
+                          IN PROGRESS
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
               })}
             </div>
-          )}
-        </main>
-      </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

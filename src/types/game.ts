@@ -1,4 +1,12 @@
-export type GearKind = 'rifle' | 'shotgun' | 'railgun' | 'exo_plate' | 'drone' | 'medkit';
+export type GearKind =
+  | 'pistol'
+  | 'rifle'
+  | 'shotgun'
+  | 'railgun'
+  | 'exo_plate'
+  | 'drone'
+  | 'medkit';
+
 export type GearCategory = 'weapon' | 'armor' | 'support';
 export type GearTier = 1 | 2 | 3 | 4 | 5;
 
@@ -6,6 +14,7 @@ export interface GearItem {
   id: string;
   kind: GearKind;
   tier: GearTier;
+  level?: number; // 1 .. tier * 10 (Archero-style equipment leveling with Credits + Tech Parts)
 }
 
 export interface EquippedLoadout {
@@ -26,6 +35,9 @@ export interface PlayerSaveData {
   operatorLevel: number;
   operatorXp: number;
   credits: number;
+  parts: number;              // Tech Parts / Alloy Scraps used to level up individual gear
+  obsidianPity: number;       // Pull counter toward guaranteed MK-III on Spec-Ops Obsidian Crate
+  claimedMilestones: string[];
   highestWave: number;
   totalKills: number;
   totalRuns: number;
@@ -45,7 +57,13 @@ export type PerkId =
   | 'extended_mag'
   | 'flak_vest'
   | 'incendiary_tracers'
-  | 'laser_targeter';
+  | 'laser_targeter'
+  | 'front_arrow'
+  | 'diagonal_arrows'
+  | 'piercing_sabot'
+  | 'multishot_burst'
+  | 'vampiric_siphon'
+  | 'emp_shockwave';
 
 export interface FieldPerkDefinition {
   id: PerkId;
@@ -58,10 +76,11 @@ export interface FieldPerkDefinition {
 }
 
 export interface ComputedOperatorStats {
-  weaponKind: 'rifle' | 'shotgun' | 'railgun';
+  weaponKind: 'pistol' | 'rifle' | 'shotgun' | 'railgun';
   weaponTier: GearTier;
+  weaponLevel: number;
   damage: number;
-  fireRate: number;         // shots per second
+  fireRate: number;         // shots/bursts per second
   burstCount: number;
   burstInterval: number;    // seconds between shots in a burst
   magSize: number;
@@ -77,7 +96,9 @@ export interface ComputedOperatorStats {
   flatArmor: number;        // damage reduction
   moveSpeed: number;
   droneTier: GearTier | 0;
+  droneLevel: number;
   medkitTier: GearTier | 0;
+  medkitLevel: number;
 }
 
 export interface ActiveRunPerkState {
@@ -107,6 +128,7 @@ export interface CombatHudSnapshot {
   runXpToNext: number;
   kills: number;
   creditsEarned: number;
+  partsEarned: number;
   cratesCollected: number;
   bossName: string | null;
   bossHp: number;
@@ -116,22 +138,68 @@ export interface CombatHudSnapshot {
   weaponTier: GearTier;
 }
 
+export type RouletteRewardKind =
+  | 'credits_small'
+  | 'credits_jackpot'
+  | 'parts_cache'
+  | 'gear_drop'
+  | 'rare_gear_drop'
+  | 'combat_heal'
+  | 'free_perk';
+
+export interface RouletteRewardOption {
+  id: string;
+  kind: RouletteRewardKind;
+  label: string;
+  sublabel: string;
+  amount?: number;
+  gear?: GearItem;
+  perkId?: PerkId;
+  rarity: 'common' | 'uncommon' | 'rare' | 'jackpot';
+}
+
+export interface RiskBargainOffer {
+  id: string;
+  title: string;
+  costLabel: string;
+  hpCostRatio: number; // e.g. 0.15 = -15% Max HP for current run
+  rewardPerkId: PerkId;
+  rewardLabel: string;
+}
+
 export interface WaveClearSummary {
   wave: number;
   killsInWave: number;
   creditsReward: number;
+  partsReward: number;
   operatorXpReward: number;
   lootDrops: GearItem[];
   hpRestored: number;
   nextWaveIsBoss: boolean;
+  wasBossWave: boolean;
+  flawlessWave: boolean;
+  rouletteOptions: RouletteRewardOption[];
+  riskBargain: RiskBargainOffer | null;
 }
 
 export interface RunOverSummary {
   waveReached: number;
   totalKills: number;
   creditsEarned: number;
+  partsEarned: number;
   operatorXpEarned: number;
   isNewRecord: boolean;
+}
+
+export interface OperationMilestoneDef {
+  id: string;
+  code: string;
+  title: string;
+  requirementType: 'wave' | 'kills' | 'runs';
+  target: number;
+  rewardCredits: number;
+  rewardParts: number;
+  rewardGear?: { kind: GearKind; tier: GearTier };
 }
 
 export type AppScreen = 'auth' | 'base' | 'combat';

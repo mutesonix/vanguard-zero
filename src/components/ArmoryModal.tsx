@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUp,
   ArrowUpCircle,
+  Cpu,
   Crosshair,
+  Crown,
   PackagePlus,
   Shield,
   Sparkles,
@@ -10,18 +13,29 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { GEAR_META, TIER_STYLES, getGearStatSummary } from '../data/gameData';
+import {
+  GEAR_META,
+  TIER_STYLES,
+  getGearLevel,
+  getGearMaxLevel,
+  getGearStatSummary,
+  getGearUpgradeCost,
+} from '../data/gameData';
 import type { GearCategory, GearItem, PlayerSaveData } from '../types/game';
 import {
   INVENTORY_SIZE,
+  OBSIDIAN_CRATE_COST,
+  OBSIDIAN_PITY_LIMIT,
   REQUISITION_COST,
   autoMergeAllGear,
   canEquipInSlot,
   canMergeItems,
   countAvailableMerges,
-  getSalvageValue,
+  getSalvageYield,
   mergeTwoItems,
+  rollObsidianCrate,
   rollRequisitionCrate,
+  upgradeGearItemLevel,
 } from '../utils/storage';
 import { GearTile } from './GearTile';
 
@@ -409,16 +423,58 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
   const handleSalvageSelected = () => {
     if (!selectedSlot || !selectedItem || !canSalvageSelected) return;
-    const value = getSalvageValue(selectedItem);
+    const yieldRes = getSalvageYield(selectedItem);
     const cleared = setItemAt(saveData, selectedSlot, null);
     onUpdateSave({
       ...cleared,
-      credits: cleared.credits + value,
+      credits: cleared.credits + yieldRes.credits,
+      parts: cleared.parts + yieldRes.parts,
       updatedAt: new Date().toISOString(),
     });
     onActionSound?.();
-    showToast(`SALVAGED ${GEAR_META[selectedItem.kind].code} // +${value} CR`, 'info');
+    showToast(
+      `SALVAGED ${GEAR_META[selectedItem.kind].code} // +${yieldRes.credits} CR · +${yieldRes.parts} PT`,
+      'info'
+    );
     setSelectedSlot(null);
+  };
+
+  const handleUpgradeSelectedLevel = () => {
+    if (!selectedSlot || !selectedItem) return;
+    const currentLvl = getGearLevel(selectedItem);
+    const maxLvl = getGearMaxLevel(selectedItem.tier);
+    if (currentLvl >= maxLvl) {
+      showToast(
+        selectedItem.tier < 5
+          ? 'MAX LEVEL FOR TIER // MERGE DUPLICATES TO RAISE CAP'
+          : 'MODULE AT MAXIMUM MK-V LEVEL',
+        'warn'
+      );
+      return;
+    }
+
+    const cost = getGearUpgradeCost(selectedItem);
+    if (saveData.credits < cost.credits || saveData.parts < cost.parts) {
+      showToast(`NEED ${cost.credits} CR & ${cost.parts} PT TO UPGRADE`, 'warn');
+      return;
+    }
+
+    const upgraded = upgradeGearItemLevel(selectedItem, saveData.credits, saveData.parts);
+    if (!upgraded) return;
+
+    const updatedSave = setItemAt(saveData, selectedSlot, upgraded.item);
+    onUpdateSave({
+      ...updatedSave,
+      credits: upgraded.credits,
+      parts: upgraded.parts,
+      updatedAt: new Date().toISOString(),
+    });
+    onActionSound?.();
+    triggerFlash(selectedSlot);
+    showToast(
+      `UPGRADED ${GEAR_META[selectedItem.kind].code} TO LV.${getGearLevel(upgraded.item)}`,
+      'merge'
+    );
   };
 
   const handleRequisition = () => {
@@ -442,8 +498,37 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     triggerFlash(target);
     setSelectedSlot(target);
     showToast(
-      `REQUISITIONED: ${GEAR_META[rolled.kind].code} ${TIER_STYLES[rolled.tier].mkLabel}`,
+      `FIELD CRATE: ${GEAR_META[rolled.kind].code} ${TIER_STYLES[rolled.tier].mkLabel}`,
       'info'
+    );
+  };
+
+  const handleObsidianCrate = () => {
+    if (saveData.credits < OBSIDIAN_CRATE_COST) {
+      showToast(`INSUFFICIENT CREDITS // NEED ${OBSIDIAN_CRATE_COST} CR`, 'warn');
+      return;
+    }
+    if (emptySlotIndex === -1) {
+      showToast('SUPPLY GRID FULL // MERGE OR SALVAGE MODULES', 'warn');
+      return;
+    }
+    const result = rollObsidianCrate(saveData.obsidianPity);
+    const target: SlotRef = { type: 'inventory', index: emptySlotIndex };
+    const next = setItemAt(saveData, target, result.item);
+    onUpdateSave({
+      ...next,
+      credits: saveData.credits - OBSIDIAN_CRATE_COST,
+      obsidianPity: result.nextPity,
+      updatedAt: new Date().toISOString(),
+    });
+    onActionSound?.();
+    triggerFlash(target);
+    setSelectedSlot(target);
+    showToast(
+      result.hitPity
+        ? `PITY GUARANTEED: ${GEAR_META[result.item.kind].code} ${TIER_STYLES[result.item.tier].mkLabel}!`
+        : `SPEC-OPS CRATE: ${GEAR_META[result.item.kind].code} ${TIER_STYLES[result.item.tier].mkLabel}`,
+      result.item.tier >= 3 ? 'merge' : 'info'
     );
   };
 
@@ -521,9 +606,14 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <div className="cod-pill rounded-full px-2.5 py-1">
-              <span className="font-mono-tac text-[10.5px] font-bold text-[#e3cc2e]">
+            <div className="cod-pill rounded-full px-2.5 py-1 flex items-center gap-1.5">
+              <span className="font-mono-tac text-[10px] font-bold text-[#e3cc2e]">
                 {saveData.credits} CR
+              </span>
+              <span className="text-white/25 text-[9px]">·</span>
+              <span className="font-mono-tac text-[10px] font-bold text-[#c9df42] inline-flex items-center gap-0.5">
+                <Cpu className="w-2.5 h-2.5" />
+                {saveData.parts} PT
               </span>
             </div>
             {onClose && (
@@ -540,13 +630,13 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         </header>
       )}
 
-      {/* Sleek Live Toast / Status Ticker */}
-      <div className="relative z-10 h-6 px-3 flex items-center justify-between bg-black/35 backdrop-blur-md border-y border-white/10 shrink-0">
+      {/* Sleek Live Toast / Status Ticker + Currency Readout */}
+      <div className="relative z-10 h-6 px-3 flex items-center justify-between gap-2 bg-black/35 backdrop-blur-md border-y border-white/10 shrink-0">
         {toast ? (
           <div
             key={toast.id}
             className={[
-              'font-mono-tac text-[9.5px] font-semibold tracking-wider truncate',
+              'font-mono-tac text-[9px] font-semibold tracking-wider truncate',
               toast.tone === 'merge'
                 ? 'text-[#c9df42]'
                 : toast.tone === 'warn'
@@ -557,15 +647,23 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
             ▸ {toast.text}
           </div>
         ) : (
-          <div className="font-mono-tac text-[9px] tracking-wider truncate text-white/60">
+          <div className="font-mono-tac text-[8.5px] tracking-wider truncate text-white/60">
             {availableMerges > 0 ? (
               <span className="text-[#c9df42]">
                 ▸ {availableMerges} MERGE {availableMerges === 1 ? 'PAIR' : 'PAIRS'} READY — DRAG OR
                 TAP TO UPGRADE
               </span>
             ) : (
-              '▸ DRAG OR TAP IDENTICAL TIERS TO MERGE (MK-I → MK-V)'
+              '▸ LEVEL MODULES WITH PARTS OR MERGE TIERS (MK-I → MK-V)'
             )}
+          </div>
+        )}
+
+        {mode === 'embedded' && (
+          <div className="flex items-center gap-1.5 shrink-0 font-mono-tac text-[9px] font-bold">
+            <span className="text-[#e3cc2e]">{saveData.credits} CR</span>
+            <span className="text-white/25">·</span>
+            <span className="text-[#c9df42]">{saveData.parts} PT</span>
           </div>
         )}
       </div>
@@ -665,93 +763,139 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           </div>
         </section>
 
-        {/* COD-Style Selected Item Editorial Inspector */}
-        <section className="cod-glass rounded-[3px] px-2.5 py-2 min-h-[90px] flex flex-col justify-between">
+        {/* COD-Style Selected Item Editorial Inspector + Archero Gear Leveling */}
+        <section className="cod-glass rounded-[3px] px-2.5 py-2 min-h-[112px] flex flex-col justify-between">
           {selectedItem && selectedSlot ? (
-            <>
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {selectedSlot.type === 'equipped' ? (
-                      <span className="cod-tag-equipped inline-flex items-center gap-1 px-1.5 py-[2px] rounded-[1px] font-mono-tac text-[8.5px] font-extrabold tracking-wider uppercase leading-none">
-                        ✓ EQUIPPED
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center px-1.5 py-[2px] rounded-[1px] bg-white/10 border border-white/15 text-white/75 font-mono-tac text-[8.5px] font-bold tracking-wider uppercase leading-none">
-                        IN RESERVE
-                      </span>
-                    )}
+            (() => {
+              const lvl = getGearLevel(selectedItem);
+              const maxLvl = getGearMaxLevel(selectedItem.tier);
+              const isMaxLevel = lvl >= maxLvl;
+              const upgCost = getGearUpgradeCost(selectedItem);
+              const canAffordUpgrade =
+                !isMaxLevel &&
+                saveData.credits >= upgCost.credits &&
+                saveData.parts >= upgCost.parts;
+              const salvage = getSalvageYield(selectedItem);
 
-                    <span
-                      className="font-mono-tac text-[8.5px] font-bold px-1.5 py-[2px] rounded-[1px] bg-black/45 border border-white/12 leading-none"
-                      style={{ color: TIER_STYLES[selectedItem.tier].textColor }}
-                    >
-                      {TIER_STYLES[selectedItem.tier].mkLabel} ·{' '}
-                      {TIER_STYLES[selectedItem.tier].wearTag}
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {selectedSlot.type === 'equipped' ? (
+                          <span className="cod-tag-equipped inline-flex items-center gap-1 px-1.5 py-[2px] rounded-[1px] font-mono-tac text-[8px] font-extrabold tracking-wider uppercase leading-none">
+                            ✓ EQUIPPED
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-1.5 py-[2px] rounded-[1px] bg-white/10 border border-white/15 text-white/75 font-mono-tac text-[8px] font-bold tracking-wider uppercase leading-none">
+                            IN RESERVE
+                          </span>
+                        )}
+
+                        <span
+                          className="font-mono-tac text-[8px] font-bold px-1.5 py-[2px] rounded-[1px] bg-black/45 border border-white/12 leading-none"
+                          style={{ color: TIER_STYLES[selectedItem.tier].textColor }}
+                        >
+                          {TIER_STYLES[selectedItem.tier].mkLabel} ·{' '}
+                          {TIER_STYLES[selectedItem.tier].wearTag}
+                        </span>
+
+                        <span className="font-mono-tac text-[8px] font-bold px-1.5 py-[2px] rounded-[1px] bg-[#c9df42]/14 border border-[#c9df42]/45 text-[#c9df42] leading-none">
+                          LV. {lvl} / {maxLvl}
+                        </span>
+                      </div>
+
+                      <h3 className="font-display-tac text-[18px] font-bold uppercase leading-none text-white tracking-wide mt-1.5 truncate">
+                        {GEAR_META[selectedItem.kind].name}
+                      </h3>
+                    </div>
+                  </div>
+
+                  {/* Translucent Dark Stat Strip */}
+                  <div className="mt-1.5 px-2 py-1 rounded-[2px] bg-black/45 border border-white/10 flex items-center justify-between gap-2">
+                    <span className="font-mono-tac text-[9px] font-bold text-[#c9df42] tracking-wide truncate">
+                      {getGearStatSummary(selectedItem)}
+                    </span>
+                    <span className="font-mono-tac text-[7.5px] text-white/50 truncate shrink-0">
+                      {GEAR_META[selectedItem.kind].role}
                     </span>
                   </div>
 
-                  <h3 className="font-display-tac text-[19px] font-bold uppercase leading-none text-white tracking-wide mt-1.5 truncate">
-                    {GEAR_META[selectedItem.kind].name}
-                  </h3>
-                </div>
-              </div>
+                  {/* Archero Gear Leveling Row */}
+                  <div className="mt-1.5">
+                    {isMaxLevel ? (
+                      <div className="w-full py-1.5 px-2.5 rounded-[2px] bg-[#e3cc2e]/12 border border-[#e3cc2e]/40 text-center font-mono-tac text-[8.5px] font-bold tracking-[0.12em] text-[#e3cc2e] uppercase">
+                        {selectedItem.tier < 5
+                          ? 'MAX LEVEL — MERGE TO RAISE CAP'
+                          : '✓ MAX MK-V LEVEL REACHED'}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleUpgradeSelectedLevel}
+                        disabled={!canAffordUpgrade}
+                        className={[
+                          'w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-[2px] border font-display-tac text-[13px] tracking-[0.11em] uppercase transition-all',
+                          canAffordUpgrade
+                            ? 'bg-gradient-to-r from-[#536b24] to-[#7c9b2e] hover:from-[#64822b] hover:to-[#91b536] border-[#c9df42]/80 text-white font-extrabold shadow-[0_0_14px_rgba(201,223,66,0.25)] cursor-pointer'
+                            : 'bg-white/[0.04] border-white/12 text-white/40 font-bold cursor-not-allowed',
+                        ].join(' ')}
+                      >
+                        <ArrowUp className="w-3.5 h-3.5 text-[#c9df42] shrink-0" />
+                        <span className="truncate">
+                          UPGRADE LV.{lvl + 1} ({upgCost.credits} CR · {upgCost.parts} PT)
+                        </span>
+                      </button>
+                    )}
+                  </div>
 
-              {/* Translucent Dark Stat Strip */}
-              <div className="mt-1.5 px-2 py-1 rounded-[2px] bg-black/45 border border-white/10 flex items-center justify-between gap-2">
-                <span className="font-mono-tac text-[9.5px] font-bold text-[#c9df42] tracking-wide truncate">
-                  {getGearStatSummary(selectedItem)}
-                </span>
-                <span className="font-mono-tac text-[8px] text-white/50 truncate shrink-0">
-                  {GEAR_META[selectedItem.kind].role}
-                </span>
-              </div>
+                  {/* Action Pills: Equip/Unequip + Salvage (CR + PT) */}
+                  <div className="flex items-center gap-1.5 mt-1.5">
+                    {selectedSlot.type === 'inventory' ? (
+                      <button
+                        type="button"
+                        onClick={handleEquipSelected}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[13px] font-extrabold tracking-[0.12em] uppercase rounded-[2px] cursor-pointer transition-colors"
+                      >
+                        <ArrowUpCircle className="w-3.5 h-3.5" />
+                        EQUIP {GEAR_META[selectedItem.kind].category.toUpperCase()}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleUnequipSelected}
+                        disabled={emptySlotIndex === -1}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-white/10 hover:bg-white/16 disabled:opacity-40 border border-white/18 text-white font-display-tac text-[13px] font-bold tracking-[0.12em] uppercase rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors"
+                      >
+                        UNEQUIP TO RESERVE
+                      </button>
+                    )}
 
-              {/* Action Pills */}
-              <div className="flex items-center gap-1.5 mt-2">
-                {selectedSlot.type === 'inventory' ? (
-                  <button
-                    type="button"
-                    onClick={handleEquipSelected}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[13px] font-extrabold tracking-[0.12em] uppercase rounded-[2px] cursor-pointer transition-colors"
-                  >
-                    <ArrowUpCircle className="w-3.5 h-3.5" />
-                    EQUIP {GEAR_META[selectedItem.kind].category.toUpperCase()}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleUnequipSelected}
-                    disabled={emptySlotIndex === -1}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-white/10 hover:bg-white/16 disabled:opacity-40 border border-white/18 text-white font-display-tac text-[13px] font-bold tracking-[0.12em] uppercase rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors"
-                  >
-                    UNEQUIP TO RESERVE
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={handleSalvageSelected}
-                  disabled={!canSalvageSelected}
-                  title={
-                    canSalvageSelected
-                      ? 'Salvage gear for requisition credits'
-                      : 'Keep at least one primary weapon'
-                  }
-                  className="flex items-center justify-center gap-1 py-1.5 px-2.5 bg-[#3a1916]/80 hover:bg-[#4e211d] disabled:opacity-35 border border-[#d94c3d]/45 text-[#f29589] font-mono-tac text-[9.5px] font-bold tracking-wider rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors shrink-0"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  +{getSalvageValue(selectedItem)} CR
-                </button>
-              </div>
-            </>
+                    <button
+                      type="button"
+                      onClick={handleSalvageSelected}
+                      disabled={!canSalvageSelected}
+                      title={
+                        canSalvageSelected
+                          ? 'Salvage gear for requisition credits & tech parts'
+                          : 'Keep at least one primary weapon'
+                      }
+                      className="flex items-center justify-center gap-1 py-1.5 px-2 bg-[#3a1916]/80 hover:bg-[#4e211d] disabled:opacity-35 border border-[#d94c3d]/45 text-[#f29589] font-mono-tac text-[8.5px] font-bold tracking-wide rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors shrink-0"
+                    >
+                      <Trash2 className="w-3 h-3 shrink-0" />
+                      +{salvage.credits} CR · +{salvage.parts} PT
+                    </button>
+                  </div>
+                </>
+              );
+            })()
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-center py-2 px-2">
               <span className="font-display-tac text-[14px] font-bold tracking-[0.14em] uppercase text-white/80">
                 SELECT OR DRAG ANY MODULE
               </span>
               <span className="font-mono-tac text-[8.5px] text-white/45 mt-0.5 tracking-wide">
-                COMBINE IDENTICAL TIERS TO UPGRADE BALLISTIC OUTPUT
+                UPGRADE MODULE LEVELS WITH TECH PARTS OR MERGE DUPLICATES
               </span>
             </div>
           )}
@@ -834,40 +978,64 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         </section>
       </div>
 
-      {/* Compact Frosted Footer Bar: Requisition + Auto-Merge */}
+      {/* Compact Frosted Footer Bar: 2-Tier Archero Supply Shop + Auto-Merge */}
       <div className="relative z-10 px-2.5 py-2 cod-glass-dark border-t border-white/12 flex flex-col gap-1.5 shrink-0">
-        <div className="grid grid-cols-5 gap-1.5">
+        {/* 2-Tier Supply Crates Row */}
+        <div className="grid grid-cols-2 gap-1.5">
+          {/* Standard Field Crate (75 CR) */}
           <button
             type="button"
             onClick={handleRequisition}
             disabled={saveData.credits < REQUISITION_COST || emptySlotIndex === -1}
-            className="col-span-3 flex items-center justify-center gap-1.5 py-2 px-2.5 bg-[#e3cc2e]/14 hover:bg-[#e3cc2e]/24 disabled:opacity-40 border border-[#e3cc2e]/55 text-[#f4e063] font-display-tac text-[13px] font-bold tracking-[0.12em] uppercase rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors"
+            className="flex flex-col items-center justify-center py-1.5 px-2 bg-[#e3cc2e]/12 hover:bg-[#e3cc2e]/22 disabled:opacity-40 border border-[#e3cc2e]/50 text-[#f4e063] rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors"
           >
-            <PackagePlus className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">
-              {emptySlotIndex === -1
-                ? 'RESERVE FULL'
-                : `REQUISITION (${REQUISITION_COST} CR)`}
+            <div className="flex items-center gap-1 font-display-tac text-[12.5px] font-extrabold tracking-[0.1em] uppercase leading-none">
+              <PackagePlus className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {emptySlotIndex === -1
+                  ? 'RESERVE FULL'
+                  : `FIELD CRATE (${REQUISITION_COST} CR)`}
+              </span>
+            </div>
+            <span className="font-mono-tac text-[7.5px] text-white/60 tracking-wider mt-0.5">
+              MK-I / MK-II SUPPLY
             </span>
           </button>
 
+          {/* Spec-Ops Obsidian Crate (220 CR) + MK-III Pity */}
           <button
             type="button"
-            onClick={handleAutoMerge}
-            disabled={availableMerges === 0}
-            className={[
-              'col-span-2 flex items-center justify-center gap-1 py-2 px-2 border font-display-tac text-[13px] tracking-[0.12em] uppercase rounded-[2px] transition-all',
-              availableMerges > 0
-                ? 'bg-[#c9df42] hover:bg-[#d8ee52] border-[#e2f56e] text-[#0c100a] font-extrabold shadow-[0_0_16px_rgba(201,223,66,0.3)] cursor-pointer'
-                : 'bg-white/[0.04] border-white/10 text-white/35 font-bold cursor-not-allowed',
-            ].join(' ')}
+            onClick={handleObsidianCrate}
+            disabled={saveData.credits < OBSIDIAN_CRATE_COST || emptySlotIndex === -1}
+            className="relative flex flex-col items-center justify-center py-1.5 px-2 bg-gradient-to-b from-[#234452]/75 to-[#14252e]/85 hover:from-[#2c5566]/85 hover:to-[#1a313d]/90 disabled:opacity-40 border border-[#6cb8d4]/65 text-[#b5e8fa] rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-all shadow-[0_0_14px_rgba(74,122,140,0.22)]"
           >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">
-              {availableMerges > 0 ? `AUTO-MERGE (${availableMerges})` : 'NO MERGE'}
+            <div className="flex items-center gap-1 font-display-tac text-[12.5px] font-extrabold tracking-[0.1em] uppercase leading-none">
+              <Crown className="w-3.5 h-3.5 text-[#e3cc2e] shrink-0" />
+              <span className="truncate">
+                {emptySlotIndex === -1
+                  ? 'RESERVE FULL'
+                  : `SPEC-OPS CRATE (${OBSIDIAN_CRATE_COST} CR)`}
+              </span>
+            </div>
+            <span className="font-mono-tac text-[7.5px] font-bold tracking-wider mt-0.5 text-[#e3cc2e]">
+              MK-III PITY {saveData.obsidianPity}/{OBSIDIAN_PITY_LIMIT}
             </span>
           </button>
         </div>
+
+        {/* Auto-Merge Pill (prominent when pairs ready) */}
+        {availableMerges > 0 && (
+          <button
+            type="button"
+            onClick={handleAutoMerge}
+            className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-[#c9df42] hover:bg-[#d8ee52] border border-[#e2f56e] text-[#0c100a] font-display-tac text-[13.5px] font-extrabold tracking-[0.14em] uppercase rounded-[2px] shadow-[0_0_16px_rgba(201,223,66,0.3)] cursor-pointer transition-all"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              AUTO-MERGE ALL ({availableMerges} {availableMerges === 1 ? 'PAIR' : 'PAIRS'})
+            </span>
+          </button>
+        )}
 
         {mode === 'modal' && onClose && (
           <button

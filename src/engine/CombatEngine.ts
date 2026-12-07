@@ -16,6 +16,8 @@ import type {
   PerkId,
   PlayerSaveData,
   RadioChatter,
+  RiskBargainOffer,
+  RouletteRewardOption,
   RunOverSummary,
   WaveClearSummary,
 } from '../types/game';
@@ -25,6 +27,7 @@ import type {
   RenderDecalState,
   RenderDroneState,
   RenderDynamicLight,
+  RenderEmpPulse,
   RenderEnemyState,
   RenderFloatingText,
   RenderHazardState,
@@ -117,7 +120,7 @@ interface Projectile {
   radius: number;
   life: number;
   maxLife: number;
-  weaponKind: 'rifle' | 'shotgun' | 'railgun' | 'drone';
+  weaponKind: 'pistol' | 'rifle' | 'shotgun' | 'railgun' | 'drone';
   pierceLeft: number;
   bouncesLeft: number;
   hitIds: Set<number>;
@@ -250,6 +253,15 @@ interface ShockwaveRing {
   lineWidth: number;
 }
 
+interface EmpPulse {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+}
+
 interface FloatingText {
   x: number;
   y: number;
@@ -271,6 +283,7 @@ interface SpawnCue {
 interface SpawnOrder {
   kind: EnemyKind;
   delay: number;
+  lane?: 'top' | 'left' | 'right';
 }
 
 interface JoystickState {
@@ -516,6 +529,7 @@ export class CombatEngine {
     emergencyMedkitUsed: false,
     medkitPulseTimer: 0,
     cryoTimer: 2.2,
+    empTimer: 1.1,
   };
 
   // Support drones
@@ -538,14 +552,18 @@ export class CombatEngine {
   private wave = 1;
   private runLevel = 1;
   private runXp = 0;
-  private runXpToNext = 55;
+  private runXpToNext = 70;
   private totalKills = 0;
   private killsInWave = 0;
   private creditsEarnedRun = 0;
   private creditsInWave = 0;
+  private partsEarnedRun = 0;
+  private partsInWave = 0;
   private operatorXpEarnedRun = 0;
   private cratesCollectedRun = 0;
   private cratesInWave = 0;
+  private tookDamageThisWave = false;
+  private runMaxHpPenalty = 0;
   private waveEnemiesTotal = 0;
   private spawnQueue: SpawnOrder[] = [];
   private spawnTimer = 0;
@@ -558,6 +576,7 @@ export class CombatEngine {
   private tracerStreaks: TracerStreak[] = [];
   private smokeTrails: SmokeTrail[] = [];
   private dynamicLights: DynamicLight[] = [];
+  private empPulses: EmpPulse[] = [];
   private mortars: MortarLob[] = [];
   private acidPools: AcidPool[] = [];
   private cryoZones: CryoZone[] = [];
@@ -696,21 +715,28 @@ export class CombatEngine {
     this.keyVec.dy = dy;
   }
 
+  private getEffectiveMaxHp(): number {
+    return Math.max(20, Math.round(this.stats.maxHp * (1 - this.runMaxHpPenalty)));
+  }
+
   public startRun(saveData: PlayerSaveData): void {
     this.saveData = saveData;
     soundEngine.setEnabled(saveData.soundEnabled);
 
     this.perks = { stacks: {} };
+    this.runMaxHpPenalty = 0;
     this.stats = computeOperatorStats(this.saveData, this.perks);
 
     this.wave = 1;
     this.runLevel = 1;
     this.runXp = 0;
-    this.runXpToNext = 55;
+    this.runXpToNext = 70;
     this.totalKills = 0;
     this.creditsEarnedRun = 0;
+    this.partsEarnedRun = 0;
     this.operatorXpEarnedRun = 0;
     this.cratesCollectedRun = 0;
+    this.tookDamageThisWave = false;
 
     this.externalPaused = false;
     this.awaitingPerkChoice = false;
@@ -724,7 +750,7 @@ export class CombatEngine {
     this.lastLowHpChatterAt = -99;
     this.lastReloadChatterAt = -99;
 
-    this.player.hp = this.stats.maxHp;
+    this.player.hp = this.getEffectiveMaxHp();
     this.player.ammo = this.stats.magSize;
     this.player.reloading = false;
     this.player.reloadTimer = 0;
@@ -732,6 +758,7 @@ export class CombatEngine {
     this.player.burstRemaining = 0;
     this.player.invulnTimer = 0.6;
     this.player.cryoTimer = 2.5;
+    this.player.empTimer = 1.0;
 
     this.setupWave(1);
     this.emitHudSnapshot();
@@ -744,14 +771,15 @@ export class CombatEngine {
 
   public startNextWave(updatedSaveData: PlayerSaveData): void {
     if (this.runOver) return;
-    const prevMaxHp = this.stats.maxHp;
+    const prevMaxHp = this.getEffectiveMaxHp();
     this.saveData = updatedSaveData;
     soundEngine.setEnabled(updatedSaveData.soundEnabled);
     this.stats = computeOperatorStats(this.saveData, this.perks);
 
     // If player upgraded armor or HP passives between waves, grant the new HP bonus immediately
-    const hpDelta = Math.max(0, this.stats.maxHp - prevMaxHp);
-    this.player.hp = clamp(this.player.hp + hpDelta, 1, this.stats.maxHp);
+    const nextMaxHp = this.getEffectiveMaxHp();
+    const hpDelta = Math.max(0, nextMaxHp - prevMaxHp);
+    this.player.hp = clamp(this.player.hp + hpDelta, 1, nextMaxHp);
     this.player.ammo = this.stats.magSize;
     this.player.reloading = false;
     this.player.reloadTimer = 0;
@@ -768,7 +796,7 @@ export class CombatEngine {
   }
 
   public applyPerk(perkId: PerkId): void {
-    const prevMaxHp = this.stats.maxHp;
+    const prevMaxHp = this.getEffectiveMaxHp();
     const prevMag = this.stats.magSize;
 
     const current = this.perks.stacks[perkId] ?? 0;
@@ -784,26 +812,49 @@ export class CombatEngine {
     this.stats = computeOperatorStats(this.saveData, this.perks);
 
     // Immediate perk effects
-    const gainedMaxHp = Math.max(0, this.stats.maxHp - prevMaxHp);
+    const nextMaxHp = this.getEffectiveMaxHp();
+    const gainedMaxHp = Math.max(0, nextMaxHp - prevMaxHp);
     if (gainedMaxHp > 0) {
-      this.player.hp = Math.min(this.stats.maxHp, this.player.hp + gainedMaxHp);
+      this.player.hp = Math.min(nextMaxHp, this.player.hp + gainedMaxHp);
     }
 
     if (perkId === 'adrenaline_stim') {
-      const heal = Math.round(this.stats.maxHp * 0.25);
+      const heal = Math.round(nextMaxHp * 0.25);
       this.healPlayer(heal);
     } else if (perkId === 'flak_vest') {
-      const heal = Math.round(this.stats.maxHp * 0.3);
+      const heal = Math.round(nextMaxHp * 0.3);
       this.healPlayer(heal);
     } else if (perkId === 'extended_mag') {
       const addedAmmo = Math.max(0, this.stats.magSize - prevMag);
       this.player.ammo = Math.min(this.stats.magSize, this.player.ammo + addedAmmo);
     } else if (perkId === 'cryo_grenade') {
       this.player.cryoTimer = Math.min(this.player.cryoTimer, 1.0);
+    } else if (perkId === 'emp_shockwave') {
+      this.player.empTimer = Math.min(this.player.empTimer, 0.35);
     }
 
     soundEngine.playCratePickup();
     this.awaitingPerkChoice = false;
+    this.emitHudSnapshot();
+  }
+
+  public applyBonusHeal(ratio: number): void {
+    if (this.runOver) return;
+    const normalizedRatio = ratio > 1 ? ratio / 100 : ratio;
+    const healAmount = Math.max(1, Math.round(this.getEffectiveMaxHp() * normalizedRatio));
+    this.healPlayer(healAmount);
+    this.player.medkitPulseTimer = 0.8;
+    soundEngine.playCratePickup();
+    this.emitHudSnapshot();
+  }
+
+  public applyRiskBargain(hpCostRatio: number, perkId: PerkId): void {
+    if (this.runOver) return;
+    const normalizedCost = hpCostRatio > 1 ? hpCostRatio / 100 : hpCostRatio;
+    this.runMaxHpPenalty = Math.min(0.45, this.runMaxHpPenalty + normalizedCost);
+    this.player.hp = clamp(this.player.hp, 1, this.getEffectiveMaxHp());
+    this.applyPerk(perkId);
+    this.player.hp = clamp(this.player.hp, 1, this.getEffectiveMaxHp());
     this.emitHudSnapshot();
   }
 
@@ -818,7 +869,9 @@ export class CombatEngine {
   private setupWave(waveNum: number): void {
     this.killsInWave = 0;
     this.creditsInWave = 0;
+    this.partsInWave = 0;
     this.cratesInWave = 0;
+    this.tookDamageThisWave = false;
     this.player.emergencyMedkitUsed = false;
 
     // Reset arena dynamic entities cleanly
@@ -827,6 +880,7 @@ export class CombatEngine {
     this.tracerStreaks = [];
     this.smokeTrails = [];
     this.dynamicLights = [];
+    this.empPulses = [];
     this.mortars = [];
     this.acidPools = [];
     this.cryoZones = [];
@@ -1088,31 +1142,116 @@ export class CombatEngine {
   private buildWaveSpawnQueue(waveNum: number): void {
     const queue: SpawnOrder[] = [];
     const isBoss = waveNum % 5 === 0;
+    const baseInterval = Math.max(0.16, 0.62 - waveNum * 0.035);
+    const lanes: ('top' | 'left' | 'right')[] = ['top', 'left', 'right'];
+    const pickFlankLane = (): 'top' | 'left' | 'right' => {
+      const roll = Math.random();
+      if (roll < 0.46) return 'top';
+      if (roll < 0.73) return 'left';
+      return 'right';
+    };
 
     if (isBoss) {
-      queue.push({ kind: 'boss', delay: 0.7 });
-      const escortCount = 4 + Math.min(8, Math.floor(waveNum * 0.6));
-      for (let i = 0; i < escortCount; i++) {
-        const kind: EnemyKind = i % 3 === 2 ? 'spitter' : 'swarmer';
-        queue.push({ kind, delay: 2.2 + i * 1.15 });
+      queue.push({ kind: 'boss', delay: 0.65, lane: 'top' });
+      const escortCount = 10 + Math.min(14, Math.floor(waveNum * 0.8));
+      let i = 0;
+      while (i < escortCount) {
+        const lane = pickFlankLane();
+        // Coordinated 2-swarmer flank rushes amidst boss pressure
+        if (i > 0 && i % 4 === 1 && i + 1 < escortCount) {
+          queue.push({ kind: 'swarmer', delay: Math.max(0.38, baseInterval * 1.45), lane });
+          queue.push({ kind: 'swarmer', delay: 0.08, lane });
+          i += 2;
+          continue;
+        }
+        let kind: EnemyKind = 'swarmer';
+        if (waveNum >= 10 && i % 5 === 4) {
+          kind = 'charger';
+        } else if (i % 3 === 2) {
+          kind = 'spitter';
+        }
+        const delay = i === 0 ? 1.1 : Math.max(0.42, baseInterval * 1.65) + Math.random() * 0.25;
+        queue.push({ kind, delay, lane });
+        i += 1;
+      }
+    } else if (waveNum === 1) {
+      // Wave 1: 16 enemies (14 Swarmers + 2 Spitters) in aggressive multi-flank packs
+      const wave1Layout: EnemyKind[] = [
+        'swarmer', 'swarmer', 'swarmer',
+        'swarmer', 'swarmer',
+        'spitter',
+        'swarmer', 'swarmer', 'swarmer',
+        'swarmer', 'swarmer',
+        'spitter',
+        'swarmer', 'swarmer', 'swarmer', 'swarmer',
+      ];
+      let idx = 0;
+      let packNum = 0;
+      while (idx < wave1Layout.length) {
+        const kind = wave1Layout[idx];
+        const lane = lanes[packNum % 3];
+        if (kind === 'swarmer') {
+          // Group 2-3 swarmers into coordinated flank packs
+          const desiredPack = packNum % 2 === 0 ? 3 : 2;
+          let spawnedInPack = 0;
+          while (idx < wave1Layout.length && wave1Layout[idx] === 'swarmer' && spawnedInPack < desiredPack) {
+            const delay =
+              idx === 0
+                ? 0.4
+                : spawnedInPack === 0
+                  ? baseInterval + Math.random() * 0.22 + (packNum > 0 && packNum % 3 === 0 ? 0.45 : 0)
+                  : 0.07 + Math.random() * 0.05;
+            queue.push({ kind: 'swarmer', delay, lane });
+            idx += 1;
+            spawnedInPack += 1;
+          }
+        } else {
+          queue.push({
+            kind,
+            delay: baseInterval * 0.9 + Math.random() * 0.2,
+            lane: packNum % 2 === 0 ? 'top' : lane,
+          });
+          idx += 1;
+        }
+        packNum += 1;
       }
     } else {
-      const total = Math.min(34, 7 + waveNum * 2 + Math.floor(waveNum * 0.65));
-      for (let i = 0; i < total; i++) {
+      // Escalating Vampire Survivors horde density
+      const total = Math.min(72, 12 + waveNum * 5 + Math.floor(waveNum * waveNum * 0.45));
+      let i = 0;
+      let packIdx = 0;
+      while (i < total) {
         let kind: EnemyKind = 'swarmer';
-        if (waveNum >= 3 && i > 1 && i % 5 === 0) {
+        if (waveNum >= 2 && i > 2 && (i % 6 === 5 || (waveNum >= 4 && i % 5 === 4))) {
           kind = 'charger';
-        } else if ((waveNum === 1 && i === total - 2) || (waveNum >= 2 && i % 4 === 2)) {
+        } else if (i % 4 === 2 || (waveNum >= 3 && i % 7 === 3)) {
           kind = 'spitter';
-        } else if (waveNum >= 6 && Math.random() < 0.2) {
+        } else if (waveNum >= 6 && Math.random() < 0.22) {
           kind = Math.random() < 0.5 ? 'charger' : 'spitter';
         }
 
-        // Staggered squad pacing
-        const baseInterval = Math.max(0.42, 1.05 - waveNum * 0.04);
-        const squadPause = i > 0 && i % 4 === 0 ? 1.0 : 0;
-        const delay = i === 0 ? 0.55 : baseInterval + Math.random() * 0.35 + squadPause;
-        queue.push({ kind, delay });
+        const lane = pickFlankLane();
+
+        // Coordinated 2-3 swarmer flank pack pressure
+        if (kind === 'swarmer' && i + 1 < total && (packIdx % 2 === 0 || Math.random() < 0.42)) {
+          const packSize = Math.min(total - i, Math.random() < 0.5 ? 3 : 2);
+          for (let p = 0; p < packSize; p++) {
+            const delay =
+              i === 0 && p === 0
+                ? 0.35
+                : p === 0
+                  ? baseInterval + Math.random() * 0.24 + (packIdx > 0 && packIdx % 4 === 0 ? 0.55 : 0)
+                  : 0.05 + Math.random() * 0.06;
+            queue.push({ kind: 'swarmer', delay, lane });
+          }
+          i += packSize;
+        } else {
+          const squadPause = i > 0 && i % 8 === 0 ? 0.5 : 0;
+          const delay = i === 0 ? 0.35 : baseInterval + Math.random() * 0.22 + squadPause;
+          queue.push({ kind, delay, lane });
+          i += 1;
+        }
+        packIdx += 1;
       }
     }
 
@@ -1121,10 +1260,15 @@ export class CombatEngine {
     this.spawnTimer = queue.length > 0 ? queue[0].delay : 0;
   }
 
-  private spawnEnemy(kind: EnemyKind, overrideX?: number, overrideY?: number): void {
+  private spawnEnemy(
+    kind: EnemyKind,
+    overrideX?: number,
+    overrideY?: number,
+    lane?: 'top' | 'left' | 'right'
+  ): void {
     const w = this.wave;
-    const hpScale = 1 + (w - 1) * 0.24 + Math.pow(Math.max(0, w - 1), 1.25) * 0.05;
-    const dmgScale = 1 + (w - 1) * 0.13;
+    const hpScale = 1 + (w - 1) * 0.34 + Math.pow(Math.max(0, w - 1), 1.38) * 0.09;
+    const dmgScale = 1 + (w - 1) * 0.17;
 
     let x = overrideX ?? 34 + Math.random() * (ARENA_W - 68);
     let y = overrideY ?? 58;
@@ -1134,32 +1278,34 @@ export class CombatEngine {
         x = ARENA_W * 0.5;
         y = 78;
       } else {
-        const laneRoll = Math.random();
-        if (laneRoll < 0.68) {
-          x = 30 + Math.random() * (ARENA_W - 60);
+        const chosenLane =
+          lane ??
+          (Math.random() < 0.52 ? 'top' : Math.random() < 0.5 ? 'left' : 'right');
+        if (chosenLane === 'top') {
+          x = 28 + Math.random() * (ARENA_W - 56);
           y = 56;
-        } else if (laneRoll < 0.84) {
+        } else if (chosenLane === 'left') {
           x = 18;
-          y = 85 + Math.random() * 195;
+          y = 82 + Math.random() * 235;
         } else {
           x = ARENA_W - 18;
-          y = 85 + Math.random() * 195;
+          y = 82 + Math.random() * 235;
         }
       }
     }
 
     let radius = 11;
-    let maxHp = Math.round(44 * hpScale);
-    let speed = 82 + Math.min(28, w * 2.1);
-    let damage = Math.round(12 * dmgScale);
+    let maxHp = Math.round(42 * hpScale);
+    let speed = 90 + Math.min(38, w * 2.8);
+    let damage = Math.round(14 * dmgScale);
     let xpValue = 12;
     let creditValue = 5;
 
     if (kind === 'spitter') {
       radius = 14.5;
-      maxHp = Math.round(62 * hpScale);
-      speed = 56 + Math.min(16, w * 1.3);
-      damage = Math.round(15 * dmgScale);
+      maxHp = Math.round(65 * hpScale);
+      speed = 60 + Math.min(18, w * 1.4);
+      damage = Math.round(18 * dmgScale);
       xpValue = 18;
       creditValue = 8;
       if (!this.announcedSpitter) {
@@ -1173,9 +1319,9 @@ export class CombatEngine {
       }
     } else if (kind === 'charger') {
       radius = 18;
-      maxHp = Math.round(135 * hpScale);
-      speed = 52 + Math.min(14, w * 1.1);
-      damage = Math.round(24 * dmgScale);
+      maxHp = Math.round(155 * hpScale);
+      speed = 56 + Math.min(16, w * 1.2);
+      damage = Math.round(28 * dmgScale);
       xpValue = 26;
       creditValue = 13;
       if (!this.announcedCharger) {
@@ -1189,9 +1335,9 @@ export class CombatEngine {
       }
     } else if (kind === 'boss') {
       radius = 34;
-      maxHp = Math.round(620 * hpScale);
-      speed = 46 + Math.min(12, w * 0.7);
-      damage = Math.round(28 * dmgScale);
+      maxHp = Math.round(740 * hpScale);
+      speed = 50 + Math.min(14, w * 0.8);
+      damage = Math.round(32 * dmgScale);
       xpValue = 95;
       creditValue = 65;
     }
@@ -1283,7 +1429,8 @@ export class CombatEngine {
 
     const cos = Math.cos(p.angle);
     const sin = Math.sin(p.angle);
-    const muzzleDist = (weaponKind === 'railgun' ? 21 : 17) - p.recoilOffset * 0.4;
+    const muzzleDist =
+      (weaponKind === 'railgun' ? 21 : weaponKind === 'pistol' ? 14 : 17) - p.recoilOffset * 0.4;
     const muzzleX = p.x + cos * muzzleDist;
     const muzzleY = p.y + sin * muzzleDist;
 
@@ -1482,6 +1629,14 @@ export class CombatEngine {
       distance: lt.distance,
     }));
 
+    const empPulses: RenderEmpPulse[] = this.empPulses.map((ep) => ({
+      x: ep.x,
+      y: ep.y,
+      radius: ep.radius,
+      maxRadius: ep.maxRadius,
+      lifeRatio: clamp(ep.life / ep.maxLife, 0, 1),
+    }));
+
     return {
       arenaW: ARENA_W,
       arenaH: ARENA_H,
@@ -1526,6 +1681,7 @@ export class CombatEngine {
       drones,
       floatingTexts,
       dynamicLights,
+      empPulses,
       joystick: {
         active: this.joystick.active,
         originX: this.joystick.originX,
@@ -1559,7 +1715,7 @@ export class CombatEngine {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
         const next = this.spawnQueue.shift()!;
-        this.spawnEnemy(next.kind);
+        this.spawnEnemy(next.kind, undefined, undefined, next.lane);
         if (this.spawnQueue.length > 0) {
           this.spawnTimer = this.spawnQueue[0].delay;
         }
@@ -1802,8 +1958,10 @@ export class CombatEngine {
     return bestVisible ?? bestFallback;
   }
 
-  private getSupersonicSpeed(kind: 'rifle' | 'shotgun' | 'railgun' | 'drone'): number {
+  private getSupersonicSpeed(kind: 'pistol' | 'rifle' | 'shotgun' | 'railgun' | 'drone'): number {
     switch (kind) {
+      case 'pistol':
+        return 2400;
       case 'rifle':
         return 2800;
       case 'shotgun':
@@ -1815,6 +1973,90 @@ export class CombatEngine {
     }
   }
 
+  private spawnPlayerProjectile(
+    originX: number,
+    originY: number,
+    shotAngle: number,
+    speed: number,
+    weaponKind: 'pistol' | 'rifle' | 'shotgun' | 'railgun',
+    pierceLeft: number,
+    bouncesLeft: number,
+    incendiaryStacks: number,
+    bracedSandbagId: number | null,
+    rangeMargin: number
+  ): void {
+    const tracerKind: RenderTracerStreak['kind'] = weaponKind === 'pistol' ? 'rifle' : weaponKind;
+    const tracerMaxLife =
+      weaponKind === 'railgun'
+        ? 0.24
+        : weaponKind === 'pistol'
+          ? 0.075
+          : weaponKind === 'shotgun'
+            ? 0.075
+            : 0.09;
+    const tracerWidth =
+      weaponKind === 'railgun'
+        ? 3.4
+        : weaponKind === 'pistol'
+          ? 1.25
+          : weaponKind === 'shotgun'
+            ? 1.35
+            : 1.65;
+
+    const tracer = this.spawnTracerStreak(
+      originX,
+      originY,
+      originX + Math.cos(shotAngle) * 8,
+      originY + Math.sin(shotAngle) * 8,
+      tracerKind,
+      tracerMaxLife,
+      tracerWidth
+    );
+
+    const smokeMaxLife =
+      weaponKind === 'railgun'
+        ? 0.45
+        : weaponKind === 'pistol'
+          ? 0.26
+          : weaponKind === 'shotgun'
+            ? 0.32
+            : 0.36;
+    const smokeTrail = this.spawnSmokeTrail(
+      originX,
+      originY,
+      originX + Math.cos(shotAngle) * 8,
+      originY + Math.sin(shotAngle) * 8,
+      weaponKind === 'railgun' ? 'railgun' : 'bullet',
+      smokeMaxLife
+    );
+
+    this.projectiles.push({
+      id: this.nextEntityId++,
+      fromPlayer: true,
+      x: originX,
+      y: originY,
+      prevX: originX,
+      prevY: originY,
+      vx: Math.cos(shotAngle) * speed,
+      vy: Math.sin(shotAngle) * speed,
+      damage: this.stats.damage,
+      armorPen: this.stats.armorPen,
+      critChance: this.stats.critChance,
+      critMult: this.stats.critMultiplier,
+      radius: weaponKind === 'railgun' ? 3.5 : weaponKind === 'pistol' ? 2.6 : 3.0,
+      life: 0,
+      maxLife: Math.max(0.09, (this.stats.range + rangeMargin) / speed),
+      weaponKind,
+      pierceLeft,
+      bouncesLeft,
+      hitIds: new Set<number>(),
+      incendiaryStacks,
+      ignoreSandbagId: bracedSandbagId,
+      tracer,
+      smokeTrail,
+    });
+  }
+
   private fireOperatorShot(): void {
     const p = this.player;
     if (p.ammo <= 0) {
@@ -1824,12 +2066,26 @@ export class CombatEngine {
 
     const weaponKind = this.stats.weaponKind;
     p.ammo -= 1;
-    p.recoilOffset = weaponKind === 'shotgun' ? 6.5 : weaponKind === 'railgun' ? 7.5 : 3.6;
-    p.muzzleFlashTimer = weaponKind === 'shotgun' ? 0.075 : weaponKind === 'railgun' ? 0.095 : 0.052;
+    p.recoilOffset =
+      weaponKind === 'shotgun'
+        ? 6.5
+        : weaponKind === 'railgun'
+          ? 7.5
+          : weaponKind === 'pistol'
+            ? 2.4
+            : 3.6;
+    p.muzzleFlashTimer =
+      weaponKind === 'shotgun'
+        ? 0.075
+        : weaponKind === 'railgun'
+          ? 0.095
+          : weaponKind === 'pistol'
+            ? 0.042
+            : 0.052;
 
     const cos = Math.cos(p.angle);
     const sin = Math.sin(p.angle);
-    const muzzleDist = weaponKind === 'railgun' ? 21 : 17;
+    const muzzleDist = weaponKind === 'railgun' ? 21 : weaponKind === 'pistol' ? 14 : 17;
     const muzzleX = p.x + cos * muzzleDist;
     const muzzleY = p.y + sin * muzzleDist;
 
@@ -1845,11 +2101,19 @@ export class CombatEngine {
 
     const ricochetStacks = this.perks.stacks.hp_ricochet ?? 0;
     const incendiaryStacks = this.perks.stacks.incendiary_tracers ?? 0;
+    const frontStacks = this.perks.stacks.front_arrow ?? 0;
+    const diagonalStacks = this.perks.stacks.diagonal_arrows ?? 0;
+    const pierceStacks = this.perks.stacks.piercing_sabot ?? 0;
+
+    const totalPierce = (weaponKind === 'railgun' ? 2 : 0) + pierceStacks * 2;
     // Supersonic shotgun fires a crisp 6-pellet flechette/buckshot spread
     const pellets = weaponKind === 'shotgun' ? Math.max(6, this.stats.pellets) : this.stats.pellets;
     const baseSpeed = this.getSupersonicSpeed(weaponKind);
     const rangeMargin = weaponKind === 'railgun' ? 200 : weaponKind === 'shotgun' ? 50 : 120;
+    const frontCount = 1 + frontStacks;
+    const frontSpacing = 7;
 
+    // Primary forward volley (supports Twin-Linked Barrel parallel offset bullets)
     for (let i = 0; i < pellets; i++) {
       const spreadOffset =
         pellets > 1
@@ -1857,57 +2121,53 @@ export class CombatEngine {
           : (Math.random() - 0.5) * this.stats.spreadRad;
       const shotAngle = p.angle + spreadOffset;
       const speed = baseSpeed * (pellets > 1 ? 0.94 + Math.random() * 0.12 : 1);
+      const perpX = -Math.sin(shotAngle);
+      const perpY = Math.cos(shotAngle);
 
-      const tracerMaxLife =
-        weaponKind === 'railgun' ? 0.24 : weaponKind === 'shotgun' ? 0.075 : 0.09;
-      const tracerWidth =
-        weaponKind === 'railgun' ? 3.4 : weaponKind === 'shotgun' ? 1.35 : 1.65;
-      const tracer = this.spawnTracerStreak(
+      for (let f = 0; f < frontCount; f++) {
+        const latOffset = (f - (frontCount - 1) * 0.5) * frontSpacing;
+        this.spawnPlayerProjectile(
+          muzzleX + perpX * latOffset,
+          muzzleY + perpY * latOffset,
+          shotAngle,
+          speed,
+          weaponKind,
+          totalPierce,
+          ricochetStacks,
+          incendiaryStacks,
+          bracedSandbagId,
+          rangeMargin
+        );
+      }
+    }
+
+    // Flank-Spread Optics (Diagonal Arrows): +2 angled tracers per stack
+    for (let s = 1; s <= diagonalStacks; s++) {
+      const diagOffset = 0.38 + (s - 1) * 0.22;
+      this.spawnPlayerProjectile(
         muzzleX,
         muzzleY,
-        muzzleX + Math.cos(shotAngle) * 8,
-        muzzleY + Math.sin(shotAngle) * 8,
+        p.angle - diagOffset,
+        baseSpeed,
         weaponKind,
-        tracerMaxLife,
-        tracerWidth
-      );
-
-      const smokeMaxLife =
-        weaponKind === 'railgun' ? 0.45 : weaponKind === 'shotgun' ? 0.32 : 0.36;
-      const smokeTrail = this.spawnSmokeTrail(
-        muzzleX,
-        muzzleY,
-        muzzleX + Math.cos(shotAngle) * 8,
-        muzzleY + Math.sin(shotAngle) * 8,
-        weaponKind === 'railgun' ? 'railgun' : 'bullet',
-        smokeMaxLife
-      );
-
-      this.projectiles.push({
-        id: this.nextEntityId++,
-        fromPlayer: true,
-        x: muzzleX,
-        y: muzzleY,
-        prevX: muzzleX,
-        prevY: muzzleY,
-        vx: Math.cos(shotAngle) * speed,
-        vy: Math.sin(shotAngle) * speed,
-        damage: this.stats.damage,
-        armorPen: this.stats.armorPen,
-        critChance: this.stats.critChance,
-        critMult: this.stats.critMultiplier,
-        radius: weaponKind === 'railgun' ? 3.5 : 3.0,
-        life: 0,
-        maxLife: Math.max(0.09, (this.stats.range + rangeMargin) / speed),
-        weaponKind,
-        pierceLeft: weaponKind === 'railgun' ? 2 : 0,
-        bouncesLeft: ricochetStacks,
-        hitIds: new Set<number>(),
+        totalPierce,
+        ricochetStacks,
         incendiaryStacks,
-        ignoreSandbagId: bracedSandbagId,
-        tracer,
-        smokeTrail,
-      });
+        bracedSandbagId,
+        rangeMargin
+      );
+      this.spawnPlayerProjectile(
+        muzzleX,
+        muzzleY,
+        p.angle + diagOffset,
+        baseSpeed,
+        weaponKind,
+        totalPierce,
+        ricochetStacks,
+        incendiaryStacks,
+        bracedSandbagId,
+        rangeMargin
+      );
     }
 
     // Intense brief muzzle flash dynamic light
@@ -1916,12 +2176,15 @@ export class CombatEngine {
       this.spawnDynamicLight(muzzleX, muzzleY, 15, 0xffc66b, 26, 16, 0.065);
     } else if (weaponKind === 'shotgun') {
       this.spawnDynamicLight(muzzleX, muzzleY, 16, 0xffb84d, 34, 19, 0.075);
+    } else if (weaponKind === 'pistol') {
+      this.spawnDynamicLight(muzzleX, muzzleY, 15, 0xffc15e, 16, 14, 0.045);
     } else {
       this.spawnDynamicLight(muzzleX, muzzleY, 16, 0xffb84d, 24, 18, 0.055);
     }
 
     // Muzzle gas & gunsmoke puff
-    const puffCount = weaponKind === 'shotgun' ? 4 : weaponKind === 'railgun' ? 3 : 2;
+    const puffCount =
+      weaponKind === 'shotgun' ? 4 : weaponKind === 'railgun' ? 3 : weaponKind === 'pistol' ? 1 : 2;
     for (let k = 0; k < puffCount; k++) {
       const spreadA = p.angle + (Math.random() - 0.5) * 0.65;
       const spd = 28 + Math.random() * 48;
@@ -1974,6 +2237,9 @@ export class CombatEngine {
     } else if (weaponKind === 'railgun') {
       soundEngine.playRailgunCrack();
       this.addShake(5.5);
+    } else if (weaponKind === 'pistol') {
+      soundEngine.playPistolShot();
+      this.addShake(0.65);
     } else {
       soundEngine.playRifleShot();
       this.addShake(1.1);
@@ -2006,7 +2272,14 @@ export class CombatEngine {
           d.burstTimer -= dt;
           if (d.burstTimer <= 0) {
             d.muzzleFlashTimer = 0.055;
-            this.fireDroneShot(d.x, d.y, d.angle, Math.round(12 * TIER_STYLES[droneTier].statMult), 0.2);
+            const droneLvlMult = 1 + (this.stats.droneLevel - 1) * 0.065;
+            this.fireDroneShot(
+              d.x,
+              d.y,
+              d.angle,
+              Math.round(11 * TIER_STYLES[droneTier].statMult * droneLvlMult),
+              0.2
+            );
             d.burstLeft -= 1;
             d.burstTimer = 0.085;
           }
@@ -2077,6 +2350,86 @@ export class CombatEngine {
           soundEngine.playReloadStart();
         } else {
           p.cryoTimer = 0.4;
+        }
+      }
+    }
+
+    // 4. Tactical EMP Aura Perk (360° close-range stagger & damage pulse)
+    const empStacks = this.perks.stacks.emp_shockwave ?? 0;
+    if (empStacks > 0 && this.enemies.length > 0) {
+      p.empTimer -= dt;
+      if (p.empTimer <= 0) {
+        const interval = Math.max(1.2, 2.4 - (empStacks - 1) * 0.45);
+        p.empTimer = interval;
+
+        const empRadius = 82 + empStacks * 18;
+        const empDamage = Math.round(this.stats.damage * (0.9 + empStacks * 0.45));
+
+        this.empPulses.push({
+          x: p.x,
+          y: p.y,
+          radius: 10,
+          maxRadius: empRadius,
+          life: 0.38,
+          maxLife: 0.38,
+        });
+        this.shockwaves.push({
+          x: p.x,
+          y: p.y,
+          radius: 10,
+          maxRadius: empRadius,
+          color: '#5ce1ff',
+          life: 0.38,
+          maxLife: 0.38,
+          lineWidth: 2.8,
+        });
+        this.spawnDynamicLight(p.x, p.y, 14, 0x5ce1ff, 34, 28, 0.32);
+        soundEngine.playEmpPulse();
+        this.addShake(2.2);
+
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2 + Math.random() * 0.25;
+          const spd = 95 + Math.random() * 75;
+          this.pushParticle({
+            x: p.x + Math.cos(a) * 14,
+            y: p.y + Math.sin(a) * 14,
+            z: 10,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd,
+            vz: 28 + Math.random() * 35,
+            gravity: 160,
+            bounce: 0.2,
+            size: 2.2,
+            color: k % 2 === 0 ? '#5ce1ff' : '#c9f6ff',
+            alpha: 0.92,
+            life: 0.26,
+            maxLife: 0.26,
+            drag: 3.5,
+            kind: 'cryo',
+          });
+        }
+
+        for (let i = this.enemies.length - 1; i >= 0; i--) {
+          const e = this.enemies[i];
+          const d2 = distSq(p.x, p.y, e.x, e.y);
+          if (d2 <= (empRadius + e.radius) ** 2) {
+            const d = Math.max(0.01, Math.sqrt(d2));
+            const pushDist = e.kind === 'boss' ? 8 : e.kind === 'charger' ? 16 : 26;
+            e.x = clamp(e.x + ((e.x - p.x) / d) * pushDist, e.radius + 8, ARENA_W - e.radius - 8);
+            e.y = clamp(
+              e.y + ((e.y - p.y) / d) * pushDist,
+              52 + e.radius * 0.5,
+              ARENA_H - e.radius - 10
+            );
+            e.slowTimer = Math.max(e.slowTimer, 1.1);
+            e.slowFactor = Math.min(e.slowFactor, 0.55);
+            e.hp -= empDamage;
+            e.hitFlash = 0.1;
+            this.spawnFloatingText(e.x, e.y - e.radius - 4, `EMP ${empDamage}`, '#5ce1ff', 10.5);
+            if (e.hp <= 0) {
+              this.killEnemy(i, false);
+            }
+          }
         }
       }
     }
@@ -2486,16 +2839,17 @@ export class CombatEngine {
       e.vy = 0;
       e.stateTimer -= dt;
       if (e.stateTimer <= 0) {
-        const spawnCount = this.enemies.length < 10 ? 3 : 1;
+        const spawnCount = this.enemies.length < 16 ? 3 : 2;
         for (let k = 0; k < spawnCount; k++) {
           const a = e.angle + Math.PI + (k - 1) * 0.7;
           const sx = clamp(e.x + Math.cos(a) * 38, 26, ARENA_W - 26);
           const sy = clamp(e.y + Math.sin(a) * 38, 65, ARENA_H - 26);
           this.spawnEnemy('swarmer', sx, sy);
+          this.waveEnemiesTotal += 1;
         }
         soundEngine.playAcidSplash();
         e.state = 'advance';
-        e.attackCooldown = 2.8;
+        e.attackCooldown = 1.95;
       }
     } else {
       e.angle = lerpAngle(e.angle, Math.atan2(dy, dx), dt * 3.0);
@@ -2510,19 +2864,19 @@ export class CombatEngine {
         if (pattern === 0) {
           // Acid Barrage
           e.state = 'boss_barrage';
-          e.bossShotsLeft = 3 + Math.min(2, Math.floor(this.wave / 10));
-          e.stateTimer = 0.25;
+          e.bossShotsLeft = 3 + Math.min(3, Math.floor(this.wave / 5));
+          e.stateTimer = 0.22;
         } else if (pattern === 1 && dist < 340) {
           // Charge Slam
           e.state = 'charge_telegraph';
-          e.stateTimer = 0.88;
+          e.stateTimer = 0.78;
           e.chargeDirX = dirX;
           e.chargeDirY = dirY;
           e.angle = Math.atan2(dirY, dirX);
         } else {
           // Swarmer Egg Spawn
           e.state = 'boss_spawn';
-          e.stateTimer = 0.7;
+          e.stateTimer = 0.55;
         }
       }
     }
@@ -2914,6 +3268,23 @@ export class CombatEngine {
     this.creditsEarnedRun += e.creditValue;
     this.creditsInWave += e.creditValue;
 
+    // Tech Parts salvage on kill (+1-2 normal, +6 boss)
+    const partsDrop = isBoss
+      ? 6
+      : e.kind === 'charger'
+        ? 2
+        : e.kind === 'spitter'
+          ? Math.random() < 0.6 ? 2 : 1
+          : Math.random() < 0.35 ? 2 : 1;
+    this.partsEarnedRun += partsDrop;
+    this.partsInWave += partsDrop;
+
+    // Bio-Siphon Nanites (Vampiric Siphon perk)
+    const vampStacks = this.perks.stacks.vampiric_siphon ?? 0;
+    if (vampStacks > 0 && Math.random() < 0.28 * vampStacks) {
+      this.healPlayer(4);
+    }
+
     // Brief hit-stop on critical kills or boss elimination
     if (isBoss) {
       this.hitStopTimer = 0.036;
@@ -3221,13 +3592,22 @@ export class CombatEngine {
         if (item.kind === 'xp') {
           this.gainRunXp(item.value);
         } else {
+          const crateParts = 4 + Math.floor(Math.random() * 5); // 4..8 Tech Parts
           this.creditsEarnedRun += item.value;
           this.creditsInWave += item.value;
+          this.partsEarnedRun += crateParts;
+          this.partsInWave += crateParts;
           this.cratesCollectedRun += 1;
           this.cratesInWave += 1;
           soundEngine.playCratePickup();
-          this.spawnFloatingText(p.x, p.y - 20, `+${item.value} CR`, '#cf9c3e', 11.5);
-          this.triggerChatter('OVERLORD', 'Supply drop secured. Credits logged.', 'info', 2.4);
+          this.spawnFloatingText(
+            p.x,
+            p.y - 20,
+            `+${item.value} CR · +${crateParts} PT`,
+            '#cf9c3e',
+            11
+          );
+          this.triggerChatter('OVERLORD', 'Supply drop secured. Credits & parts logged.', 'info', 2.4);
           this.emitHudSnapshot();
         }
         this.pickups.splice(i, 1);
@@ -3241,7 +3621,7 @@ export class CombatEngine {
       this.runXp -= this.runXpToNext;
       this.runLevel += 1;
       this.runXpToNext = Math.round(
-        55 + (this.runLevel - 1) * 35 + Math.pow(this.runLevel - 1, 1.35) * 10
+        70 + (this.runLevel - 1) * 55 + Math.pow(this.runLevel - 1, 1.35) * 14
       );
 
       // Select up to 3 eligible field perks
@@ -3290,6 +3670,7 @@ export class CombatEngine {
     const p = this.player;
     const mitigated = Math.max(2, Math.round(rawAmount - this.stats.flatArmor * (isAcidTick ? 0.5 : 1.0)));
 
+    this.tookDamageThisWave = true;
     p.hp = Math.max(0, p.hp - mitigated);
     p.hitFlashTimer = 0.16;
     if (!isAcidTick) {
@@ -3304,16 +3685,18 @@ export class CombatEngine {
     this.spawnFloatingText(p.x, p.y - 22, `-${mitigated}`, '#d95344', 12);
 
     // Equipped Combat Trauma Kit (Medkit) emergency trigger below 35% HP
+    const effectiveMaxHp = this.getEffectiveMaxHp();
     const medkitTier = this.stats.medkitTier;
     if (
       p.hp > 0 &&
       medkitTier !== 0 &&
       !p.emergencyMedkitUsed &&
-      p.hp / this.stats.maxHp < 0.35
+      p.hp / effectiveMaxHp < 0.35
     ) {
       p.emergencyMedkitUsed = true;
       p.medkitPulseTimer = 0.8;
-      const healAmount = Math.round(24 * TIER_STYLES[medkitTier].statMult);
+      const medkitLvlMult = 1 + (this.stats.medkitLevel - 1) * 0.065;
+      const healAmount = Math.round(24 * TIER_STYLES[medkitTier].statMult * medkitLvlMult);
       this.healPlayer(healAmount);
       soundEngine.playCratePickup();
       this.triggerChatter(
@@ -3324,7 +3707,7 @@ export class CombatEngine {
       );
     } else if (
       p.hp > 0 &&
-      p.hp / this.stats.maxHp < 0.32 &&
+      p.hp / effectiveMaxHp < 0.32 &&
       this.runTime - this.lastLowHpChatterAt > 12
     ) {
       this.lastLowHpChatterAt = this.runTime;
@@ -3346,7 +3729,7 @@ export class CombatEngine {
   private healPlayer(amount: number): void {
     const p = this.player;
     const prev = p.hp;
-    p.hp = Math.min(this.stats.maxHp, p.hp + amount);
+    p.hp = Math.min(this.getEffectiveMaxHp(), p.hp + amount);
     const actual = Math.round(p.hp - prev);
     if (actual > 0) {
       this.spawnFloatingText(p.x, p.y - 26, `+${actual} HP`, '#6ea86e', 12);
@@ -3361,22 +3744,46 @@ export class CombatEngine {
     const waveCreditsTotal = baseCredits + this.creditsInWave;
     this.creditsEarnedRun += baseCredits;
 
+    const baseParts = 6 + this.wave * 3 + (isBossWave ? 14 : 0);
+    const wavePartsTotal = baseParts + this.partsInWave;
+    this.partsEarnedRun += baseParts;
+
     const operatorXpReward = 26 + this.wave * 12 + (isBossWave ? 65 : 0);
     this.operatorXpEarnedRun += operatorXpReward;
 
     // Medkit wave-end recovery + small field bandage recovery
+    const effectiveMaxHp = this.getEffectiveMaxHp();
     const medkitTier = this.stats.medkitTier;
+    const medkitLvlMult = 1 + (this.stats.medkitLevel - 1) * 0.065;
     const medkitHeal =
-      medkitTier !== 0 ? Math.round(14 * TIER_STYLES[medkitTier].statMult) : 0;
-    const fieldTriage = Math.round(this.stats.maxHp * 0.08);
+      medkitTier !== 0 ? Math.round(13 * TIER_STYLES[medkitTier].statMult * medkitLvlMult) : 0;
+    const fieldTriage = Math.round(effectiveMaxHp * 0.08);
     const prevHp = this.player.hp;
-    this.player.hp = Math.min(this.stats.maxHp, this.player.hp + medkitHeal + fieldTriage);
+    this.player.hp = Math.min(effectiveMaxHp, this.player.hp + medkitHeal + fieldTriage);
     const hpRestored = Math.round(this.player.hp - prevHp);
 
-    // Loot generation
-    const lootDrops: GearItem[] = [];
-    const kinds: GearKind[] = ['rifle', 'shotgun', 'railgun', 'exo_plate', 'drone', 'medkit'];
-    const pickRandomKind = (): GearKind => kinds[Math.floor(Math.random() * kinds.length)];
+    // Weighted gear picker (favors rifle/shotgun/exo_plate/medkit/drone, occasional railgun/pistol)
+    const pickWeightedGearKind = (includePistol = true): GearKind => {
+      const pool: GearKind[] = includePistol
+        ? [
+            'rifle', 'rifle', 'rifle',
+            'shotgun', 'shotgun', 'shotgun',
+            'exo_plate', 'exo_plate', 'exo_plate',
+            'medkit', 'medkit', 'medkit',
+            'drone', 'drone', 'drone',
+            'railgun', 'railgun',
+            'pistol',
+          ]
+        : [
+            'rifle', 'rifle', 'rifle',
+            'shotgun', 'shotgun', 'shotgun',
+            'exo_plate', 'exo_plate', 'exo_plate',
+            'medkit', 'medkit', 'medkit',
+            'drone', 'drone', 'drone',
+            'railgun', 'railgun',
+          ];
+      return pool[Math.floor(Math.random() * pool.length)];
+    };
 
     const rollDropTier = (): GearTier => {
       const r = Math.random();
@@ -3385,18 +3792,145 @@ export class CombatEngine {
       return 1;
     };
 
+    // Loot generation: Boss waves guarantee 3 loot items (including at least 1 Tier-2+)
+    const lootDrops: GearItem[] = [];
     if (isBossWave) {
-      lootDrops.push(createGearItem(pickRandomKind(), this.wave >= 10 ? 2 : rollDropTier()));
-      if (Math.random() < 0.65 || this.cratesInWave > 0) {
-        lootDrops.push(createGearItem(pickRandomKind(), rollDropTier()));
-      }
+      const topBossTier: GearTier = this.wave >= 10 && Math.random() < 0.35 ? 3 : 2;
+      lootDrops.push(createGearItem(pickWeightedGearKind(false), topBossTier));
+      lootDrops.push(createGearItem(pickWeightedGearKind(true), rollDropTier()));
+      lootDrops.push(createGearItem(pickWeightedGearKind(true), rollDropTier()));
     } else {
-      const dropChance = Math.min(0.95, 0.48 + this.cratesInWave * 0.2);
+      const dropChance = Math.min(0.95, 0.52 + this.cratesInWave * 0.2);
       if (Math.random() < dropChance) {
-        lootDrops.push(createGearItem(pickRandomKind(), rollDropTier()));
+        lootDrops.push(createGearItem(pickWeightedGearKind(true), rollDropTier()));
       }
       if (this.cratesInWave >= 2 && Math.random() < 0.45) {
-        lootDrops.push(createGearItem(pickRandomKind(), 1));
+        lootDrops.push(createGearItem(pickWeightedGearKind(true), 1));
+      }
+    }
+
+    // Archero Post-Wave Reward Roulette (exactly 6 distinct options)
+    const crSmall = 25 + this.wave * 12;
+    const partsCacheAmt = 8 + this.wave * 3;
+    const crJackpot = 75 + this.wave * 28;
+    const tier1RouletteGear = createGearItem(pickWeightedGearKind(true), 1);
+
+    const freePerkPool: PerkId[] = [
+      'front_arrow',
+      'diagonal_arrows',
+      'emp_shockwave',
+      'vampiric_siphon',
+      'piercing_sabot',
+      'laser_targeter',
+    ];
+    const eligibleFreePerks = freePerkPool
+      .map((id) => FIELD_PERKS.find((fp) => fp.id === id))
+      .filter(
+        (fp): fp is FieldPerkDefinition =>
+          Boolean(fp) && (this.perks.stacks[fp!.id] ?? 0) < fp!.maxStacks
+      );
+    const fallbackPerks = FIELD_PERKS.filter(
+      (fp) => (this.perks.stacks[fp.id] ?? 0) < fp.maxStacks
+    );
+
+    let jackpotOption: RouletteRewardOption;
+    if (isBossWave || this.wave % 2 === 0 || (eligibleFreePerks.length === 0 && fallbackPerks.length === 0)) {
+      const rareTier: GearTier = isBossWave ? 3 : 2;
+      const rareGear = createGearItem(pickWeightedGearKind(false), rareTier);
+      jackpotOption = {
+        id: `r_rare_gear_w${this.wave}`,
+        kind: 'rare_gear_drop',
+        label: `${GEAR_META[rareGear.kind].shortName} ${TIER_STYLES[rareGear.tier].mkLabel}`,
+        sublabel: isBossWave ? 'SPEC-OPS BOSS DROP' : 'REINFORCED MODULE',
+        gear: rareGear,
+        rarity: 'jackpot',
+      };
+    } else {
+      const pool = eligibleFreePerks.length > 0 ? eligibleFreePerks : fallbackPerks;
+      const chosenPerk = pool[Math.floor(Math.random() * pool.length)];
+      jackpotOption = {
+        id: `r_free_perk_w${this.wave}_${chosenPerk.id}`,
+        kind: 'free_perk',
+        label: chosenPerk.name.toUpperCase(),
+        sublabel: `FREE PERK // ${chosenPerk.subtitle}`,
+        perkId: chosenPerk.id,
+        rarity: 'jackpot',
+      };
+    }
+
+    const rouletteOptions: RouletteRewardOption[] = [
+      {
+        id: `r_cr_small_w${this.wave}`,
+        kind: 'credits_small',
+        label: `+${crSmall} CR`,
+        sublabel: 'COMBAT STIPEND',
+        amount: crSmall,
+        rarity: 'common',
+      },
+      {
+        id: `r_parts_w${this.wave}`,
+        kind: 'parts_cache',
+        label: `+${partsCacheAmt} TECH PARTS`,
+        sublabel: 'ALLOY SALVAGE',
+        amount: partsCacheAmt,
+        rarity: 'common',
+      },
+      {
+        id: `r_heal_w${this.wave}`,
+        kind: 'combat_heal',
+        label: '+35% FIELD STIM',
+        sublabel: 'TRAUMA RECOVERY',
+        amount: 0.35,
+        rarity: 'uncommon',
+      },
+      {
+        id: `r_gear_w${this.wave}`,
+        kind: 'gear_drop',
+        label: `${GEAR_META[tier1RouletteGear.kind].shortName} MK-I`,
+        sublabel: GEAR_META[tier1RouletteGear.kind].code,
+        gear: tier1RouletteGear,
+        rarity: 'uncommon',
+      },
+      {
+        id: `r_cr_jackpot_w${this.wave}`,
+        kind: 'credits_jackpot',
+        label: `+${crJackpot} CR JACKPOT`,
+        sublabel: 'HIGH-VALUE CACHE',
+        amount: crJackpot,
+        rarity: 'rare',
+      },
+      jackpotOption,
+    ];
+
+    // Archero-style Black-Ops Risk Bargain Offer
+    let riskBargain: RiskBargainOffer | null = null;
+    const flawlessWave = !this.tookDamageThisWave;
+    const hpRatio = this.player.hp / effectiveMaxHp;
+    if ((flawlessWave || hpRatio >= 0.6) && this.runMaxHpPenalty < 0.45) {
+      const eliteIds: PerkId[] = [
+        'front_arrow',
+        'diagonal_arrows',
+        'multishot_burst',
+        'piercing_sabot',
+        'vampiric_siphon',
+        'emp_shockwave',
+      ];
+      const eligibleElite = eliteIds
+        .map((id) => FIELD_PERKS.find((fp) => fp.id === id))
+        .filter(
+          (fp): fp is FieldPerkDefinition =>
+            Boolean(fp) && (this.perks.stacks[fp!.id] ?? 0) < fp!.maxStacks
+        );
+      if (eligibleElite.length > 0) {
+        const chosen = eligibleElite[Math.floor(Math.random() * eligibleElite.length)];
+        riskBargain = {
+          id: `bargain_w${this.wave}_${chosen.id}`,
+          title: flawlessWave ? 'FLAWLESS BLACK-OPS BARGAIN' : 'BLACK-OPS FIELD BARGAIN',
+          costLabel: '-15% MAX HP (THIS RUN)',
+          hpCostRatio: 0.15,
+          rewardPerkId: chosen.id,
+          rewardLabel: `${chosen.name} // ${chosen.subtitle}`,
+        };
       }
     }
 
@@ -3407,10 +3941,15 @@ export class CombatEngine {
       wave: this.wave,
       killsInWave: this.killsInWave,
       creditsReward: waveCreditsTotal,
+      partsReward: wavePartsTotal,
       operatorXpReward,
       lootDrops,
       hpRestored,
       nextWaveIsBoss: (this.wave + 1) % 5 === 0,
+      wasBossWave: isBossWave,
+      flawlessWave,
+      rouletteOptions,
+      riskBargain,
     };
     this.callbacks.onWaveClear(summary);
   }
@@ -3421,6 +3960,7 @@ export class CombatEngine {
       waveReached: this.wave,
       totalKills: this.totalKills,
       creditsEarned: this.creditsEarnedRun,
+      partsEarned: this.partsEarnedRun,
       operatorXpEarned: this.operatorXpEarnedRun + Math.round(this.killsInWave * 3),
       isNewRecord: this.wave > this.saveData.highestWave,
     };
@@ -3549,6 +4089,18 @@ export class CombatEngine {
       sw.radius = sw.maxRadius * prog;
     }
 
+    // EMP shockwave pulses (emitted to 3D renderer)
+    for (let i = this.empPulses.length - 1; i >= 0; i--) {
+      const ep = this.empPulses[i];
+      ep.life -= dt;
+      if (ep.life <= 0) {
+        this.empPulses.splice(i, 1);
+        continue;
+      }
+      const prog = 1 - ep.life / ep.maxLife;
+      ep.radius = ep.maxRadius * prog;
+    }
+
     // Floating combat text
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
@@ -3610,7 +4162,7 @@ export class CombatEngine {
       active: true,
     };
     this.tracerStreaks.push(streak);
-    if (this.tracerStreaks.length > 120) {
+    if (this.tracerStreaks.length > 180) {
       this.tracerStreaks.shift();
     }
     return streak;
@@ -3635,7 +4187,7 @@ export class CombatEngine {
       active: true,
     };
     this.smokeTrails.push(trail);
-    if (this.smokeTrails.length > 90) {
+    if (this.smokeTrails.length > 120) {
       this.smokeTrails.shift();
     }
     return trail;
@@ -3887,7 +4439,7 @@ export class CombatEngine {
     const weaponMeta = GEAR_META[this.stats.weaponKind];
     const snapshot: CombatHudSnapshot = {
       hp: Math.ceil(this.player.hp),
-      maxHp: this.stats.maxHp,
+      maxHp: this.getEffectiveMaxHp(),
       ammo: this.player.ammo,
       maxAmmo: this.stats.magSize,
       reloading: this.player.reloading,
@@ -3902,6 +4454,7 @@ export class CombatEngine {
       runXpToNext: this.runXpToNext,
       kills: this.totalKills,
       creditsEarned: this.creditsEarnedRun,
+      partsEarned: this.partsEarnedRun,
       cratesCollected: this.cratesCollectedRun,
       bossName: boss ? 'BROOD MOTHER' : null,
       bossHp: boss ? Math.max(0, Math.ceil(boss.hp)) : 0,
@@ -4842,6 +5395,12 @@ export class CombatEngine {
       ctx.fillRect(1 + rx, 1, 16, 5.2);
       ctx.fillStyle = '#5a5040';
       ctx.fillRect(6 + rx, 1.8, 6, 3.6);
+    } else if (this.stats.weaponKind === 'pistol') {
+      // M9-S Compact Service Pistol
+      ctx.fillStyle = '#2b3033';
+      ctx.fillRect(3 + rx, 2.0, 11, 3.1);
+      ctx.fillStyle = '#565e61';
+      ctx.fillRect(5 + rx, 2.4, 6.5, 1.8);
     } else {
       // M41-V Pulse Carbine
       ctx.fillStyle = '#2c3133';

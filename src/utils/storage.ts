@@ -1,7 +1,11 @@
 import {
   GEAR_META,
+  OPERATION_MILESTONES,
   createDefaultSaveData,
   createGearItem,
+  getGearLevel,
+  getGearMaxLevel,
+  getGearUpgradeCost,
   getOperatorXpForLevel,
 } from '../data/gameData';
 import type {
@@ -10,15 +14,19 @@ import type {
   GearItem,
   GearKind,
   GearTier,
+  OperationMilestoneDef,
   PassiveUpgrades,
   PlayerSaveData,
 } from '../types/game';
 
 export const LOCAL_SAVE_KEY = 'vanguard_zero_save_v1';
-export const REQUISITION_COST = 55;
+export const REQUISITION_COST = 75;
+export const OBSIDIAN_CRATE_COST = 220;
+export const OBSIDIAN_PITY_LIMIT = 5;
 export const INVENTORY_SIZE = 12;
 
-const ALL_GEAR_KINDS: GearKind[] = [
+const VALID_GEAR_KINDS: GearKind[] = [
+  'pistol',
   'rifle',
   'shotgun',
   'railgun',
@@ -27,8 +35,37 @@ const ALL_GEAR_KINDS: GearKind[] = [
   'medkit',
 ];
 
+const FIELD_CRATE_POOL: { kind: GearKind; weight: number }[] = [
+  { kind: 'pistol', weight: 16 },
+  { kind: 'rifle', weight: 18 },
+  { kind: 'shotgun', weight: 16 },
+  { kind: 'railgun', weight: 10 },
+  { kind: 'exo_plate', weight: 16 },
+  { kind: 'drone', weight: 12 },
+  { kind: 'medkit', weight: 12 },
+];
+
+const OBSIDIAN_CRATE_POOL: { kind: GearKind; weight: number }[] = [
+  { kind: 'rifle', weight: 20 },
+  { kind: 'shotgun', weight: 18 },
+  { kind: 'railgun', weight: 16 },
+  { kind: 'exo_plate', weight: 18 },
+  { kind: 'drone', weight: 14 },
+  { kind: 'medkit', weight: 14 },
+];
+
+function rollWeightedKind(pool: { kind: GearKind; weight: number }[]): GearKind {
+  const total = pool.reduce((sum, entry) => sum + entry.weight, 0);
+  let r = Math.random() * total;
+  for (const entry of pool) {
+    r -= entry.weight;
+    if (r <= 0) return entry.kind;
+  }
+  return pool[pool.length - 1].kind;
+}
+
 function isValidGearKind(value: unknown): value is GearKind {
-  return typeof value === 'string' && ALL_GEAR_KINDS.includes(value as GearKind);
+  return typeof value === 'string' && VALID_GEAR_KINDS.includes(value as GearKind);
 }
 
 function isValidGearTier(value: unknown): value is GearTier {
@@ -41,14 +78,21 @@ function sanitizeGearItem(raw: unknown): GearItem | null {
   if (!isValidGearKind(candidate.kind) || !isValidGearTier(candidate.tier)) {
     return null;
   }
+  const maxLvl = getGearMaxLevel(candidate.tier);
+  const rawLevel =
+    typeof candidate.level === 'number' && Number.isFinite(candidate.level)
+      ? Math.floor(candidate.level)
+      : 1;
+  const level = Math.max(1, Math.min(maxLvl, rawLevel));
   const id =
     typeof candidate.id === 'string' && candidate.id.trim().length > 0
       ? candidate.id
-      : createGearItem(candidate.kind, candidate.tier).id;
+      : createGearItem(candidate.kind, candidate.tier, level).id;
   return {
     id,
     kind: candidate.kind,
     tier: candidate.tier,
+    level,
   };
 }
 
@@ -66,10 +110,10 @@ export function normalizeSaveData(raw: unknown): PlayerSaveData {
   const data = raw as Partial<PlayerSaveData>;
   const rawPassives = (data.passives ?? {}) as Partial<PassiveUpgrades>;
   const passives: PassiveUpgrades = {
-    hp: Math.min(20, clampNonNegInt(rawPassives.hp, 0)),
-    fireRate: Math.min(20, clampNonNegInt(rawPassives.fireRate, 0)),
-    armorPen: Math.min(20, clampNonNegInt(rawPassives.armorPen, 0)),
-    critChance: Math.min(20, clampNonNegInt(rawPassives.critChance, 0)),
+    hp: Math.min(25, clampNonNegInt(rawPassives.hp, 0)),
+    fireRate: Math.min(25, clampNonNegInt(rawPassives.fireRate, 0)),
+    armorPen: Math.min(25, clampNonNegInt(rawPassives.armorPen, 0)),
+    critChance: Math.min(25, clampNonNegInt(rawPassives.critChance, 0)),
   };
 
   const rawEquipped = (data.equipped ?? {}) as Partial<EquippedLoadout>;
@@ -94,6 +138,16 @@ export function normalizeSaveData(raw: unknown): PlayerSaveData {
     }
   }
 
+  const claimedMilestones = Array.isArray(data.claimedMilestones)
+    ? Array.from(
+        new Set(
+          data.claimedMilestones.filter(
+            (id): id is string => typeof id === 'string' && id.trim().length > 0
+          )
+        )
+      )
+    : [];
+
   const operatorLevel = Math.max(1, clampNonNegInt(data.operatorLevel, 1));
   const updatedAt =
     typeof data.updatedAt === 'string' && !Number.isNaN(Date.parse(data.updatedAt))
@@ -101,10 +155,13 @@ export function normalizeSaveData(raw: unknown): PlayerSaveData {
       : new Date().toISOString();
 
   return {
-    version: typeof data.version === 'number' ? data.version : 1,
+    version: typeof data.version === 'number' ? data.version : 2,
     operatorLevel,
     operatorXp: clampNonNegInt(data.operatorXp, 0),
     credits: clampNonNegInt(data.credits, fallback.credits),
+    parts: clampNonNegInt(data.parts, 0),
+    obsidianPity: Math.min(OBSIDIAN_PITY_LIMIT, clampNonNegInt(data.obsidianPity, 0)),
+    claimedMilestones,
     highestWave: clampNonNegInt(data.highestWave, 0),
     totalKills: clampNonNegInt(data.totalKills, 0),
     totalRuns: clampNonNegInt(data.totalRuns, 0),
@@ -160,7 +217,8 @@ function isFreshStarterSave(save: PlayerSaveData): boolean {
     save.operatorXp === 0 &&
     save.totalKills === 0 &&
     save.totalRuns === 0 &&
-    passiveSum === 0
+    passiveSum === 0 &&
+    save.claimedMilestones.length === 0
   );
 }
 
@@ -206,11 +264,41 @@ export function mergeTwoItems(a: GearItem, b: GearItem): GearItem {
     throw new Error(`Cannot merge gear items ${a.kind} T${a.tier} and ${b.kind} T${b.tier}`);
   }
   const nextTier = Math.min(5, a.tier + 1) as GearTier;
-  return createGearItem(a.kind, nextTier);
+  const preservedLevel = Math.max(getGearLevel(a), getGearLevel(b));
+  return createGearItem(a.kind, nextTier, preservedLevel);
+}
+
+export function getSalvageYield(item: GearItem): { credits: number; parts: number } {
+  const lvl = getGearLevel(item);
+  const credits = Math.round(20 * item.tier * item.tier + (lvl - 1) * (12 + item.tier * 4));
+  const parts = Math.round(4 * item.tier * item.tier + (lvl - 1) * (2 + item.tier));
+  return { credits, parts };
 }
 
 export function getSalvageValue(item: GearItem): number {
-  return 20 * item.tier * item.tier;
+  return getSalvageYield(item).credits;
+}
+
+export function upgradeGearItemLevel(
+  item: GearItem,
+  credits: number,
+  parts: number
+): { item: GearItem; credits: number; parts: number } | null {
+  const currentLevel = getGearLevel(item);
+  const maxLevel = getGearMaxLevel(item.tier);
+  if (currentLevel >= maxLevel) return null;
+
+  const cost = getGearUpgradeCost(item);
+  if (credits < cost.credits || parts < cost.parts) return null;
+
+  return {
+    item: {
+      ...item,
+      level: currentLevel + 1,
+    },
+    credits: credits - cost.credits,
+    parts: parts - cost.parts,
+  };
 }
 
 export function canEquipInSlot(item: GearItem, slot: GearCategory): boolean {
@@ -218,28 +306,56 @@ export function canEquipInSlot(item: GearItem, slot: GearCategory): boolean {
 }
 
 export function rollRequisitionCrate(): GearItem {
-  const kind = ALL_GEAR_KINDS[Math.floor(Math.random() * ALL_GEAR_KINDS.length)];
-  const tier: GearTier = Math.random() < 0.18 ? 2 : 1;
-  return createGearItem(kind, tier);
+  const kind = rollWeightedKind(FIELD_CRATE_POOL);
+  const tier: GearTier = Math.random() < 0.14 ? 2 : 1;
+  return createGearItem(kind, tier, 1);
+}
+
+export function rollObsidianCrate(currentPity: number): {
+  item: GearItem;
+  nextPity: number;
+  hitPity: boolean;
+} {
+  const safePity = Math.max(0, Math.floor(currentPity));
+  const kind = rollWeightedKind(OBSIDIAN_CRATE_POOL);
+
+  if (safePity + 1 >= OBSIDIAN_PITY_LIMIT) {
+    return {
+      item: createGearItem(kind, 3, 1),
+      nextPity: 0,
+      hitPity: true,
+    };
+  }
+
+  const isTier3 = Math.random() < 0.24;
+  const tier: GearTier = isTier3 ? 3 : 2;
+  return {
+    item: createGearItem(kind, tier, 1),
+    nextPity: isTier3 ? 0 : safePity + 1,
+    hitPity: false,
+  };
 }
 
 export function addLootToInventory(
   save: PlayerSaveData,
   items: GearItem[]
-): { save: PlayerSaveData; overflowCredits: number } {
+): { save: PlayerSaveData; overflowCredits: number; overflowParts: number } {
   const nextInv = save.inventory.slice(0, INVENTORY_SIZE);
   while (nextInv.length < INVENTORY_SIZE) {
     nextInv.push(null);
   }
 
   let overflowCredits = 0;
+  let overflowParts = 0;
 
   for (const item of items) {
     const emptyIdx = nextInv.findIndex((slot) => slot === null);
     if (emptyIdx !== -1) {
       nextInv[emptyIdx] = item;
     } else {
-      overflowCredits += getSalvageValue(item);
+      const salvaged = getSalvageYield(item);
+      overflowCredits += salvaged.credits;
+      overflowParts += salvaged.parts;
     }
   }
 
@@ -247,10 +363,12 @@ export function addLootToInventory(
     save: {
       ...save,
       credits: save.credits + overflowCredits,
+      parts: save.parts + overflowParts,
       inventory: nextInv,
       updatedAt: new Date().toISOString(),
     },
     overflowCredits,
+    overflowParts,
   };
 }
 
@@ -356,4 +474,62 @@ export function autoMergeAllGear(save: PlayerSaveData): {
     },
     mergedItems,
   };
+}
+
+export function getMilestoneProgress(
+  save: PlayerSaveData,
+  def: OperationMilestoneDef
+): { current: number; target: number; completed: boolean; claimed: boolean } {
+  let rawCurrent = 0;
+  if (def.requirementType === 'wave') {
+    rawCurrent = save.highestWave;
+  } else if (def.requirementType === 'kills') {
+    rawCurrent = save.totalKills;
+  } else if (def.requirementType === 'runs') {
+    rawCurrent = save.totalRuns;
+  }
+
+  const current = Math.min(def.target, Math.max(0, rawCurrent));
+  const completed = rawCurrent >= def.target;
+  const claimed = save.claimedMilestones.includes(def.id);
+
+  return {
+    current,
+    target: def.target,
+    completed,
+    claimed,
+  };
+}
+
+export function countClaimableMilestones(save: PlayerSaveData): number {
+  return OPERATION_MILESTONES.reduce((count, def) => {
+    const progress = getMilestoneProgress(save, def);
+    return count + (progress.completed && !progress.claimed ? 1 : 0);
+  }, 0);
+}
+
+export function claimOperationMilestone(
+  save: PlayerSaveData,
+  milestoneId: string
+): PlayerSaveData {
+  const def = OPERATION_MILESTONES.find((m) => m.id === milestoneId);
+  if (!def) return save;
+
+  const progress = getMilestoneProgress(save, def);
+  if (!progress.completed || progress.claimed) return save;
+
+  let nextSave: PlayerSaveData = {
+    ...save,
+    credits: save.credits + def.rewardCredits,
+    parts: save.parts + def.rewardParts,
+    claimedMilestones: [...save.claimedMilestones, def.id],
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (def.rewardGear) {
+    const rewardItem = createGearItem(def.rewardGear.kind, def.rewardGear.tier, 1);
+    nextSave = addLootToInventory(nextSave, [rewardItem]).save;
+  }
+
+  return nextSave;
 }

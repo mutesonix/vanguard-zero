@@ -20,6 +20,12 @@ export interface CombatCanvasProps {
   paused: boolean;
   activePerks: ActiveRunPerkState;
   pendingPerkToApply: PerkId | null;
+  bonusAction?: {
+    seq: number;
+    type: 'heal' | 'bargain';
+    ratio: number;
+    perkId?: PerkId;
+  } | null;
   onPerkApplied: () => void;
   onLevelUp: (choices: FieldPerkDefinition[]) => void;
   onWaveClear: (summary: WaveClearSummary) => void;
@@ -48,9 +54,10 @@ function createInitialSnapshot(
     enemiesTotal: 1,
     runLevel: 1,
     runXp: 0,
-    runXpToNext: 55,
+    runXpToNext: 70,
     kills: 0,
     creditsEarned: 0,
+    partsEarned: 0,
     cratesCollected: 0,
     bossName: null,
     bossHp: 0,
@@ -67,6 +74,7 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
   paused,
   activePerks,
   pendingPerkToApply,
+  bonusAction,
   onPerkApplied,
   onLevelUp,
   onWaveClear,
@@ -101,6 +109,7 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
   onPerkAppliedRef.current = onPerkApplied;
 
   const lastWaveTriggerRef = useRef(waveTrigger);
+  const lastBonusActionSeqRef = useRef(0);
 
   // Pointer joystick state
   const pointerStateRef = useRef<{
@@ -234,6 +243,19 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
     engineRef.current?.applyPerk(pendingPerkToApply);
     onPerkAppliedRef.current();
   }, [pendingPerkToApply]);
+
+  // Apply post-wave roulette heal or risk bargain contract
+  useEffect(() => {
+    if (!bonusAction || bonusAction.seq === lastBonusActionSeqRef.current) return;
+    lastBonusActionSeqRef.current = bonusAction.seq;
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (bonusAction.type === 'heal') {
+      engine.applyBonusHeal(bonusAction.ratio);
+    } else if (bonusAction.type === 'bargain' && bonusAction.perkId) {
+      engine.applyRiskBargain(bonusAction.ratio, bonusAction.perkId);
+    }
+  }, [bonusAction]);
 
   // WASD / Arrow keyboard controls for desktop testing
   useEffect(() => {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { GEAR_META, TIER_STYLES } from '../data/gameData';
+import { GEAR_META, TIER_STYLES, getGearLevel } from '../data/gameData';
 import type { GearItem, GearKind } from '../types/game';
 
 export interface GearTileProps {
@@ -24,6 +24,65 @@ function GearSilhouette({
   const sizeClass = compact ? 'w-9 h-6' : 'w-12 h-8';
 
   switch (kind) {
+    case 'pistol':
+      return (
+        <svg
+          viewBox="0 0 64 40"
+          className={`${sizeClass} drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]`}
+          fill="none"
+          aria-hidden="true"
+        >
+          {/* Rear & Front Iron Sights */}
+          <rect x="17" y="9.2" width="3" height="2" fill={color} />
+          <rect x="46.5" y="9.2" width="2.2" height="2" fill={color} />
+          {/* Top Slide */}
+          <path
+            d="M15 11H49L50.5 13V17.5H16.5L15 15V11Z"
+            stroke={color}
+            strokeWidth="1.6"
+            fill={color}
+            fillOpacity="0.24"
+          />
+          {/* Exposed Barrel Tip */}
+          <rect x="50.5" y="12.5" width="3.2" height="3.2" fill={color} />
+          {/* Slide Serrations & Ejection Port */}
+          <line x1="20" y1="12.5" x2="20" y2="16" stroke={color} strokeWidth="1" strokeOpacity="0.7" />
+          <line x1="22.5" y1="12.5" x2="22.5" y2="16" stroke={color} strokeWidth="1" strokeOpacity="0.7" />
+          <rect
+            x="29"
+            y="12.4"
+            width="7.5"
+            height="2.4"
+            stroke={color}
+            strokeWidth="1"
+            fill={color}
+            fillOpacity="0.16"
+          />
+          {/* Lower Frame & Tactical Rail */}
+          <path
+            d="M17 17.5H46.5L45 20.2H34.5"
+            stroke={color}
+            strokeWidth="1.45"
+          />
+          {/* Trigger Guard & Trigger */}
+          <path
+            d="M25.5 18.5V23.8C25.5 24.4 26 24.8 26.6 24.8H33.2L34.8 19.8"
+            stroke={color}
+            strokeWidth="1.45"
+          />
+          <path d="M29.8 18.5C29.6 20.6 28.8 22.1 27.9 23.1" stroke={color} strokeWidth="1.3" />
+          {/* Angled Grip & Magazine Baseplate */}
+          <path
+            d="M16.5 17.5H25L22.2 31.8L13.5 31L16.5 17.5Z"
+            stroke={color}
+            strokeWidth="1.6"
+            fill={color}
+            fillOpacity="0.2"
+          />
+          <line x1="12.8" y1="32.4" x2="22.8" y2="33.2" stroke={color} strokeWidth="1.8" />
+        </svg>
+      );
+
     case 'rifle':
       return (
         <svg
@@ -375,6 +434,8 @@ export const GearTile: React.FC<GearTileProps> = ({
 }) => {
   const meta = GEAR_META[item.kind];
   const style = TIER_STYLES[item.tier];
+  const level = getGearLevel(item);
+  const showLevelTag = (!compact || level > 1) && !mergeHighlight;
 
   return (
     <div
@@ -431,6 +492,20 @@ export const GearTile: React.FC<GearTileProps> = ({
       <div className="relative z-10 flex-1 flex items-center justify-center my-0.5">
         <GearSilhouette kind={item.kind} color="#eef2ec" compact={compact} />
       </div>
+
+      {/* Subtle Bottom-Right LV.X Micro-Tag */}
+      {showLevelTag && (
+        <span
+          className={[
+            'pointer-events-none absolute right-1 z-10 font-mono-tac font-bold tracking-tight leading-none rounded-[1px] bg-black/55 border border-white/10 text-[#c9df42]',
+            compact
+              ? 'bottom-[17px] text-[6.5px] px-[3px] py-[1px]'
+              : 'bottom-[20px] text-[7.5px] px-1 py-[1.5px]',
+          ].join(' ')}
+        >
+          LV.{level}
+        </span>
+      )}
 
       {/* Bottom Short Name + 5 Micro Tier Pips */}
       <div className="relative z-10 flex flex-col items-center gap-[3px]">

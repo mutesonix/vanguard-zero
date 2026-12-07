@@ -27,6 +27,7 @@ import type {
   CombatRenderState,
   RenderDecalState,
   RenderDroneState,
+  RenderEmpPulse,
   RenderEnemyState,
   RenderHazardState,
   RenderMortarState,
@@ -50,6 +51,7 @@ const MAX_SPARKS = 220;
 const MAX_ICHOR_DROPLETS = 180;
 const MAX_SMOKE_PUFFS = 120;
 const MAX_SMOKE_TRAILS = 36;
+const MAX_EMP_PULSES = 8;
 const DUST_COUNT = 140;
 
 type TracerKind = RenderTracerStreak['kind'];
@@ -62,6 +64,13 @@ interface TracerPoolSlot {
 interface SmokeTrailSlot {
   mesh: THREE.Mesh;
   material: THREE.MeshBasicMaterial;
+}
+
+interface EmpPulseSlot {
+  outerMesh: THREE.Mesh;
+  outerMat: THREE.MeshBasicMaterial;
+  innerMesh: THREE.Mesh;
+  innerMat: THREE.MeshBasicMaterial;
 }
 
 interface DroneVisual {
@@ -248,6 +257,8 @@ export class ThreeCombatRenderer {
   private unitPlaneXZ: THREE.PlaneGeometry;
   private unitCircleXZ: THREE.CircleGeometry;
   private unitRingXZ: THREE.RingGeometry;
+  private empOuterRingGeom: THREE.RingGeometry;
+  private empInnerRingGeom: THREE.RingGeometry;
   private mortarProjGeom: THREE.SphereGeometry;
   private tracerGeom: THREE.BufferGeometry;
   private smokeTrailGeom: THREE.PlaneGeometry;
@@ -255,6 +266,7 @@ export class ThreeCombatRenderer {
   // Tracer pools keyed by kind (each slot uses createTracerMaterial with kind's palette)
   private tracerPools: Record<TracerKind, TracerPoolSlot[]>;
   private smokeTrailPool: SmokeTrailSlot[] = [];
+  private empPulsePool: EmpPulseSlot[] = [];
 
   // Instanced VFX meshes
   private shellInstanced: THREE.InstancedMesh;
@@ -332,6 +344,12 @@ export class ThreeCombatRenderer {
 
     this.unitRingXZ = new THREE.RingGeometry(0.92, 1.0, 28);
     this.unitRingXZ.rotateX(-Math.PI * 0.5);
+
+    this.empOuterRingGeom = new THREE.RingGeometry(0.84, 1.0, 48);
+    this.empOuterRingGeom.rotateX(-Math.PI * 0.5);
+
+    this.empInnerRingGeom = new THREE.RingGeometry(0.62, 0.86, 48);
+    this.empInnerRingGeom.rotateX(-Math.PI * 0.5);
 
     this.mortarProjGeom = new THREE.SphereGeometry(0.44, 10, 10);
     this.tracerGeom = createCrossedTracerGeometry();
@@ -500,6 +518,43 @@ export class ThreeCombatRenderer {
       mesh.renderOrder = 2;
       this.scene.add(mesh);
       this.smokeTrailPool.push({ mesh, material: mat });
+    }
+
+    // Pre-allocated 360° Tactical EMP Shockwave aura ring pool (Y = 0.22)
+    for (let i = 0; i < MAX_EMP_PULSES; i++) {
+      const outerMat = new THREE.MeshBasicMaterial({
+        color: 0x6ee7ff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      const outerMesh = new THREE.Mesh(this.empOuterRingGeom, outerMat);
+      outerMesh.position.y = 0.22;
+      outerMesh.visible = false;
+      outerMesh.frustumCulled = false;
+      outerMesh.renderOrder = 4;
+      this.scene.add(outerMesh);
+
+      const innerMat = new THREE.MeshBasicMaterial({
+        color: 0xc9df42,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      const innerMesh = new THREE.Mesh(this.empInnerRingGeom, innerMat);
+      innerMesh.position.y = 0.215;
+      innerMesh.visible = false;
+      innerMesh.frustumCulled = false;
+      innerMesh.renderOrder = 4;
+      this.scene.add(innerMesh);
+
+      this.empPulsePool.push({ outerMesh, outerMat, innerMesh, innerMat });
     }
 
     // 11. Instanced VFX Meshes (Shells, Sparks, Wet Ichor, Smoke Puffs)
@@ -913,9 +968,10 @@ export class ThreeCombatRenderer {
     this.syncMortars(state.mortars, state.arenaW, state.arenaH, state.runTime);
     this.syncHazards(state.hazards, state.arenaW, state.arenaH, state.runTime);
 
-    // 5. Sync High-Speed Ballistics & Instanced Particle Systems
+    // 5. Sync High-Speed Ballistics, EMP Shockwaves & Instanced Particle Systems
     this.syncTracers(state.tracers, state.arenaW, state.arenaH);
     this.syncSmokeTrails(state.smokeTrails, state.arenaW, state.arenaH);
+    this.syncEmpPulses(state.empPulses, state.arenaW, state.arenaH);
     this.syncShells(state.shells, state.arenaW, state.arenaH);
     this.syncSparks(state.sparks, state.arenaW, state.arenaH);
 
@@ -970,8 +1026,9 @@ export class ThreeCombatRenderer {
 
     // Compute world muzzle position aligned with engine tracers
     const hasMuzzle = player.muzzleX !== 0 || player.muzzleY !== 0;
-    const mx = hasMuzzle ? this.toWorldX(player.muzzleX, state.arenaW) : px + dirX * 1.45;
-    const mz = hasMuzzle ? this.toWorldZ(player.muzzleY, state.arenaH) : pz + dirZ * 1.45;
+    const muzzleReach = player.weaponKind === 'pistol' ? 0.95 : 1.45;
+    const mx = hasMuzzle ? this.toWorldX(player.muzzleX, state.arenaW) : px + dirX * muzzleReach;
+    const mz = hasMuzzle ? this.toWorldZ(player.muzzleY, state.arenaH) : pz + dirZ * muzzleReach;
     const my = clamp(this.operatorRig.muzzleLocalPos?.y ?? 1.15, 0.9, 1.5);
 
     // Weapon-mounted Tactical Flashlight (SpotLight + Volumetric Cone)
@@ -1002,8 +1059,13 @@ export class ThreeCombatRenderer {
       this.muzzleFlashMesh.visible = true;
       this.muzzleFlashMesh.position.set(mx, my, mz);
       this.muzzleFlashMesh.lookAt(mx + dirX * 4, my, mz + dirZ * 4);
-      const flashLen = (isRail ? 2.2 : player.weaponKind === 'shotgun' ? 1.8 : 1.35) * (0.65 + ratio * 0.55);
-      const flashWid = (isRail ? 0.95 : player.weaponKind === 'shotgun' ? 1.05 : 0.72) * (0.65 + ratio * 0.45);
+      const isPistol = player.weaponKind === 'pistol';
+      const flashLen =
+        (isRail ? 2.2 : player.weaponKind === 'shotgun' ? 1.8 : isPistol ? 0.92 : 1.35) *
+        (0.65 + ratio * 0.55);
+      const flashWid =
+        (isRail ? 0.95 : player.weaponKind === 'shotgun' ? 1.05 : isPistol ? 0.52 : 0.72) *
+        (0.65 + ratio * 0.45);
       this.muzzleFlashMesh.scale.set(flashWid, flashWid, flashLen);
     } else {
       this.muzzleLight.intensity = 0;
@@ -1551,6 +1613,47 @@ export class ThreeCombatRenderer {
     }
   }
 
+  private syncEmpPulses(
+    pulses: RenderEmpPulse[] | undefined,
+    arenaW: number,
+    arenaH: number
+  ): void {
+    let used = 0;
+
+    if (pulses && pulses.length > 0) {
+      const count = Math.min(pulses.length, MAX_EMP_PULSES);
+      for (let i = 0; i < count; i++) {
+        const pulse = pulses[i];
+        const life = clamp(pulse.lifeRatio, 0, 1);
+        if (life <= 0.001) continue;
+
+        const slot = this.empPulsePool[used++];
+        const wx = this.toWorldX(pulse.x, arenaW);
+        const wz = this.toWorldZ(pulse.y, arenaH);
+        const worldR = Math.max(0.25, pulse.radius * SCALE);
+
+        // Crisp leading cyan-electric shockwave edge (#6ee7ff)
+        slot.outerMesh.visible = true;
+        slot.outerMesh.position.set(wx, 0.22, wz);
+        slot.outerMesh.scale.set(worldR, 1, worldR);
+        slot.outerMat.opacity = clamp(Math.pow(life, 0.72) * 0.9, 0, 0.95);
+
+        // Trailing chartreuse-lime harmonic EMP corona (#c9df42)
+        const innerR = worldR * 0.94;
+        slot.innerMesh.visible = true;
+        slot.innerMesh.position.set(wx, 0.215, wz);
+        slot.innerMesh.scale.set(innerR, 1, innerR);
+        slot.innerMat.opacity = clamp(Math.pow(life, 1.15) * 0.44, 0, 0.55);
+      }
+    }
+
+    for (let i = used; i < MAX_EMP_PULSES; i++) {
+      const slot = this.empPulsePool[i];
+      slot.outerMesh.visible = false;
+      slot.innerMesh.visible = false;
+    }
+  }
+
   private syncShells(
     shells: RenderShellState[],
     arenaW: number,
@@ -1974,6 +2077,13 @@ export class ThreeCombatRenderer {
       this.scene.remove(slot.mesh);
       slot.material.dispose();
     }
+    for (const slot of this.empPulsePool) {
+      this.scene.remove(slot.outerMesh);
+      this.scene.remove(slot.innerMesh);
+      slot.outerMat.dispose();
+      slot.innerMat.dispose();
+    }
+    this.empPulsePool.length = 0;
 
     // Dispose remaining scene objects
     disposeObject3D(this.scene);
@@ -1982,6 +2092,8 @@ export class ThreeCombatRenderer {
     this.unitPlaneXZ.dispose();
     this.unitCircleXZ.dispose();
     this.unitRingXZ.dispose();
+    this.empOuterRingGeom.dispose();
+    this.empInnerRingGeom.dispose();
     this.mortarProjGeom.dispose();
     this.tracerGeom.dispose();
     this.smokeTrailGeom.dispose();

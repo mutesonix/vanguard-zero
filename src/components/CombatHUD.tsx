@@ -85,18 +85,20 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
               </span>
             </div>
 
-            <div className="font-mono-tac mt-1 flex items-center gap-2.5 text-[9.5px] text-white/55 leading-none">
-              <span className="flex items-center gap-1" title="Hostiles remaining">
-                <Crosshair className="h-2.5 w-2.5 text-[#c9df42]" />
+            <div className="font-mono-tac mt-1 flex items-center gap-2 text-[9.5px] text-white/55 leading-none whitespace-nowrap">
+              <span className="flex items-center gap-0.5" title="Hostiles remaining">
+                <Crosshair className="h-2.5 w-2.5 text-[#c9df42] shrink-0" />
                 <span className="text-white font-semibold">{snapshot.enemiesRemaining}</span>
                 <span>/{snapshot.enemiesTotal}</span>
               </span>
-              <span className="flex items-center gap-1" title="Confirmed kills">
-                <Skull className="h-2.5 w-2.5 text-white/55" />
+              <span className="flex items-center gap-0.5" title="Confirmed kills">
+                <Skull className="h-2.5 w-2.5 text-white/55 shrink-0" />
                 <span className="text-white/90 font-semibold">{snapshot.kills}</span>
               </span>
-              <span className="text-[#e3cc2e] font-semibold">
-                CR {snapshot.creditsEarned}
+              <span className="flex items-center gap-1" title="Credits & Tech Parts earned">
+                <span className="text-[#e3cc2e] font-semibold">CR {snapshot.creditsEarned}</span>
+                <span className="text-white/30">·</span>
+                <span className="text-[#89c4da] font-semibold">PT {snapshot.partsEarned}</span>
               </span>
             </div>
           </div>

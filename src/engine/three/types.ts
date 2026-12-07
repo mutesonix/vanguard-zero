@@ -1,6 +1,6 @@
 import type { GearTier } from '../../types/game';
 
-export type RenderWeaponKind = 'rifle' | 'shotgun' | 'railgun';
+export type RenderWeaponKind = 'pistol' | 'rifle' | 'shotgun' | 'railgun';
 export type RenderObstacleKind = 'sandbag' | 'barrier' | 'crater';
 export type RenderEnemyKind = 'swarmer' | 'spitter' | 'charger' | 'boss';
 
@@ -176,6 +176,14 @@ export interface RenderJoystickState {
   currY: number;
 }
 
+export interface RenderEmpPulse {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  lifeRatio: number;
+}
+
 export interface CombatRenderState {
   arenaW: number;
   arenaH: number;
@@ -198,5 +206,6 @@ export interface CombatRenderState {
   drones: RenderDroneState[];
   floatingTexts: RenderFloatingText[];
   dynamicLights: RenderDynamicLight[];
+  empPulses?: RenderEmpPulse[];
   joystick: RenderJoystickState;
 }

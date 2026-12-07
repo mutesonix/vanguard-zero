@@ -22,12 +22,16 @@ import type {
   FieldPerkDefinition,
   PerkId,
   PlayerSaveData,
+  RiskBargainOffer,
+  RouletteRewardOption,
   RunOverSummary,
   WaveClearSummary,
 } from './types/game';
+import { createDefaultSaveData } from './data/gameData';
 import {
   addLootToInventory,
   applyOperatorXp,
+  clearLocalSave,
   loadLocalSave,
   mergeRemoteAndLocalSave,
   saveLocalSave,
@@ -55,6 +59,12 @@ export default function App() {
   const [waveSummary, setWaveSummary] = useState<WaveClearSummary | null>(null);
   const [betweenWaveArmoryOpen, setBetweenWaveArmoryOpen] = useState(false);
   const [runOverSummary, setRunOverSummary] = useState<RunOverSummary | null>(null);
+  const [bonusAction, setBonusAction] = useState<{
+    seq: number;
+    type: 'heal' | 'bargain';
+    ratio: number;
+    perkId?: PerkId;
+  } | null>(null);
 
   const saveRef = useRef(saveData);
   saveRef.current = saveData;
@@ -63,7 +73,8 @@ export default function App() {
   userRef.current = user;
 
   const syncTimerRef = useRef<number | null>(null);
-  const bankedInRunRef = useRef({ kills: 0, credits: 0, xp: 0 });
+  const bankedInRunRef = useRef({ kills: 0, credits: 0, parts: 0, xp: 0 });
+  const bonusSeqRef = useRef(0);
   const runHighestBeforeRef = useRef(saveData.highestWave);
 
   // Sync audio preference into procedural sound engine
@@ -236,6 +247,10 @@ export default function App() {
   const handleLogout = useCallback(async () => {
     soundEngine.playUiClick();
     await apiLogout();
+    clearLocalSave();
+    const fresh = createDefaultSaveData();
+    saveLocalSave(fresh);
+    setSaveData(fresh);
     setUser(null);
     setSyncStatus('offline');
     setScreen('auth');
@@ -250,11 +265,12 @@ export default function App() {
   const startFreshCombatRun = useCallback(() => {
     soundEngine.unlock();
     soundEngine.playUiClick();
-    bankedInRunRef.current = { kills: 0, credits: 0, xp: 0 };
+    bankedInRunRef.current = { kills: 0, credits: 0, parts: 0, xp: 0 };
     runHighestBeforeRef.current = saveRef.current.highestWave;
     setRunLevel(1);
     setActivePerks({ stacks: {} });
     setPendingPerkToApply(null);
+    setBonusAction(null);
     setPerkChoices(null);
     setWaveSummary(null);
     setBetweenWaveArmoryOpen(false);
@@ -289,6 +305,7 @@ export default function App() {
     (summary: WaveClearSummary) => {
       bankedInRunRef.current.kills += summary.killsInWave;
       bankedInRunRef.current.credits += summary.creditsReward;
+      bankedInRunRef.current.parts += summary.partsReward;
       bankedInRunRef.current.xp += summary.operatorXpReward;
 
       commitSave((prev) => {
@@ -296,6 +313,7 @@ export default function App() {
         const withStats: PlayerSaveData = {
           ...withLoot.save,
           credits: withLoot.save.credits + summary.creditsReward + withLoot.overflowCredits,
+          parts: withLoot.save.parts + summary.partsReward + withLoot.overflowParts,
           totalKills: withLoot.save.totalKills + summary.killsInWave,
           highestWave: Math.max(withLoot.save.highestWave, summary.wave),
         };
@@ -308,6 +326,65 @@ export default function App() {
     [commitSave, refreshLeaderboard]
   );
 
+  const handleClaimRoulette = useCallback(
+    (option: RouletteRewardOption) => {
+      if (option.kind === 'credits_small' || option.kind === 'credits_jackpot') {
+        const amt = option.amount ?? 0;
+        if (amt > 0) {
+          commitSave((prev) => ({ ...prev, credits: prev.credits + amt }), true);
+        }
+      } else if (option.kind === 'parts_cache') {
+        const amt = option.amount ?? 0;
+        if (amt > 0) {
+          commitSave((prev) => ({ ...prev, parts: prev.parts + amt }), true);
+        }
+      } else if (option.kind === 'gear_drop' || option.kind === 'rare_gear_drop') {
+        if (option.gear) {
+          const drop = option.gear;
+          commitSave((prev) => {
+            const withLoot = addLootToInventory(prev, [drop]);
+            return {
+              ...withLoot.save,
+              credits: withLoot.save.credits + withLoot.overflowCredits,
+              parts: withLoot.save.parts + withLoot.overflowParts,
+            };
+          }, true);
+        }
+      } else if (option.kind === 'combat_heal') {
+        bonusSeqRef.current += 1;
+        setBonusAction({ seq: bonusSeqRef.current, type: 'heal', ratio: 0.35 });
+      } else if (option.kind === 'free_perk' && option.perkId) {
+        const perkId = option.perkId;
+        setActivePerks((prev) => ({
+          stacks: {
+            ...prev.stacks,
+            [perkId]: (prev.stacks[perkId] ?? 0) + 1,
+          },
+        }));
+        setPendingPerkToApply(perkId);
+      }
+    },
+    [commitSave]
+  );
+
+  const handleAcceptBargain = useCallback((offer: RiskBargainOffer) => {
+    soundEngine.playJackpotChime();
+    const perkId = offer.rewardPerkId;
+    setActivePerks((prev) => ({
+      stacks: {
+        ...prev.stacks,
+        [perkId]: (prev.stacks[perkId] ?? 0) + 1,
+      },
+    }));
+    bonusSeqRef.current += 1;
+    setBonusAction({
+      seq: bonusSeqRef.current,
+      type: 'bargain',
+      ratio: offer.hpCostRatio,
+      perkId,
+    });
+  }, []);
+
   const handleDeployNextWave = useCallback(() => {
     soundEngine.playUiClick();
     setBetweenWaveArmoryOpen(false);
@@ -319,10 +396,12 @@ export default function App() {
     (summary: RunOverSummary) => {
       const deltaKills = Math.max(0, summary.totalKills - bankedInRunRef.current.kills);
       const deltaCredits = Math.max(0, summary.creditsEarned - bankedInRunRef.current.credits);
+      const deltaParts = Math.max(0, summary.partsEarned - bankedInRunRef.current.parts);
       const deltaXp = Math.max(0, summary.operatorXpEarned - bankedInRunRef.current.xp);
 
       bankedInRunRef.current.kills += deltaKills;
       bankedInRunRef.current.credits += deltaCredits;
+      bankedInRunRef.current.parts += deltaParts;
       bankedInRunRef.current.xp += deltaXp;
 
       const isNewRecord = summary.waveReached > runHighestBeforeRef.current;
@@ -331,6 +410,7 @@ export default function App() {
         const updated: PlayerSaveData = {
           ...prev,
           credits: prev.credits + deltaCredits,
+          parts: prev.parts + deltaParts,
           totalKills: prev.totalKills + deltaKills,
           totalRuns: prev.totalRuns + 1,
           highestWave: Math.max(prev.highestWave, summary.waveReached),
@@ -406,6 +486,7 @@ export default function App() {
               paused={combatPaused}
               activePerks={activePerks}
               pendingPerkToApply={pendingPerkToApply}
+              bonusAction={bonusAction}
               onPerkApplied={handlePerkApplied}
               onLevelUp={handleLevelUp}
               onWaveClear={handleWaveClear}
@@ -431,6 +512,8 @@ export default function App() {
                   setBetweenWaveArmoryOpen(true);
                 }}
                 onNextWave={handleDeployNextWave}
+                onClaimRoulette={handleClaimRoulette}
+                onAcceptBargain={handleAcceptBargain}
               />
             )}
 

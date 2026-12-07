@@ -127,6 +127,47 @@ export class SoundEngine {
     src.start(startTime, offset, duration + 0.02);
   }
 
+  public playPistolShot(): void {
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx || !this.masterGain) return;
+      const now = ctx.currentTime;
+      const jitter = 0.95 + Math.random() * 0.1;
+
+      // Sharp, snappy 9mm crack (lighter/higher pitch than carbine)
+      this.playNoiseBurst(ctx, now, 0.058, 'bandpass', 2750 * jitter, 980, 1.1, 0.34);
+      this.playNoiseBurst(ctx, now, 0.024, 'highpass', 3900 * jitter, 1900, 0.9, 0.22);
+
+      // Compact chamber snap + metallic slide click
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(290 * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(78, now + 0.048);
+      g.gain.setValueAtTime(0.28, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.052);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.056);
+
+      // Crisp metallic slide snap
+      const slide = ctx.createOscillator();
+      const sg = ctx.createGain();
+      slide.type = 'square';
+      slide.frequency.setValueAtTime(2150 * jitter, now + 0.018);
+      slide.frequency.exponentialRampToValueAtTime(1180, now + 0.045);
+      sg.gain.setValueAtTime(0.06, now + 0.018);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
+      slide.connect(sg);
+      sg.connect(this.masterGain);
+      slide.start(now + 0.018);
+      slide.stop(now + 0.05);
+    } catch {
+      // silent
+    }
+  }
+
   public playRifleShot(): void {
     try {
       const ctx = this.ensureContext();
@@ -525,6 +566,110 @@ export class SoundEngine {
       g.connect(this.masterGain);
       osc.start(now + 0.02);
       osc.stop(now + 0.09);
+    } catch {
+      // silent
+    }
+  }
+
+  public playEmpPulse(): void {
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx || !this.masterGain) return;
+      const now = ctx.currentTime;
+
+      // Deep tactical electromagnetic bass thump
+      const sub = ctx.createOscillator();
+      const sg = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(135, now);
+      sub.frequency.exponentialRampToValueAtTime(28, now + 0.26);
+      sg.gain.setValueAtTime(0.52, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      sub.connect(sg);
+      sg.connect(this.masterGain);
+      sub.start(now);
+      sub.stop(now + 0.29);
+
+      // Brief electric hum sweep
+      const hum = ctx.createOscillator();
+      const bp = ctx.createBiquadFilter();
+      const hg = ctx.createGain();
+      hum.type = 'sawtooth';
+      hum.frequency.setValueAtTime(760, now);
+      hum.frequency.exponentialRampToValueAtTime(160, now + 0.22);
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(3.2, now);
+      bp.frequency.setValueAtTime(1400, now);
+      bp.frequency.exponentialRampToValueAtTime(340, now + 0.22);
+      hg.gain.setValueAtTime(0.2, now);
+      hg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      hum.connect(bp);
+      bp.connect(hg);
+      hg.connect(this.masterGain);
+      hum.start(now);
+      hum.stop(now + 0.25);
+
+      // Static discharge crackle
+      this.playNoiseBurst(ctx, now, 0.14, 'highpass', 3200, 1200, 1.3, 0.18);
+    } catch {
+      // silent
+    }
+  }
+
+  public playRouletteTick(): void {
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx || !this.masterGain) return;
+      const now = ctx.currentTime;
+      const jitter = 0.97 + Math.random() * 0.06;
+
+      // Crisp mechanical tactical detent click
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1920 * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(740, now + 0.018);
+      g.gain.setValueAtTime(0.13, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.025);
+
+      this.playNoiseBurst(ctx, now, 0.014, 'bandpass', 3400, 2200, 3.0, 0.09);
+    } catch {
+      // silent
+    }
+  }
+
+  public playJackpotChime(): void {
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx || !this.masterGain) return;
+      const now = ctx.currentTime;
+
+      // Gritty military high-priority confirmation double-chime + latch snap
+      this.playNoiseBurst(ctx, now, 0.032, 'bandpass', 2600, 1600, 2.5, 0.14);
+
+      const notes = [
+        { freq: 784, delay: 0.0, dur: 0.11, gain: 0.17 },
+        { freq: 1175, delay: 0.095, dur: 0.18, gain: 0.2 },
+        { freq: 1568, delay: 0.165, dur: 0.22, gain: 0.14 },
+      ];
+      for (const n of notes) {
+        const t = now + n.delay;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(n.freq, t);
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(n.gain, t + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.001, t + n.dur);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + n.dur + 0.01);
+      }
     } catch {
       // silent
     }
