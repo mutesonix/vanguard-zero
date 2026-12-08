@@ -2578,10 +2578,12 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
     }
   }, []);
 
+  const posClass = /\b(absolute|fixed|sticky)\b/.test(className) ? '' : 'relative';
+
   if (webglFailed) {
     return (
       <div
-        className={`relative w-full h-full overflow-hidden pointer-events-none select-none ${className}`}
+        className={`${posClass} w-full h-full overflow-hidden pointer-events-none select-none ${className}`}
         style={{
           background:
             mode === 'auth'
@@ -2603,7 +2605,7 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
 
   return (
     <div
-      className={`relative w-full h-full overflow-hidden pointer-events-none select-none bg-[#0c0f0e] ${className}`}
+      className={`${posClass} w-full h-full overflow-hidden pointer-events-none select-none bg-[#0c0f0e] ${className}`}
       aria-hidden="true"
     >
       <div ref={containerRef} className="w-full h-full" />

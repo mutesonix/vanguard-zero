@@ -309,7 +309,9 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
   return (
     <div className="w-full max-w-[480px] h-full mx-auto relative overflow-hidden bg-[#080b0a]">
       {/* Full-bleed live 3D outpost & operator silhouette backdrop */}
-      <LobbyBackdrop3D mode="auth" className="pointer-events-none absolute inset-0 w-full h-full" />
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        <LobbyBackdrop3D mode="auth" className="w-full h-full" />
+      </div>
       {/* Moody dark gradient scrim */}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#070a09]/50 via-[#080c0b]/60 to-[#060807]/90" />
       {/* Upper-left radial olive glow */}
