@@ -1293,7 +1293,7 @@ export class CombatEngine {
 
     let radius = 11;
     let maxHp = Math.round(26 * hpScale);
-    let speed = 78 + Math.min(34, w * 2.5);
+    let speed = 56 + Math.min(26, (w - 1) * 2.4);
     let damage = Math.round(11 * dmgScale);
     let xpValue = 13;
     let creditValue = 6;
@@ -1301,7 +1301,7 @@ export class CombatEngine {
     if (kind === 'spitter') {
       radius = 14.5;
       maxHp = Math.round(50 * hpScale);
-      speed = 56 + Math.min(18, w * 1.4);
+      speed = 44 + Math.min(16, (w - 1) * 1.3);
       damage = Math.round(15 * dmgScale);
       xpValue = 20;
       creditValue = 9;
@@ -1317,7 +1317,7 @@ export class CombatEngine {
     } else if (kind === 'charger') {
       radius = 18;
       maxHp = Math.round(135 * hpScale);
-      speed = 54 + Math.min(18, w * 1.3);
+      speed = 42 + Math.min(16, (w - 1) * 1.2);
       damage = Math.round(24 * dmgScale);
       xpValue = 28;
       creditValue = 14;
@@ -1333,7 +1333,7 @@ export class CombatEngine {
     } else if (kind === 'boss') {
       radius = 34;
       maxHp = Math.round(680 * hpScale);
-      speed = 48 + Math.min(14, w * 0.85);
+      speed = 38 + Math.min(12, (w - 1) * 0.8);
       damage = Math.round(28 * dmgScale);
       xpValue = 100;
       creditValue = 75;
