@@ -58,6 +58,8 @@ export default function App() {
   const [perkChoices, setPerkChoices] = useState<FieldPerkDefinition[] | null>(null);
   const [waveSummary, setWaveSummary] = useState<WaveClearSummary | null>(null);
   const [betweenWaveArmoryOpen, setBetweenWaveArmoryOpen] = useState(false);
+  const [waveRouletteClaimed, setWaveRouletteClaimed] = useState<RouletteRewardOption | null>(null);
+  const [waveBargainStatus, setWaveBargainStatus] = useState<'pending' | 'accepted' | 'declined'>('pending');
   const [runOverSummary, setRunOverSummary] = useState<RunOverSummary | null>(null);
   const [bonusAction, setBonusAction] = useState<{
     seq: number;
@@ -273,6 +275,8 @@ export default function App() {
     setBonusAction(null);
     setPerkChoices(null);
     setWaveSummary(null);
+    setWaveRouletteClaimed(null);
+    setWaveBargainStatus('pending');
     setBetweenWaveArmoryOpen(false);
     setRunOverSummary(null);
     setWaveTrigger(0);
@@ -320,6 +324,8 @@ export default function App() {
         return applyOperatorXp(withStats, summary.operatorXpReward);
       }, true);
 
+      setWaveRouletteClaimed(null);
+      setWaveBargainStatus('pending');
       setWaveSummary(summary);
       void refreshLeaderboard();
     },
@@ -328,6 +334,8 @@ export default function App() {
 
   const handleClaimRoulette = useCallback(
     (option: RouletteRewardOption) => {
+      if (waveRouletteClaimed) return;
+      setWaveRouletteClaimed(option);
       if (option.kind === 'credits_small' || option.kind === 'credits_jackpot') {
         const amt = option.amount ?? 0;
         if (amt > 0) {
@@ -364,25 +372,34 @@ export default function App() {
         setPendingPerkToApply(perkId);
       }
     },
-    [commitSave]
+    [commitSave, waveRouletteClaimed]
   );
 
-  const handleAcceptBargain = useCallback((offer: RiskBargainOffer) => {
-    soundEngine.playJackpotChime();
-    const perkId = offer.rewardPerkId;
-    setActivePerks((prev) => ({
-      stacks: {
-        ...prev.stacks,
-        [perkId]: (prev.stacks[perkId] ?? 0) + 1,
-      },
-    }));
-    bonusSeqRef.current += 1;
-    setBonusAction({
-      seq: bonusSeqRef.current,
-      type: 'bargain',
-      ratio: offer.hpCostRatio,
-      perkId,
-    });
+  const handleAcceptBargain = useCallback(
+    (offer: RiskBargainOffer) => {
+      if (waveBargainStatus !== 'pending') return;
+      setWaveBargainStatus('accepted');
+      soundEngine.playJackpotChime();
+      const perkId = offer.rewardPerkId;
+      setActivePerks((prev) => ({
+        stacks: {
+          ...prev.stacks,
+          [perkId]: (prev.stacks[perkId] ?? 0) + 1,
+        },
+      }));
+      bonusSeqRef.current += 1;
+      setBonusAction({
+        seq: bonusSeqRef.current,
+        type: 'bargain',
+        ratio: offer.hpCostRatio,
+        perkId,
+      });
+    },
+    [waveBargainStatus]
+  );
+
+  const handleDeclineBargain = useCallback(() => {
+    setWaveBargainStatus('declined');
   }, []);
 
   const handleDeployNextWave = useCallback(() => {
@@ -431,6 +448,8 @@ export default function App() {
     soundEngine.playUiClick();
     setPerkChoices(null);
     setWaveSummary(null);
+    setWaveRouletteClaimed(null);
+    setWaveBargainStatus('pending');
     setBetweenWaveArmoryOpen(false);
     setRunOverSummary(null);
     setScreen('base');
@@ -507,6 +526,8 @@ export default function App() {
             {waveSummary && !betweenWaveArmoryOpen && (
               <WaveClearModal
                 summary={waveSummary}
+                claimedRoulette={waveRouletteClaimed}
+                bargainStatus={waveBargainStatus}
                 onOpenArmory={() => {
                   soundEngine.playUiClick();
                   setBetweenWaveArmoryOpen(true);
@@ -514,6 +535,7 @@ export default function App() {
                 onNextWave={handleDeployNextWave}
                 onClaimRoulette={handleClaimRoulette}
                 onAcceptBargain={handleAcceptBargain}
+                onDeclineBargain={handleDeclineBargain}
               />
             )}
 

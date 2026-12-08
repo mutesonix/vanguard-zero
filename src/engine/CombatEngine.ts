@@ -1264,8 +1264,8 @@ export class CombatEngine {
     lane?: 'top' | 'left' | 'right'
   ): void {
     const w = this.wave;
-    const hpScale = 1 + (w - 1) * 0.24 + Math.pow(Math.max(0, w - 1), 1.25) * 0.05;
-    const dmgScale = 1 + (w - 1) * 0.12;
+    const hpScale = 1 + (w - 1) * 0.38 + Math.pow(Math.max(0, w - 1), 1.48) * 0.11;
+    const dmgScale = 1 + (w - 1) * 0.16;
 
     let x = overrideX ?? 34 + Math.random() * (ARENA_W - 68);
     let y = overrideY ?? 58;
@@ -1292,17 +1292,17 @@ export class CombatEngine {
     }
 
     let radius = 11;
-    let maxHp = Math.round(24 * hpScale);
-    let speed = 76 + Math.min(26, w * 2.0);
-    let damage = Math.round(10 * dmgScale);
+    let maxHp = Math.round(26 * hpScale);
+    let speed = 78 + Math.min(34, w * 2.5);
+    let damage = Math.round(11 * dmgScale);
     let xpValue = 13;
     let creditValue = 6;
 
     if (kind === 'spitter') {
       radius = 14.5;
-      maxHp = Math.round(44 * hpScale);
-      speed = 54 + Math.min(14, w * 1.2);
-      damage = Math.round(13 * dmgScale);
+      maxHp = Math.round(50 * hpScale);
+      speed = 56 + Math.min(18, w * 1.4);
+      damage = Math.round(15 * dmgScale);
       xpValue = 20;
       creditValue = 9;
       if (!this.announcedSpitter) {
@@ -1316,9 +1316,9 @@ export class CombatEngine {
       }
     } else if (kind === 'charger') {
       radius = 18;
-      maxHp = Math.round(108 * hpScale);
-      speed = 50 + Math.min(14, w * 1.1);
-      damage = Math.round(20 * dmgScale);
+      maxHp = Math.round(135 * hpScale);
+      speed = 54 + Math.min(18, w * 1.3);
+      damage = Math.round(24 * dmgScale);
       xpValue = 28;
       creditValue = 14;
       if (!this.announcedCharger) {
@@ -1332,9 +1332,9 @@ export class CombatEngine {
       }
     } else if (kind === 'boss') {
       radius = 34;
-      maxHp = Math.round(520 * hpScale);
-      speed = 46 + Math.min(12, w * 0.7);
-      damage = Math.round(24 * dmgScale);
+      maxHp = Math.round(680 * hpScale);
+      speed = 48 + Math.min(14, w * 0.85);
+      damage = Math.round(28 * dmgScale);
       xpValue = 100;
       creditValue = 75;
     }
@@ -2356,11 +2356,11 @@ export class CombatEngine {
     if (empStacks > 0 && this.enemies.length > 0) {
       p.empTimer -= dt;
       if (p.empTimer <= 0) {
-        const interval = Math.max(1.2, 2.4 - (empStacks - 1) * 0.45);
+        const interval = Math.max(1.6, 2.8 - (empStacks - 1) * 0.45);
         p.empTimer = interval;
 
-        const empRadius = 82 + empStacks * 18;
-        const empDamage = Math.round(this.stats.damage * (0.9 + empStacks * 0.45));
+        const empRadius = 76 + empStacks * 14;
+        const empDamage = Math.round(this.stats.damage * (0.65 + empStacks * 0.3));
 
         this.empPulses.push({
           x: p.x,
@@ -3278,8 +3278,8 @@ export class CombatEngine {
 
     // Bio-Siphon Nanites (Vampiric Siphon perk)
     const vampStacks = this.perks.stacks.vampiric_siphon ?? 0;
-    if (vampStacks > 0 && Math.random() < 0.28 * vampStacks) {
-      this.healPlayer(4);
+    if (vampStacks > 0 && Math.random() < 0.18 * vampStacks) {
+      this.healPlayer(3);
     }
 
     // Brief hit-stop on critical kills or boss elimination

@@ -117,7 +117,7 @@ export const TIER_STYLES: Record<GearTier, TierStyle> = {
     bgTint: 'rgba(95, 122, 76, 0.18)',
     badgeBg: '#2e3e24',
     textColor: '#9bc47f',
-    statMult: 1.42,
+    statMult: 1.28,
   },
   3: {
     tier: 3,
@@ -127,7 +127,7 @@ export const TIER_STYLES: Record<GearTier, TierStyle> = {
     bgTint: 'rgba(74, 122, 140, 0.2)',
     badgeBg: '#1e3a46',
     textColor: '#89c4da',
-    statMult: 1.98,
+    statMult: 1.62,
   },
   4: {
     tier: 4,
@@ -137,7 +137,7 @@ export const TIER_STYLES: Record<GearTier, TierStyle> = {
     bgTint: 'rgba(181, 132, 50, 0.22)',
     badgeBg: '#463314',
     textColor: '#e2b55b',
-    statMult: 2.75,
+    statMult: 2.05,
   },
   5: {
     tier: 5,
@@ -147,7 +147,7 @@ export const TIER_STYLES: Record<GearTier, TierStyle> = {
     bgTint: 'rgba(184, 75, 57, 0.24)',
     badgeBg: '#4a1d16',
     textColor: '#eb7d6a',
-    statMult: 3.8,
+    statMult: 2.6,
   },
 };
 
@@ -426,7 +426,7 @@ export function getGearLevel(item: GearItem): number {
 
 export function getGearLevelMult(item: GearItem): number {
   const lvl = getGearLevel(item);
-  return 1 + (lvl - 1) * 0.065;
+  return 1 + (lvl - 1) * 0.045;
 }
 
 export function getGearUpgradeCost(item: GearItem): { credits: number; parts: number } {
@@ -599,12 +599,12 @@ export function computeOperatorStats(
     baseArmorPen = 0.65;
   }
 
-  const levelDamageMult = 1 + (save.operatorLevel - 1) * 0.035;
-  // Front-arrow penalty keeps twin-linked balanced yet massively stronger
-  const frontPenalty = frontStacks > 0 ? Math.pow(0.9, frontStacks) : 1;
+  const levelDamageMult = 1 + (save.operatorLevel - 1) * 0.03;
+  // Front-arrow penalty keeps twin-linked balanced yet rewarding without melting bosses
+  const frontPenalty = frontStacks > 0 ? Math.pow(0.82, frontStacks) : 1;
   const damage = Math.max(
     4,
-    Math.round(baseDamage * wMult * levelDamageMult * (1 + apStacks * 0.18) * frontPenalty)
+    Math.round(baseDamage * wMult * levelDamageMult * (1 + apStacks * 0.12) * frontPenalty)
   );
 
   const rofMult = 1 + save.passives.fireRate * 0.035 + stimStacks * 0.22;
@@ -631,7 +631,7 @@ export function computeOperatorStats(
 
   const flatArmor =
     (armorTier > 0 ? 2 + armorTier * 2 + Math.floor(armorLevel / 4) : 0) + flakStacks * 4;
-  const moveSpeed = 158 * (1 + stimStacks * 0.12);
+  const moveSpeed = 118 * (1 + stimStacks * 0.1);
 
   return {
     weaponKind,

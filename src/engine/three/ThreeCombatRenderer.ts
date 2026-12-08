@@ -209,6 +209,10 @@ export class ThreeCombatRenderer {
   private camera: THREE.PerspectiveCamera;
   private fog: THREE.FogExp2;
 
+  // Mobile performance profile
+  private readonly isMobile: boolean;
+  private readonly activeDustCount: number;
+
   // Viewport sizing
   private cssWidth = DEFAULT_ARENA_W;
   private cssHeight = DEFAULT_ARENA_H;
@@ -373,18 +377,28 @@ export class ThreeCombatRenderer {
     }
     this.overlayCtx = octx;
 
-    // 1. WebGL2 PBR Renderer
+    this.isMobile =
+      (typeof navigator !== 'undefined' &&
+        /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) ||
+      (typeof window !== 'undefined' && window.innerWidth <= 520);
+    this.activeDustCount = this.isMobile ? 110 : DUST_COUNT;
+
+    // 1. WebGL2 PBR Renderer (optimized for mobile 60fps)
     this.renderer = new THREE.WebGLRenderer({
       canvas: webglCanvas,
-      antialias: true,
+      antialias: !this.isMobile,
       powerPreference: 'high-performance',
       alpha: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(
+      Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 2)
+    );
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.isMobile
+      ? THREE.PCFShadowMap
+      : THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     // 2. Scene & Cinematic Moonlit Indigo Atmosphere
@@ -443,9 +457,10 @@ export class ThreeCombatRenderer {
 
     // Crisp cool moonlight directional key (subdued so local fire, flashlight & muzzle flashes dominate)
     this.dirLight = new THREE.DirectionalLight(0x7ca2d6, 0.58);
-    this.dirLight.position.set(-28, 30, -20);
+    this.dirLight.position.set(this.isMobile ? -22 : -28, this.isMobile ? 24 : 30, -24);
     this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.set(2048, 2048);
+    const dirShadowSize = this.isMobile ? 1024 : 2048;
+    this.dirLight.shadow.mapSize.set(dirShadowSize, dirShadowSize);
     this.dirLight.shadow.camera.left = -30;
     this.dirLight.shadow.camera.right = 30;
     this.dirLight.shadow.camera.top = 44;
@@ -1447,11 +1462,14 @@ export class ThreeCombatRenderer {
     // Shadow-Casting Blazing Tank Fire PointLight (casts long radial shadows across arena!)
     this.fireLight = new THREE.PointLight(0xff8224, 78, 46, 1.5);
     this.fireLight.position.set(WRECK_POS_X + 1.2, 3.4, WRECK_POS_Z + 1.2);
-    this.fireLight.castShadow = true;
-    this.fireLight.shadow.mapSize.set(512, 512);
-    this.fireLight.shadow.bias = -0.0015;
-    this.fireLight.shadow.camera.near = 0.8;
-    this.fireLight.shadow.camera.far = 48;
+    // PointLight cubemap shadows cost 6 extra scene passes/frame — enable on desktop only for silky 60fps on iPhone
+    this.fireLight.castShadow = !this.isMobile;
+    if (!this.isMobile) {
+      this.fireLight.shadow.mapSize.set(512, 512);
+      this.fireLight.shadow.bias = -0.0015;
+      this.fireLight.shadow.camera.near = 0.8;
+      this.fireLight.shadow.camera.far = 48;
+    }
     this.scene.add(this.fireLight);
 
     // 2 Mid-Field Tactical Burning Road Flares / Fire Braziers at cover flanks
@@ -1746,12 +1764,13 @@ export class ThreeCombatRenderer {
     positions: Float32Array;
     velocities: Float32Array;
   } {
-    const positions = new Float32Array(DUST_COUNT * 3);
-    const velocities = new Float32Array(DUST_COUNT * 3);
-    const colors = new Float32Array(DUST_COUNT * 3);
+    const count = this.activeDustCount;
+    const positions = new Float32Array(count * 3);
+    const velocities = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
     const c = new THREE.Color();
 
-    for (let i = 0; i < DUST_COUNT; i++) {
+    for (let i = 0; i < count; i++) {
       positions[i * 3] = (Math.random() - 0.5) * 52;
       positions[i * 3 + 1] = 0.5 + Math.random() * 25.5;
       positions[i * 3 + 2] = (Math.random() - 0.5) * 84;
@@ -1833,7 +1852,7 @@ export class ThreeCombatRenderer {
     if (this.destroyed) return;
     const cssW = Math.max(1, Math.round(width));
     const cssH = Math.max(1, Math.round(height));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 2);
 
     this.cssWidth = cssW;
     this.cssHeight = cssH;
@@ -2789,7 +2808,7 @@ export class ThreeCombatRenderer {
     // 1. Multi-depth falling snowflakes & windblown embers (Y = 0.5 .. 26, foreground lens to ground)
     const pos = this.dustPositions;
     const vel = this.dustVelocities;
-    for (let i = 0; i < DUST_COUNT; i++) {
+    for (let i = 0; i < this.activeDustCount; i++) {
       const idx = i * 3;
       const flutter = Math.sin(runTime * 1.9 + i * 0.7) * 0.34;
       pos[idx] += (vel[idx] + flutter) * dt;

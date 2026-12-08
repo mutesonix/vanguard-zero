@@ -31,10 +31,13 @@ import { getPerkAccent, PerkIcon } from './PerkIcon';
 
 export interface WaveClearModalProps {
   summary: WaveClearSummary;
+  claimedRoulette?: RouletteRewardOption | null;
+  bargainStatus?: 'pending' | 'accepted' | 'declined';
   onOpenArmory: () => void;
   onNextWave: () => void;
   onClaimRoulette: (option: RouletteRewardOption) => void;
   onAcceptBargain?: (offer: RiskBargainOffer) => void;
+  onDeclineBargain?: () => void;
 }
 
 const RARITY_STYLES: Record<
@@ -122,10 +125,13 @@ function renderRouletteIcon(option: RouletteRewardOption) {
 
 export const WaveClearModal: React.FC<WaveClearModalProps> = ({
   summary,
+  claimedRoulette = null,
+  bargainStatus: controlledBargainStatus,
   onOpenArmory,
   onNextWave,
   onClaimRoulette,
   onAcceptBargain,
+  onDeclineBargain,
 }) => {
   const waveCode = String(summary.wave).padStart(2, '0');
   const nextWaveCode = String(summary.wave + 1).padStart(2, '0');
@@ -134,27 +140,39 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
   const hasRoulette = rouletteOptions.length > 0;
 
   const [isSpinning, setIsSpinning] = useState(false);
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const [wonOption, setWonOption] = useState<RouletteRewardOption | null>(null);
-  const [bargainStatus, setBargainStatus] = useState<'pending' | 'accepted' | 'declined'>(
-    'pending'
+  const [activeIndex, setActiveIndex] = useState<number | null>(() => {
+    if (!claimedRoulette) return null;
+    const idx = rouletteOptions.findIndex((o) => o.id === claimedRoulette.id);
+    return idx >= 0 ? idx : null;
+  });
+  const [localWonOption, setLocalWonOption] = useState<RouletteRewardOption | null>(claimedRoulette);
+  const [localBargainStatus, setLocalBargainStatus] = useState<'pending' | 'accepted' | 'declined'>(
+    controlledBargainStatus ?? 'pending'
   );
 
-  const spinTimerRef = useRef<number | null>(null);
-  const claimedRef = useRef(false);
+  const wonOption = claimedRoulette ?? localWonOption;
+  const bargainStatus = controlledBargainStatus ?? localBargainStatus;
 
-  // Reset local interactive state if wave changes
+  const spinTimerRef = useRef<number | null>(null);
+  const claimedRef = useRef(Boolean(claimedRoulette));
+
+  // Sync controlled state when returning from Armory or advancing waves
   useEffect(() => {
     if (spinTimerRef.current !== null) {
       window.clearTimeout(spinTimerRef.current);
       spinTimerRef.current = null;
     }
-    claimedRef.current = false;
+    claimedRef.current = Boolean(claimedRoulette);
     setIsSpinning(false);
-    setActiveIndex(null);
-    setWonOption(null);
-    setBargainStatus('pending');
-  }, [summary.wave]);
+    setLocalWonOption(claimedRoulette ?? null);
+    if (claimedRoulette) {
+      const idx = rouletteOptions.findIndex((o) => o.id === claimedRoulette.id);
+      setActiveIndex(idx >= 0 ? idx : null);
+    } else {
+      setActiveIndex(null);
+    }
+    setLocalBargainStatus(controlledBargainStatus ?? 'pending');
+  }, [summary.wave, claimedRoulette, controlledBargainStatus, rouletteOptions]);
 
   useEffect(() => {
     return () => {
@@ -195,7 +213,7 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
         const winning = rouletteOptions[targetIdx];
         claimedRef.current = true;
         setIsSpinning(false);
-        setWonOption(winning);
+        setLocalWonOption(winning);
         soundEngine.playJackpotChime();
         onClaimRoulette(winning);
         spinTimerRef.current = null;
@@ -212,15 +230,16 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
 
   const handleAcceptRiskBargain = () => {
     if (!summary.riskBargain || bargainStatus !== 'pending') return;
-    setBargainStatus('accepted');
+    setLocalBargainStatus('accepted');
     soundEngine.playUiClick();
     onAcceptBargain?.(summary.riskBargain);
   };
 
   const handleDeclineRiskBargain = () => {
     if (bargainStatus !== 'pending') return;
-    setBargainStatus('declined');
+    setLocalBargainStatus('declined');
     soundEngine.playUiClick();
+    onDeclineBargain?.();
   };
 
   const canLeaveModal = !isSpinning;
