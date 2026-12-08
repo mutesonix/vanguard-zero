@@ -8,11 +8,11 @@
 | :--- | :--- | :--- | :--- |
 | `pistol` | M9-S Service Pistol | `public/assets/gear/pistol.png` | ✅ Dicut & Integrated |
 | `rifle` | M41-V Pulse Carbine | `public/assets/gear/rifle.png` | ✅ Dicut & Integrated |
-| `shotgun` | M890 Breacher | `public/assets/gear/shotgun.png` | ⏳ รอเจน (ติด quota 429) |
-| `railgun` | XM-7 Kinetic Railgun | `public/assets/gear/railgun.png` | ⏳ รอเจน (ติด quota 429) |
-| `exo_plate` | Ceramite Exo-Plate | `public/assets/gear/exo_plate.png` | ⏳ รอเจน (ติด quota 429) |
-| `drone` | MQ-9X Recon Drone | `public/assets/gear/drone.png` | ⏳ รอเจน (ติด quota 429) |
-| `medkit` | Combat Trauma Kit (IFAK-7) | `public/assets/gear/medkit.png` | ⏳ รอเจน (ติด quota 429) |
+| `shotgun` | M890 Breacher | `public/assets/gear/shotgun.png` | ✅ Dicut & Integrated |
+| `railgun` | XM-7 Kinetic Railgun | `public/assets/gear/railgun.png` | ✅ Dicut & Integrated |
+| `exo_plate` | Ceramite Exo-Plate | `public/assets/gear/exo_plate.png` | ✅ Dicut & Integrated |
+| `drone` | MQ-9X Recon Drone | `public/assets/gear/drone.png` | ✅ Dicut & Integrated |
+| `medkit` | Combat Trauma Kit (IFAK-7) | `public/assets/gear/medkit.png` | ✅ Dicut & Integrated |
 
 ---
 
