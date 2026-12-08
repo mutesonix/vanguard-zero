@@ -492,7 +492,7 @@ export function getGearStatSummary(item: GearItem): string {
   const lvl = getGearLevel(item);
   switch (item.kind) {
     case 'pistol':
-      return `LV.${lvl} · DMG ${Math.round(13 * mult)} · SEMI`;
+      return `LV.${lvl} · DMG ${Math.round(15 * mult)} · SEMI`;
     case 'rifle':
       return `LV.${lvl} · DMG ${Math.round(17 * mult)} · 3-BURST`;
     case 'shotgun':
@@ -549,17 +549,17 @@ export function computeOperatorStats(
   const multiStacks = p.multishot_burst ?? 0;
 
   // Base weapon templates (scrappy starter Pistol -> Carbine / Shotgun / Railgun)
-  let baseDamage = 13;
-  let fireRate = 2.05; // shots/sec (semi-auto)
+  let baseDamage = 15;
+  let fireRate = 2.35; // shots/sec (snappy semi-auto)
   let burstCount = 1;
   let burstInterval = 0.085;
-  let magSize = 10;
-  let reloadTime = 1.65;
-  let range = 240;
+  let magSize = 12;
+  let reloadTime = 1.35;
+  let range = 260;
   let projectileSpeed = 2400;
   let pellets = 1;
-  let spreadRad = 0.06;
-  let baseArmorPen = 0.05;
+  let spreadRad = 0.05;
+  let baseArmorPen = 0.08;
 
   if (weaponKind === 'rifle') {
     baseDamage = 17;
@@ -631,7 +631,7 @@ export function computeOperatorStats(
 
   const flatArmor =
     (armorTier > 0 ? 2 + armorTier * 2 + Math.floor(armorLevel / 4) : 0) + flakStacks * 4;
-  const moveSpeed = 148 * (1 + stimStacks * 0.12);
+  const moveSpeed = 158 * (1 + stimStacks * 0.12);
 
   return {
     weaponKind,

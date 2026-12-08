@@ -54,7 +54,7 @@ function createInitialSnapshot(
     enemiesTotal: 1,
     runLevel: 1,
     runXp: 0,
-    runXpToNext: 70,
+    runXpToNext: 48,
     kills: 0,
     creditsEarned: 0,
     partsEarned: 0,

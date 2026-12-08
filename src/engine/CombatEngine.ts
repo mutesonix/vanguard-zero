@@ -552,7 +552,7 @@ export class CombatEngine {
   private wave = 1;
   private runLevel = 1;
   private runXp = 0;
-  private runXpToNext = 70;
+  private runXpToNext = 48;
   private totalKills = 0;
   private killsInWave = 0;
   private creditsEarnedRun = 0;
@@ -730,7 +730,7 @@ export class CombatEngine {
     this.wave = 1;
     this.runLevel = 1;
     this.runXp = 0;
-    this.runXpToNext = 70;
+    this.runXpToNext = 48;
     this.totalKills = 0;
     this.creditsEarnedRun = 0;
     this.partsEarnedRun = 0;
@@ -1142,25 +1142,24 @@ export class CombatEngine {
   private buildWaveSpawnQueue(waveNum: number): void {
     const queue: SpawnOrder[] = [];
     const isBoss = waveNum % 5 === 0;
-    const baseInterval = Math.max(0.16, 0.62 - waveNum * 0.035);
+    const baseInterval = Math.max(0.28, 0.88 - waveNum * 0.04);
     const lanes: ('top' | 'left' | 'right')[] = ['top', 'left', 'right'];
     const pickFlankLane = (): 'top' | 'left' | 'right' => {
       const roll = Math.random();
-      if (roll < 0.46) return 'top';
-      if (roll < 0.73) return 'left';
+      if (roll < 0.56) return 'top';
+      if (roll < 0.78) return 'left';
       return 'right';
     };
 
     if (isBoss) {
-      queue.push({ kind: 'boss', delay: 0.65, lane: 'top' });
-      const escortCount = 10 + Math.min(14, Math.floor(waveNum * 0.8));
+      queue.push({ kind: 'boss', delay: 0.75, lane: 'top' });
+      const escortCount = 7 + Math.min(10, Math.floor(waveNum * 0.6));
       let i = 0;
       while (i < escortCount) {
         const lane = pickFlankLane();
-        // Coordinated 2-swarmer flank rushes amidst boss pressure
         if (i > 0 && i % 4 === 1 && i + 1 < escortCount) {
-          queue.push({ kind: 'swarmer', delay: Math.max(0.38, baseInterval * 1.45), lane });
-          queue.push({ kind: 'swarmer', delay: 0.08, lane });
+          queue.push({ kind: 'swarmer', delay: Math.max(0.65, baseInterval * 1.65), lane });
+          queue.push({ kind: 'swarmer', delay: 0.14, lane });
           i += 2;
           continue;
         }
@@ -1170,37 +1169,36 @@ export class CombatEngine {
         } else if (i % 3 === 2) {
           kind = 'spitter';
         }
-        const delay = i === 0 ? 1.1 : Math.max(0.42, baseInterval * 1.65) + Math.random() * 0.25;
+        const delay = i === 0 ? 1.5 : Math.max(0.65, baseInterval * 1.85) + Math.random() * 0.3;
         queue.push({ kind, delay, lane });
         i += 1;
       }
     } else if (waveNum === 1) {
-      // Wave 1: 16 enemies (14 Swarmers + 2 Spitters) in aggressive multi-flank packs
+      // Wave 1: 14 enemies (13 Swarmers + 1 Spitter) — brisk Vampire Survivors swarm, fair for M9-S Pistol
       const wave1Layout: EnemyKind[] = [
-        'swarmer', 'swarmer', 'swarmer',
+        'swarmer', 'swarmer',
+        'swarmer', 'swarmer',
         'swarmer', 'swarmer',
         'spitter',
-        'swarmer', 'swarmer', 'swarmer',
         'swarmer', 'swarmer',
-        'spitter',
-        'swarmer', 'swarmer', 'swarmer', 'swarmer',
+        'swarmer', 'swarmer',
+        'swarmer', 'swarmer', 'swarmer',
       ];
       let idx = 0;
       let packNum = 0;
       while (idx < wave1Layout.length) {
         const kind = wave1Layout[idx];
-        const lane = lanes[packNum % 3];
+        const lane = packNum < 2 ? 'top' : lanes[packNum % 3];
         if (kind === 'swarmer') {
-          // Group 2-3 swarmers into coordinated flank packs
-          const desiredPack = packNum % 2 === 0 ? 3 : 2;
+          const desiredPack = packNum >= 4 ? 3 : 2;
           let spawnedInPack = 0;
           while (idx < wave1Layout.length && wave1Layout[idx] === 'swarmer' && spawnedInPack < desiredPack) {
             const delay =
               idx === 0
-                ? 0.4
+                ? 0.55
                 : spawnedInPack === 0
-                  ? baseInterval + Math.random() * 0.22 + (packNum > 0 && packNum % 3 === 0 ? 0.45 : 0)
-                  : 0.07 + Math.random() * 0.05;
+                  ? baseInterval + 0.25 + Math.random() * 0.25
+                  : 0.16 + Math.random() * 0.08;
             queue.push({ kind: 'swarmer', delay, lane });
             idx += 1;
             spawnedInPack += 1;
@@ -1208,46 +1206,45 @@ export class CombatEngine {
         } else {
           queue.push({
             kind,
-            delay: baseInterval * 0.9 + Math.random() * 0.2,
-            lane: packNum % 2 === 0 ? 'top' : lane,
+            delay: baseInterval + 0.35,
+            lane: 'top',
           });
           idx += 1;
         }
         packNum += 1;
       }
     } else {
-      // Escalating Vampire Survivors horde density
-      const total = Math.min(72, 12 + waveNum * 5 + Math.floor(waveNum * waveNum * 0.45));
+      // Escalating Vampire Survivors horde density (balanced pacing)
+      const total = Math.min(56, 10 + waveNum * 4 + Math.floor(waveNum * waveNum * 0.28));
       let i = 0;
       let packIdx = 0;
       while (i < total) {
         let kind: EnemyKind = 'swarmer';
-        if (waveNum >= 2 && i > 2 && (i % 6 === 5 || (waveNum >= 4 && i % 5 === 4))) {
+        if (waveNum >= 3 && i > 2 && (i % 7 === 6 || (waveNum >= 5 && i % 6 === 5))) {
           kind = 'charger';
-        } else if (i % 4 === 2 || (waveNum >= 3 && i % 7 === 3)) {
+        } else if (i % 5 === 3 || (waveNum >= 4 && i % 8 === 4)) {
           kind = 'spitter';
-        } else if (waveNum >= 6 && Math.random() < 0.22) {
+        } else if (waveNum >= 7 && Math.random() < 0.18) {
           kind = Math.random() < 0.5 ? 'charger' : 'spitter';
         }
 
         const lane = pickFlankLane();
 
-        // Coordinated 2-3 swarmer flank pack pressure
-        if (kind === 'swarmer' && i + 1 < total && (packIdx % 2 === 0 || Math.random() < 0.42)) {
-          const packSize = Math.min(total - i, Math.random() < 0.5 ? 3 : 2);
+        if (kind === 'swarmer' && i + 1 < total && (packIdx % 2 === 0 || Math.random() < 0.35)) {
+          const packSize = Math.min(total - i, waveNum >= 4 && Math.random() < 0.45 ? 3 : 2);
           for (let p = 0; p < packSize; p++) {
             const delay =
               i === 0 && p === 0
-                ? 0.35
+                ? 0.5
                 : p === 0
-                  ? baseInterval + Math.random() * 0.24 + (packIdx > 0 && packIdx % 4 === 0 ? 0.55 : 0)
-                  : 0.05 + Math.random() * 0.06;
+                  ? baseInterval + Math.random() * 0.28 + (packIdx > 0 && packIdx % 3 === 0 ? 0.6 : 0)
+                  : 0.12 + Math.random() * 0.08;
             queue.push({ kind: 'swarmer', delay, lane });
           }
           i += packSize;
         } else {
-          const squadPause = i > 0 && i % 8 === 0 ? 0.5 : 0;
-          const delay = i === 0 ? 0.35 : baseInterval + Math.random() * 0.22 + squadPause;
+          const squadPause = i > 0 && i % 7 === 0 ? 0.55 : 0;
+          const delay = i === 0 ? 0.5 : baseInterval + Math.random() * 0.25 + squadPause;
           queue.push({ kind, delay, lane });
           i += 1;
         }
@@ -1267,8 +1264,8 @@ export class CombatEngine {
     lane?: 'top' | 'left' | 'right'
   ): void {
     const w = this.wave;
-    const hpScale = 1 + (w - 1) * 0.34 + Math.pow(Math.max(0, w - 1), 1.38) * 0.09;
-    const dmgScale = 1 + (w - 1) * 0.17;
+    const hpScale = 1 + (w - 1) * 0.24 + Math.pow(Math.max(0, w - 1), 1.25) * 0.05;
+    const dmgScale = 1 + (w - 1) * 0.12;
 
     let x = overrideX ?? 34 + Math.random() * (ARENA_W - 68);
     let y = overrideY ?? 58;
@@ -1295,19 +1292,19 @@ export class CombatEngine {
     }
 
     let radius = 11;
-    let maxHp = Math.round(42 * hpScale);
-    let speed = 90 + Math.min(38, w * 2.8);
-    let damage = Math.round(14 * dmgScale);
-    let xpValue = 12;
-    let creditValue = 5;
+    let maxHp = Math.round(24 * hpScale);
+    let speed = 76 + Math.min(26, w * 2.0);
+    let damage = Math.round(10 * dmgScale);
+    let xpValue = 13;
+    let creditValue = 6;
 
     if (kind === 'spitter') {
       radius = 14.5;
-      maxHp = Math.round(65 * hpScale);
-      speed = 60 + Math.min(18, w * 1.4);
-      damage = Math.round(18 * dmgScale);
-      xpValue = 18;
-      creditValue = 8;
+      maxHp = Math.round(44 * hpScale);
+      speed = 54 + Math.min(14, w * 1.2);
+      damage = Math.round(13 * dmgScale);
+      xpValue = 20;
+      creditValue = 9;
       if (!this.announcedSpitter) {
         this.announcedSpitter = true;
         this.triggerChatter(
@@ -1319,11 +1316,11 @@ export class CombatEngine {
       }
     } else if (kind === 'charger') {
       radius = 18;
-      maxHp = Math.round(155 * hpScale);
-      speed = 56 + Math.min(16, w * 1.2);
-      damage = Math.round(28 * dmgScale);
-      xpValue = 26;
-      creditValue = 13;
+      maxHp = Math.round(108 * hpScale);
+      speed = 50 + Math.min(14, w * 1.1);
+      damage = Math.round(20 * dmgScale);
+      xpValue = 28;
+      creditValue = 14;
       if (!this.announcedCharger) {
         this.announcedCharger = true;
         this.triggerChatter(
@@ -1335,11 +1332,11 @@ export class CombatEngine {
       }
     } else if (kind === 'boss') {
       radius = 34;
-      maxHp = Math.round(740 * hpScale);
-      speed = 50 + Math.min(14, w * 0.8);
-      damage = Math.round(32 * dmgScale);
-      xpValue = 95;
-      creditValue = 65;
+      maxHp = Math.round(520 * hpScale);
+      speed = 46 + Math.min(12, w * 0.7);
+      damage = Math.round(24 * dmgScale);
+      xpValue = 100;
+      creditValue = 75;
     }
 
     const angle = Math.atan2(this.player.y - y, this.player.x - x);
@@ -3621,7 +3618,7 @@ export class CombatEngine {
       this.runXp -= this.runXpToNext;
       this.runLevel += 1;
       this.runXpToNext = Math.round(
-        70 + (this.runLevel - 1) * 55 + Math.pow(this.runLevel - 1, 1.35) * 14
+        48 + (this.runLevel - 1) * 42 + Math.pow(this.runLevel - 1, 1.25) * 10
       );
 
       // Select up to 3 eligible field perks
