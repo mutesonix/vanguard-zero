@@ -78,7 +78,7 @@ export default function App() {
   userRef.current = user;
 
   const syncTimerRef = useRef<number | null>(null);
-  const bankedInRunRef = useRef({ kills: 0, credits: 0, parts: 0, xp: 0 });
+  const bankedInRunRef = useRef({ kills: 0, credits: 0, parts: 0, gems: 0, xp: 0 });
   const bonusSeqRef = useRef(0);
   const runHighestBeforeRef = useRef(saveData.highestWave);
 
@@ -288,7 +288,7 @@ export default function App() {
   const startFreshCombatRun = useCallback(() => {
     soundEngine.unlock();
     soundEngine.playUiClick();
-    bankedInRunRef.current = { kills: 0, credits: 0, parts: 0, xp: 0 };
+    bankedInRunRef.current = { kills: 0, credits: 0, parts: 0, gems: 0, xp: 0 };
     runHighestBeforeRef.current = saveRef.current.highestWave;
     setRunLevel(1);
     setActivePerks({ stacks: {} });
@@ -327,9 +327,11 @@ export default function App() {
 
   const handleWaveClear = useCallback(
     (summary: WaveClearSummary) => {
+      const gemsReward = summary.gemsReward ?? 0;
       bankedInRunRef.current.kills += summary.killsInWave;
       bankedInRunRef.current.credits += summary.creditsReward;
       bankedInRunRef.current.parts += summary.partsReward;
+      bankedInRunRef.current.gems += gemsReward;
       bankedInRunRef.current.xp += summary.operatorXpReward;
 
       commitSave((prev) => {
@@ -338,6 +340,7 @@ export default function App() {
           ...withLoot.save,
           credits: withLoot.save.credits + summary.creditsReward + withLoot.overflowCredits,
           parts: withLoot.save.parts + summary.partsReward + withLoot.overflowParts,
+          gems: (withLoot.save.gems ?? 0) + gemsReward,
           totalKills: withLoot.save.totalKills + summary.killsInWave,
           highestWave: Math.max(withLoot.save.highestWave, summary.wave),
         };
@@ -433,11 +436,13 @@ export default function App() {
       const deltaKills = Math.max(0, summary.totalKills - bankedInRunRef.current.kills);
       const deltaCredits = Math.max(0, summary.creditsEarned - bankedInRunRef.current.credits);
       const deltaParts = Math.max(0, summary.partsEarned - bankedInRunRef.current.parts);
+      const deltaGems = Math.max(0, (summary.gemsEarned ?? 0) - bankedInRunRef.current.gems);
       const deltaXp = Math.max(0, summary.operatorXpEarned - bankedInRunRef.current.xp);
 
       bankedInRunRef.current.kills += deltaKills;
       bankedInRunRef.current.credits += deltaCredits;
       bankedInRunRef.current.parts += deltaParts;
+      bankedInRunRef.current.gems += deltaGems;
       bankedInRunRef.current.xp += deltaXp;
 
       const isNewRecord = summary.waveReached > runHighestBeforeRef.current;
@@ -447,6 +452,7 @@ export default function App() {
           ...prev,
           credits: prev.credits + deltaCredits,
           parts: prev.parts + deltaParts,
+          gems: (prev.gems ?? 0) + deltaGems,
           totalKills: prev.totalKills + deltaKills,
           totalRuns: prev.totalRuns + 1,
           highestWave: Math.max(prev.highestWave, summary.waveReached),

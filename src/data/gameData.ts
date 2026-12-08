@@ -7,8 +7,13 @@ import type {
   GearKind,
   GearTier,
   OperationMilestoneDef,
+  OperatorDefinition,
+  OperatorId,
   PassiveUpgrades,
   PlayerSaveData,
+  TalentDefinition,
+  TalentId,
+  TalentLevels,
 } from '../types/game';
 
 export interface GearMetadata {
@@ -22,14 +27,15 @@ export interface GearMetadata {
 }
 
 export const GEAR_META: Record<GearKind, GearMetadata> = {
+  // ---- WEAPONS (8 — 6 Ranged + 2 Melee) ----
   pistol: {
     kind: 'pistol',
     category: 'weapon',
     code: 'M9-S',
     name: 'M9-S Service Pistol',
     shortName: 'SIDEARM',
-    role: 'SEMI-AUTO // ISSUE SIDEARM',
-    description: 'Standard backup 9mm sidearm. Low mag capacity and modest stopping power — survive until better ordnance drops.',
+    role: 'SEMI-AUTO',
+    description: 'Standard issue 9mm sidearm.',
   },
   rifle: {
     kind: 'rifle',
@@ -37,8 +43,8 @@ export const GEAR_META: Record<GearKind, GearMetadata> = {
     code: 'M41-V',
     name: 'M41-V Pulse Carbine',
     shortName: 'CARBINE',
-    role: '3-RND BURST // MID-RANGE',
-    description: 'Standard-issue tactical carbine. Balanced burst precision, rapid reload, and steady suppression.',
+    role: '3-RND BURST',
+    description: 'Balanced 3-round burst tactical carbine.',
   },
   shotgun: {
     kind: 'shotgun',
@@ -46,35 +52,113 @@ export const GEAR_META: Record<GearKind, GearMetadata> = {
     code: 'M890-B',
     name: 'M890 Breacher',
     shortName: 'SHOTGUN',
-    role: 'BUCKSHOT // CQB STOPPING',
-    description: 'Heavy combat scattergun firing flechette spreads with high stagger against charging swarms.',
+    role: '6-PELLET CQB',
+    description: 'Heavy scattergun with CQB knockback.',
   },
   railgun: {
     kind: 'railgun',
     category: 'weapon',
     code: 'XM-7K',
-    name: 'XM-7 Kinetic Railgun',
+    name: 'XM-7 Railgun',
     shortName: 'RAILGUN',
-    role: 'SABOT // ARMOR-PIERCING',
-    description: 'Electromagnetic accelerator firing tungsten slugs that punch clean through heavy bug carapaces.',
+    role: 'PIERCE · 65% AP',
+    description: 'Electromagnetic slug punch-through.',
   },
+  smg: {
+    kind: 'smg',
+    category: 'weapon',
+    code: 'MP-9X',
+    name: 'MP-9X Vector SMG',
+    shortName: 'VECTOR SMG',
+    role: 'RAPID FIRE',
+    description: 'Blistering high-ROF submachine gun.',
+  },
+  sniper: {
+    kind: 'sniper',
+    category: 'weapon',
+    code: 'M200-K',
+    name: 'M200-K Anti-Materiel',
+    shortName: 'SNIPER',
+    role: 'HIGH CRIT · PIERCE',
+    description: 'Long-range precision armor breaker.',
+  },
+  vibro_blade: {
+    kind: 'vibro_blade',
+    category: 'weapon',
+    code: 'VB-4',
+    name: 'VB-4 Vibro-Katana',
+    shortName: 'VIBRO-BLADE',
+    role: 'MELEE · FAST CLEAVE',
+    description: 'High-frequency tactical blade. Sweeps all close hostiles with zero reload.',
+  },
+  breach_axe: {
+    kind: 'breach_axe',
+    category: 'weapon',
+    code: 'AX-9',
+    name: 'AX-9 Kinetic Axe',
+    shortName: 'BREACH AXE',
+    role: 'MELEE · HEAVY SLAM',
+    description: 'Powered breaching axe with massive 165° cleave and armor-shredding knockback.',
+  },
+
+  // ---- ARMOR (3) ----
   exo_plate: {
     kind: 'exo_plate',
     category: 'armor',
     code: 'CR-4',
     name: 'Ceramite Exo-Plate',
     shortName: 'EXO-PLATE',
-    role: 'BALLISTIC // +HP +ARMOR',
-    description: 'Composite ceramic chest rigging with servo-bracing to absorb acid burns and claw impacts.',
+    role: '+HP · +ARMOR',
+    description: 'Composite ceramic chest plate carrier.',
   },
+  stealth_vest: {
+    kind: 'stealth_vest',
+    category: 'armor',
+    code: 'GH-2',
+    name: 'Ghost Stealth Vest',
+    shortName: 'STEALTH VEST',
+    role: '+HP · +DODGE',
+    description: 'Lightweight weave boosting evasion & speed.',
+  },
+  juggernaut_rig: {
+    kind: 'juggernaut_rig',
+    category: 'armor',
+    code: 'TN-9',
+    name: 'Titan Reactive Rig',
+    shortName: 'TITAN RIG',
+    role: 'HEAVY HP · ARMOR',
+    description: 'Heavy reactive plating for maximum survivability.',
+  },
+
+  // ---- HELMET (2) ----
+  tac_helmet: {
+    kind: 'tac_helmet',
+    category: 'helmet',
+    code: 'FH-1',
+    name: 'FAST Ballistic Helmet',
+    shortName: 'HELMET',
+    role: '+HP · +CRIT DMG',
+    description: 'Reinforced helmet with ballistic visor.',
+  },
+  nvg_visor: {
+    kind: 'nvg_visor',
+    category: 'helmet',
+    code: 'GPNVG',
+    name: 'Quad-NVG Optics',
+    shortName: 'QUAD-NVG',
+    role: '+CRIT · +RANGE',
+    description: 'Panoramic thermal optics for lock-on precision.',
+  },
+
+  // ---- SUPPORT (3) ----
   drone: {
     kind: 'drone',
     category: 'support',
     code: 'MQ-9X',
     name: 'MQ-9X Recon Drone',
     shortName: 'DRONE',
-    role: 'AUTONOMOUS FIRE SUPPORT',
-    description: 'Hovering tactical quad-rotor that tracks nearest hostiles and fires suppressed micro-bursts.',
+    role: 'AUTO TURRET',
+    description: 'Hovering fire-support quad-rotor.',
   },
   medkit: {
     kind: 'medkit',
@@ -82,14 +166,64 @@ export const GEAR_META: Record<GearKind, GearMetadata> = {
     code: 'IFAK-7',
     name: 'Combat Trauma Kit',
     shortName: 'MED-KIT',
-    role: 'REGEN + EMERGENCY STIM',
-    description: 'Automated combat injector restoring hull vitality between waves and during critical injuries.',
+    role: 'HEAL · AUTO-STIM',
+    description: 'Restores HP between waves and at low HP.',
+  },
+  cryo_module: {
+    kind: 'cryo_module',
+    category: 'support',
+    code: 'CRYO-3',
+    name: 'Cryo Core Module',
+    shortName: 'CRYO CORE',
+    role: 'SLOW · +HEAL',
+    description: 'Emits chilling field slowing close hostiles.',
+  },
+
+  // ---- CHIP / OPTICS (2) ----
+  ap_chip: {
+    kind: 'ap_chip',
+    category: 'chip',
+    code: 'DU-C1',
+    name: 'DU Ballistics Chip',
+    shortName: 'AP CHIP',
+    role: '+AP · +DMG',
+    description: 'Fire-control chip boosting armor penetration.',
+  },
+  overclock_chip: {
+    kind: 'overclock_chip',
+    category: 'chip',
+    code: 'OC-X4',
+    name: 'Overclock CPU',
+    shortName: 'OVERCLOCK',
+    role: '+ROF · +RELOAD',
+    description: 'Accelerates fire rate and reload cycling.',
+  },
+
+  // ---- BOOTS (2) ----
+  combat_boots: {
+    kind: 'combat_boots',
+    category: 'boots',
+    code: 'EX-B1',
+    name: 'Exo-Stride Boots',
+    shortName: 'EXO BOOTS',
+    role: '+SPEED · +DODGE',
+    description: 'Servo-assisted treads for agile kiting.',
+  },
+  magnetic_boots: {
+    kind: 'magnetic_boots',
+    category: 'boots',
+    code: 'MG-B5',
+    name: 'Mag-Lock Greaves',
+    shortName: 'MAG GREAVES',
+    role: '+ARMOR · +HP',
+    description: 'Armored greaves anchoring heavy fire.',
   },
 };
 
 export interface TierStyle {
   tier: GearTier;
   mkLabel: string;
+  rarityName: string;
   wearTag: string;
   borderColor: string;
   bgTint: string;
@@ -98,58 +232,173 @@ export interface TierStyle {
   statMult: number;
 }
 
+// Archero-inspired rarity palette (Gray -> Green -> Blue -> Purple -> Gold)
 export const TIER_STYLES: Record<GearTier, TierStyle> = {
   1: {
     tier: 1,
     mkLabel: 'MK-I',
-    wearTag: 'FIELD ISSUE',
-    borderColor: '#4e5659',
-    bgTint: 'rgba(78, 86, 89, 0.16)',
+    rarityName: 'COMMON',
+    wearTag: 'COMMON',
+    borderColor: '#667075',
+    bgTint: 'rgba(102, 112, 117, 0.18)',
     badgeBg: '#32383b',
-    textColor: '#b9c0bc',
+    textColor: '#c8d0cc',
     statMult: 1.0,
   },
   2: {
     tier: 2,
     mkLabel: 'MK-II',
-    wearTag: 'REINFORCED',
-    borderColor: '#5f7a4c',
-    bgTint: 'rgba(95, 122, 76, 0.18)',
-    badgeBg: '#2e3e24',
-    textColor: '#9bc47f',
-    statMult: 1.28,
+    rarityName: 'GREAT',
+    wearTag: 'GREAT',
+    borderColor: '#5ea84f',
+    bgTint: 'rgba(94, 168, 79, 0.2)',
+    badgeBg: '#24401f',
+    textColor: '#8ee07b',
+    statMult: 1.32,
   },
   3: {
     tier: 3,
     mkLabel: 'MK-III',
-    wearTag: 'SPEC-OPS',
-    borderColor: '#4a7a8c',
-    bgTint: 'rgba(74, 122, 140, 0.2)',
-    badgeBg: '#1e3a46',
-    textColor: '#89c4da',
-    statMult: 1.62,
+    rarityName: 'RARE',
+    wearTag: 'RARE',
+    borderColor: '#3d90cf',
+    bgTint: 'rgba(61, 144, 207, 0.22)',
+    badgeBg: '#173852',
+    textColor: '#7ec8ff',
+    statMult: 1.72,
   },
   4: {
     tier: 4,
     mkLabel: 'MK-IV',
-    wearTag: 'PROTOTYPE',
-    borderColor: '#b58432',
-    bgTint: 'rgba(181, 132, 50, 0.22)',
-    badgeBg: '#463314',
-    textColor: '#e2b55b',
-    statMult: 2.05,
+    rarityName: 'EPIC',
+    wearTag: 'EPIC',
+    borderColor: '#9c5ce6',
+    bgTint: 'rgba(156, 92, 230, 0.24)',
+    badgeBg: '#381e59',
+    textColor: '#cfa3ff',
+    statMult: 2.25,
   },
   5: {
     tier: 5,
     mkLabel: 'MK-V',
-    wearTag: 'VANGUARD',
-    borderColor: '#b84b39',
-    bgTint: 'rgba(184, 75, 57, 0.24)',
-    badgeBg: '#4a1d16',
-    textColor: '#eb7d6a',
-    statMult: 2.6,
+    rarityName: 'LEGEND',
+    wearTag: 'LEGEND',
+    borderColor: '#e3b330',
+    bgTint: 'rgba(227, 179, 48, 0.26)',
+    badgeBg: '#4d3a0d',
+    textColor: '#ffd966',
+    statMult: 2.95,
   },
 };
+
+export const OPERATORS: OperatorDefinition[] = [
+  {
+    id: 'vanguard',
+    callsign: 'VANGUARD-1',
+    role: 'ASSAULT',
+    traitName: 'LINEBREAKER',
+    traitSummary: '+6% DMG · Balanced Spec-Ops',
+    accentColor: '#c9df42',
+    damageMult: 1.06,
+    hpMult: 1.0,
+    fireRateMult: 1.0,
+    moveSpeedMult: 1.0,
+    critBonus: 0,
+    armorPenBonus: 0,
+    flatArmorBonus: 0,
+  },
+  {
+    id: 'ghost',
+    callsign: 'GHOST-6',
+    role: 'RECON',
+    traitName: 'SHADOW OPTICS',
+    traitSummary: '+12% CRIT · +10% SPEED',
+    costCredits: 1200,
+    costGems: 350,
+    accentColor: '#7ec8ff',
+    damageMult: 1.04,
+    hpMult: 0.94,
+    fireRateMult: 1.05,
+    moveSpeedMult: 1.1,
+    critBonus: 0.12,
+    armorPenBonus: 0.05,
+    flatArmorBonus: 0,
+  },
+  {
+    id: 'ironclad',
+    callsign: 'IRONCLAD',
+    role: 'BREACHER',
+    traitName: 'EXO-BASTION',
+    traitSummary: '+30% HP · +5 ARMOR',
+    costCredits: 2400,
+    costGems: 680,
+    accentColor: '#cfa3ff',
+    damageMult: 1.05,
+    hpMult: 1.3,
+    fireRateMult: 0.98,
+    moveSpeedMult: 0.96,
+    critBonus: 0,
+    armorPenBonus: 0.08,
+    flatArmorBonus: 5,
+  },
+  {
+    id: 'valkyrie',
+    callsign: 'VALKYRIE-X',
+    role: 'COMMANDER',
+    traitName: 'APEX OVERDRIVE',
+    traitSummary: '+18% ROF · +15% AP · START +1 PERK',
+    costGems: 1100,
+    accentColor: '#ffd966',
+    damageMult: 1.12,
+    hpMult: 1.1,
+    fireRateMult: 1.18,
+    moveSpeedMult: 1.06,
+    critBonus: 0.08,
+    armorPenBonus: 0.15,
+    flatArmorBonus: 2,
+    startsWithFreePerk: true,
+  },
+];
+
+export function getOperatorDef(id: OperatorId): OperatorDefinition {
+  return OPERATORS.find((op) => op.id === id) ?? OPERATORS[0];
+}
+
+export const TALENT_DEFS: TalentDefinition[] = [
+  { id: 'strength', name: 'STRENGTH', shortStat: '+5 DMG', maxLevel: 15, accent: '#e37364' },
+  { id: 'vitality', name: 'VITALITY', shortStat: '+22 HP', maxLevel: 15, accent: '#8ee07b' },
+  { id: 'recover', name: 'RECOVER', shortStat: '+6 WAVE HEAL', maxLevel: 12, accent: '#62d497' },
+  { id: 'iron_bulwark', name: 'BULWARK', shortStat: '+1.5 ARMOR', maxLevel: 12, accent: '#7ec8ff' },
+  { id: 'agile', name: 'AGILE', shortStat: '+2.5% ROF', maxLevel: 15, accent: '#c9df42' },
+  { id: 'precision', name: 'PRECISION', shortStat: '+2% CRIT', maxLevel: 15, accent: '#ffd966' },
+  { id: 'armor_pierce', name: 'PENETRATOR', shortStat: '+3% AP', maxLevel: 12, accent: '#cfa3ff' },
+  { id: 'gear_mastery', name: 'ENHANCE', shortStat: '+4% GEAR', maxLevel: 12, accent: '#f5a742' },
+  { id: 'combat_insight', name: 'EVASION', shortStat: '+1.5% DODGE', maxLevel: 10, accent: '#6ee7ff' },
+];
+
+export function createDefaultTalents(): TalentLevels {
+  return {
+    strength: 0,
+    vitality: 0,
+    recover: 0,
+    iron_bulwark: 0,
+    agile: 0,
+    precision: 0,
+    armor_pierce: 0,
+    gear_mastery: 0,
+    combat_insight: 0,
+  };
+}
+
+export function getTalentRollCost(totalUpgrades: number): number {
+  return Math.round(60 + totalUpgrades * 45 + Math.pow(totalUpgrades, 1.42) * 10);
+}
+
+export const SECTORS = [
+  { id: 0, code: 'SEC-01', name: 'SNOW PERIMETER', mapUrl: '/assets/maps/sector_01_snow_perimeter.jpg' },
+  { id: 1, code: 'SEC-02', name: 'FROZEN AIRFIELD', mapUrl: '/assets/maps/sector_02_snow_airfield.jpg' },
+  { id: 2, code: 'SEC-03', name: 'BUNKER BREACH', mapUrl: '/assets/maps/sector_03_snow_bunker.jpg' },
+] as const;
 
 export const FIELD_PERKS: FieldPerkDefinition[] = [
   {
@@ -157,7 +406,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'BAL-08',
     name: 'Twin-Linked Barrel',
     subtitle: 'DOUBLE SHOT',
-    description: 'Fires +1 parallel supersonic round per shot (-10% per-round damage, huge DPS surge).',
+    description: 'Fires +1 parallel supersonic round per shot.',
     maxStacks: 2,
     category: 'BALLISTICS',
   },
@@ -166,7 +415,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'BAL-09',
     name: 'Flank-Spread Optics',
     subtitle: 'SPLIT VOLLEY',
-    description: 'Adds +2 angled flanking tracers (±22°) on every shot to shred dense insectoid swarms.',
+    description: 'Adds +2 angled flanking tracers (±22°).',
     maxStacks: 2,
     category: 'BALLISTICS',
   },
@@ -175,7 +424,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'BAL-10',
     name: 'DU Over-Penetrator',
     subtitle: 'PIERCING ROUNDS',
-    description: 'Rounds pierce cleanly through +2 additional insectoids in a line.',
+    description: 'Rounds pierce +2 additional insectoids.',
     maxStacks: 3,
     category: 'BALLISTICS',
   },
@@ -184,7 +433,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'BAL-11',
     name: 'Hyper-Burst Seer',
     subtitle: 'EXTRA VOLLEY',
-    description: 'Adds +1 extra follow-up shot to every firing cycle (+burst count).',
+    description: '+1 extra follow-up shot per volley.',
     maxStacks: 2,
     category: 'BALLISTICS',
   },
@@ -193,7 +442,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'ORD-08',
     name: 'Tactical EMP Aura',
     subtitle: 'CLOSE-RANGE PULSE',
-    description: 'Every 2.4s emits a 360° EMP shockwave around you, staggering & damaging nearby Swarmers.',
+    description: '360° EMP shockwave staggers nearby bugs.',
     maxStacks: 3,
     category: 'ORDNANCE',
   },
@@ -202,7 +451,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'MED-05',
     name: 'Bio-Siphon Nanites',
     subtitle: 'KILL RECOVERY',
-    description: 'Eliminating insectoids has a 28% chance per stack to inject +4 HP emergency recovery.',
+    description: 'Kills have a chance to restore +3 HP.',
     maxStacks: 3,
     category: 'SURVIVAL',
   },
@@ -211,7 +460,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'ORD-01',
     name: 'AP Sabot Rounds',
     subtitle: 'ARMOR PIERCING',
-    description: '+35% Armor Penetration & +18% base ballistic damage vs armored targets.',
+    description: '+35% Armor Pen & +12% ballistic DMG.',
     maxStacks: 3,
     category: 'BALLISTICS',
   },
@@ -220,7 +469,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'ORD-04',
     name: 'Cryo Grenade Launcher',
     subtitle: 'UNDERBARREL AOE',
-    description: 'Every 4.2s launches a cryo canister freezing and slowing insectoids in a blast zone.',
+    description: 'Launches cryo canister slowing bugs in AOE.',
     maxStacks: 3,
     category: 'ORDNANCE',
   },
@@ -229,7 +478,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'SUP-02',
     name: 'Orbital Recon Drone',
     subtitle: 'CLOSE AIR SUPPORT',
-    description: 'Deploys an autonomous orbiting tactical gun-drone that fires rapid tracer bursts.',
+    description: 'Deploys orbiting autonomous gun-drone.',
     maxStacks: 3,
     category: 'SUPPORT',
   },
@@ -238,7 +487,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'MED-03',
     name: 'Adrenaline Stim',
     subtitle: 'COMBAT INJECTOR',
-    description: '+22% Fire Rate, +12% Move Speed, and restores 25% Max HP immediately.',
+    description: '+22% ROF, +10% Speed & heals 25% HP.',
     maxStacks: 3,
     category: 'SURVIVAL',
   },
@@ -247,7 +496,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'BAL-05',
     name: 'Hollow-Point Ricochet',
     subtitle: 'SHRAPNEL BOUNCE',
-    description: 'Rounds ricochet to +1 nearby hostile upon impact for 65% ballistic damage.',
+    description: 'Rounds bounce to +1 nearby target (65% DMG).',
     maxStacks: 3,
     category: 'BALLISTICS',
   },
@@ -256,7 +505,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'BAL-02',
     name: 'Drum Magazine',
     subtitle: 'SUSTAINED FIRE',
-    description: '+40% Magazine Capacity and 22% faster tactical reload cycle.',
+    description: '+40% Mag Size & 22% faster reload.',
     maxStacks: 3,
     category: 'BALLISTICS',
   },
@@ -265,7 +514,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'DEF-01',
     name: 'Reactive Flak Plating',
     subtitle: 'DAMAGE MITIGATION',
-    description: '+30% Max HP, +4 Flat Armor, and heals 30% HP immediately.',
+    description: '+30% Max HP, +4 Armor & heals 30% HP.',
     maxStacks: 3,
     category: 'SURVIVAL',
   },
@@ -274,7 +523,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'ORD-07',
     name: 'Thermite Tracers',
     subtitle: 'BURN DAMAGE',
-    description: 'Rounds ignite insectoid chitin, dealing lingering thermal damage over 3 seconds.',
+    description: 'Rounds ignite insectoids over 3 seconds.',
     maxStacks: 3,
     category: 'ORDNANCE',
   },
@@ -283,7 +532,7 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     code: 'OPT-09',
     name: 'IR Laser Targeter',
     subtitle: 'PRECISION OPTICS',
-    description: '+14% Critical Hit Chance and +35% Critical Damage multiplier.',
+    description: '+14% Crit Chance & +35% Crit DMG.',
     maxStacks: 3,
     category: 'BALLISTICS',
   },
@@ -301,119 +550,20 @@ export interface PassiveUpgradeDef {
 }
 
 export const PASSIVE_UPGRADE_DEFS: PassiveUpgradeDef[] = [
-  {
-    key: 'hp',
-    code: 'COND-01',
-    name: 'Ballistic Conditioning',
-    shortLabel: 'MAX HP',
-    maxLevel: 25,
-    baseCost: 70,
-    costStep: 55,
-    effectPerLevel: '+16 HP / LVL',
-  },
-  {
-    key: 'fireRate',
-    code: 'TRIG-02',
-    name: 'Trigger Discipline',
-    shortLabel: 'FIRE RATE',
-    maxLevel: 25,
-    baseCost: 85,
-    costStep: 65,
-    effectPerLevel: '+3.5% ROF / LVL',
-  },
-  {
-    key: 'armorPen',
-    code: 'DU-03',
-    name: 'DU Penetrator Core',
-    shortLabel: 'ARMOR PEN',
-    maxLevel: 25,
-    baseCost: 95,
-    costStep: 70,
-    effectPerLevel: '+3.5% AP / LVL',
-  },
-  {
-    key: 'critChance',
-    code: 'OPT-04',
-    name: 'Optics Calibration',
-    shortLabel: 'CRIT RATE',
-    maxLevel: 25,
-    baseCost: 90,
-    costStep: 65,
-    effectPerLevel: '+2.2% CRIT / LVL',
-  },
+  { key: 'hp', code: 'COND-01', name: 'Ballistic Conditioning', shortLabel: 'MAX HP', maxLevel: 25, baseCost: 70, costStep: 55, effectPerLevel: '+16 HP / LVL' },
+  { key: 'fireRate', code: 'TRIG-02', name: 'Trigger Discipline', shortLabel: 'FIRE RATE', maxLevel: 25, baseCost: 85, costStep: 65, effectPerLevel: '+3.5% ROF / LVL' },
+  { key: 'armorPen', code: 'DU-03', name: 'DU Penetrator Core', shortLabel: 'ARMOR PEN', maxLevel: 25, baseCost: 95, costStep: 70, effectPerLevel: '+3.5% AP / LVL' },
+  { key: 'critChance', code: 'OPT-04', name: 'Optics Calibration', shortLabel: 'CRIT RATE', maxLevel: 25, baseCost: 90, costStep: 65, effectPerLevel: '+2.2% CRIT / LVL' },
 ];
 
 export const OPERATION_MILESTONES: OperationMilestoneDef[] = [
-  {
-    id: 'ms_wave_1',
-    code: 'OP-01',
-    title: 'First Perimeter Hold (Wave 1)',
-    requirementType: 'wave',
-    target: 1,
-    rewardCredits: 90,
-    rewardParts: 18,
-    rewardGear: { kind: 'exo_plate', tier: 1 },
-  },
-  {
-    id: 'ms_kills_60',
-    code: 'OP-02',
-    title: 'Swarm Cull (60 Eliminations)',
-    requirementType: 'kills',
-    target: 60,
-    rewardCredits: 120,
-    rewardParts: 25,
-    rewardGear: { kind: 'rifle', tier: 1 },
-  },
-  {
-    id: 'ms_wave_3',
-    code: 'OP-03',
-    title: 'Hold Sector Line (Wave 3)',
-    requirementType: 'wave',
-    target: 3,
-    rewardCredits: 160,
-    rewardParts: 35,
-    rewardGear: { kind: 'medkit', tier: 1 },
-  },
-  {
-    id: 'ms_wave_5',
-    code: 'OP-04',
-    title: 'Brood Mother Slayer (Wave 5)',
-    requirementType: 'wave',
-    target: 5,
-    rewardCredits: 280,
-    rewardParts: 60,
-    rewardGear: { kind: 'shotgun', tier: 2 },
-  },
-  {
-    id: 'ms_kills_250',
-    code: 'OP-05',
-    title: 'Exterminator (250 Eliminations)',
-    requirementType: 'kills',
-    target: 250,
-    rewardCredits: 260,
-    rewardParts: 55,
-    rewardGear: { kind: 'drone', tier: 2 },
-  },
-  {
-    id: 'ms_wave_8',
-    code: 'OP-06',
-    title: 'Deep Hive Incursion (Wave 8)',
-    requirementType: 'wave',
-    target: 8,
-    rewardCredits: 420,
-    rewardParts: 90,
-    rewardGear: { kind: 'railgun', tier: 2 },
-  },
-  {
-    id: 'ms_wave_10',
-    code: 'OP-07',
-    title: 'Apex Vanguard (Wave 10)',
-    requirementType: 'wave',
-    target: 10,
-    rewardCredits: 650,
-    rewardParts: 140,
-    rewardGear: { kind: 'rifle', tier: 3 },
-  },
+  { id: 'ms_wave_1', code: 'OP-01', title: 'Clear Wave 1', requirementType: 'wave', target: 1, rewardCredits: 100, rewardParts: 18, rewardGems: 40, rewardGear: { kind: 'exo_plate', tier: 1 } },
+  { id: 'ms_kills_60', code: 'OP-02', title: '60 Eliminations', requirementType: 'kills', target: 60, rewardCredits: 140, rewardParts: 25, rewardGems: 50, rewardGear: { kind: 'rifle', tier: 1 } },
+  { id: 'ms_wave_3', code: 'OP-03', title: 'Clear Wave 3', requirementType: 'wave', target: 3, rewardCredits: 180, rewardParts: 35, rewardGems: 80, rewardGear: { kind: 'tac_helmet', tier: 1 } },
+  { id: 'ms_wave_5', code: 'OP-04', title: 'Defeat Brood Mother (W-5)', requirementType: 'wave', target: 5, rewardCredits: 320, rewardParts: 60, rewardGems: 150, rewardGear: { kind: 'smg', tier: 2 } },
+  { id: 'ms_kills_250', code: 'OP-05', title: '250 Eliminations', requirementType: 'kills', target: 250, rewardCredits: 280, rewardParts: 55, rewardGems: 120, rewardGear: { kind: 'drone', tier: 2 } },
+  { id: 'ms_wave_8', code: 'OP-06', title: 'Clear Wave 8', requirementType: 'wave', target: 8, rewardCredits: 450, rewardParts: 90, rewardGems: 200, rewardGear: { kind: 'sniper', tier: 2 } },
+  { id: 'ms_wave_10', code: 'OP-07', title: 'Clear Wave 10', requirementType: 'wave', target: 10, rewardCredits: 700, rewardParts: 140, rewardGems: 350, rewardGear: { kind: 'railgun', tier: 3 } },
 ];
 
 export function getGearMaxLevel(tier: GearTier): number {
@@ -455,31 +605,35 @@ export function createGearItem(kind: GearKind, tier: GearTier = 1, level = 1): G
 }
 
 export function createDefaultSaveData(): PlayerSaveData {
-  // Gritty fresh start: ONLY a scrappy M9-S Service Pistol MK-I, no free armor/carbine!
   const starterPistol = createGearItem('pistol', 1, 1);
-  const inv: (GearItem | null)[] = Array(12).fill(null);
+  const inv: (GearItem | null)[] = Array(15).fill(null);
 
   return {
-    version: 2,
+    version: 3,
     operatorLevel: 1,
     operatorXp: 0,
-    credits: 45,
-    parts: 6,
+    credits: 60,
+    gems: 80,
+    parts: 8,
     obsidianPity: 0,
+    selectedOperator: 'vanguard',
+    unlockedOperators: ['vanguard'],
+    selectedSector: 0,
+    purchasedPacks: [],
     claimedMilestones: [],
     highestWave: 0,
     totalKills: 0,
     totalRuns: 0,
-    passives: {
-      hp: 0,
-      fireRate: 0,
-      armorPen: 0,
-      critChance: 0,
-    },
+    passives: { hp: 0, fireRate: 0, armorPen: 0, critChance: 0 },
+    talents: createDefaultTalents(),
+    talentUpgradeCount: 0,
     equipped: {
       weapon: starterPistol,
       armor: null,
+      helmet: null,
       support: null,
+      chip: null,
+      boots: null,
     },
     inventory: inv,
     soundEnabled: true,
@@ -492,19 +646,45 @@ export function getGearStatSummary(item: GearItem): string {
   const lvl = getGearLevel(item);
   switch (item.kind) {
     case 'pistol':
-      return `LV.${lvl} · DMG ${Math.round(15 * mult)} · SEMI`;
+      return `DMG ${Math.round(15 * mult)} · SEMI`;
     case 'rifle':
-      return `LV.${lvl} · DMG ${Math.round(17 * mult)} · 3-BURST`;
+      return `DMG ${Math.round(17 * mult)}×3 · BURST`;
     case 'shotgun':
-      return `LV.${lvl} · DMG ${Math.round(10.5 * mult)}×6 · CQB`;
+      return `DMG ${Math.round(10.5 * mult)}×6 · CQB`;
     case 'railgun':
-      return `LV.${lvl} · DMG ${Math.round(46 * mult)} · AP 65%`;
+      return `DMG ${Math.round(46 * mult)} · AP 65%`;
+    case 'smg':
+      return `DMG ${Math.round(11 * mult)} · ULTRA ROF`;
+    case 'sniper':
+      return `DMG ${Math.round(58 * mult)} · +22% CRIT`;
+    case 'vibro_blade':
+      return `MELEE ${Math.round(32 * mult)} · 135° CLEAVE`;
+    case 'breach_axe':
+      return `MELEE ${Math.round(56 * mult)} · 165° SLAM`;
     case 'exo_plate':
-      return `LV.${lvl} · +${Math.round(42 * mult)} HP · +${Math.round(2 + item.tier * 2 + Math.floor(lvl / 4))} ARM`;
+      return `+${Math.round(42 * mult)} HP · +${Math.round(2 + item.tier * 2 + Math.floor(lvl / 4))} ARM`;
+    case 'stealth_vest':
+      return `+${Math.round(30 * mult)} HP · +${Math.round(4 + item.tier * 2)}% DODGE`;
+    case 'juggernaut_rig':
+      return `+${Math.round(62 * mult)} HP · +${Math.round(4 + item.tier * 2.5)} ARM`;
+    case 'tac_helmet':
+      return `+${Math.round(24 * mult)} HP · +${Math.round(12 + item.tier * 6)}% CRIT DMG`;
+    case 'nvg_visor':
+      return `+${Math.round(4 + item.tier * 2.5)}% CRIT · +${Math.round(18 + item.tier * 8)} RNG`;
     case 'drone':
-      return `LV.${lvl} · AUTO TURRET · ${Math.round(11 * mult)} DMG`;
+      return `TURRET · ${Math.round(11 * mult)} DMG`;
     case 'medkit':
-      return `LV.${lvl} · +${Math.round(13 * mult)} WAVE HEAL`;
+      return `+${Math.round(13 * mult)} WAVE HEAL`;
+    case 'cryo_module':
+      return `CRYO SLOW · +${Math.round(8 * mult)} HEAL`;
+    case 'ap_chip':
+      return `+${Math.round(7 + item.tier * 4)}% AP · +${Math.round(5 * mult)} DMG`;
+    case 'overclock_chip':
+      return `+${Math.round(6 + item.tier * 3.5)}% ROF · -${Math.round(6 + item.tier * 3)}% RLD`;
+    case 'combat_boots':
+      return `+${Math.round(6 + item.tier * 3)}% SPD · +${Math.round(3 + item.tier * 2)}% DODGE`;
+    case 'magnetic_boots':
+      return `+${Math.round(20 * mult)} HP · +${Math.round(2 + item.tier * 1.5)} ARM`;
   }
 }
 
@@ -512,32 +692,56 @@ export function computeOperatorStats(
   save: PlayerSaveData,
   perks?: ActiveRunPerkState
 ): ComputedOperatorStats {
+  const op = getOperatorDef(save.selectedOperator ?? 'vanguard');
+  const talents = save.talents ?? createDefaultTalents();
+  const gearMasteryMult = 1 + (talents.gear_mastery ?? 0) * 0.04;
+
   const weapon = save.equipped.weapon;
-  const weaponKind: 'pistol' | 'rifle' | 'shotgun' | 'railgun' =
+  const weaponKind: ComputedOperatorStats['weaponKind'] =
     weapon &&
     (weapon.kind === 'pistol' ||
       weapon.kind === 'rifle' ||
       weapon.kind === 'shotgun' ||
-      weapon.kind === 'railgun')
+      weapon.kind === 'railgun' ||
+      weapon.kind === 'smg' ||
+      weapon.kind === 'sniper' ||
+      weapon.kind === 'vibro_blade' ||
+      weapon.kind === 'breach_axe')
       ? weapon.kind
       : 'pistol';
+  const isMelee = weaponKind === 'vibro_blade' || weaponKind === 'breach_axe';
+  let meleeArcRad = 0;
   const weaponTier: GearTier = weapon ? weapon.tier : 1;
   const weaponLevel = weapon ? getGearLevel(weapon) : 1;
-  const wMult = TIER_STYLES[weaponTier].statMult * (weapon ? getGearLevelMult(weapon) : 1);
+  const wMult =
+    TIER_STYLES[weaponTier].statMult * (weapon ? getGearLevelMult(weapon) : 1) * gearMasteryMult;
 
   const armor = save.equipped.armor;
-  const armorTier = armor?.kind === 'exo_plate' ? armor.tier : 0;
-  const armorLevel = armor ? getGearLevel(armor) : 1;
-  const armorMult =
-    armorTier > 0 && armor
-      ? TIER_STYLES[armorTier as GearTier].statMult * getGearLevelMult(armor)
-      : 0;
+  const armorMult = armor
+    ? TIER_STYLES[armor.tier].statMult * getGearLevelMult(armor) * gearMasteryMult
+    : 0;
+
+  const helmet = save.equipped.helmet;
+  const helmetMult = helmet
+    ? TIER_STYLES[helmet.tier].statMult * getGearLevelMult(helmet) * gearMasteryMult
+    : 0;
 
   const support = save.equipped.support;
   const droneTier: GearTier | 0 = support?.kind === 'drone' ? support.tier : 0;
   const droneLevel = support?.kind === 'drone' ? getGearLevel(support) : 1;
   const medkitTier: GearTier | 0 = support?.kind === 'medkit' ? support.tier : 0;
   const medkitLevel = support?.kind === 'medkit' ? getGearLevel(support) : 1;
+  const cryoModuleTier: GearTier | 0 = support?.kind === 'cryo_module' ? support.tier : 0;
+
+  const chip = save.equipped.chip;
+  const chipMult = chip
+    ? TIER_STYLES[chip.tier].statMult * getGearLevelMult(chip) * gearMasteryMult
+    : 0;
+
+  const boots = save.equipped.boots;
+  const bootsMult = boots
+    ? TIER_STYLES[boots.tier].statMult * getGearLevelMult(boots) * gearMasteryMult
+    : 0;
 
   const p = perks?.stacks ?? {};
   const apStacks = p.ap_rounds ?? 0;
@@ -548,9 +752,9 @@ export function computeOperatorStats(
   const frontStacks = p.front_arrow ?? 0;
   const multiStacks = p.multishot_burst ?? 0;
 
-  // Base weapon templates (scrappy starter Pistol -> Carbine / Shotgun / Railgun)
+  // Base weapon templates (6 distinct weapons)
   let baseDamage = 15;
-  let fireRate = 2.35; // shots/sec (snappy semi-auto)
+  let fireRate = 2.35;
   let burstCount = 1;
   let burstInterval = 0.085;
   let magSize = 12;
@@ -560,6 +764,7 @@ export function computeOperatorStats(
   let pellets = 1;
   let spreadRad = 0.05;
   let baseArmorPen = 0.08;
+  let weaponCritBonus = 0;
 
   if (weaponKind === 'rifle') {
     baseDamage = 17;
@@ -597,44 +802,171 @@ export function computeOperatorStats(
     pellets = 1;
     spreadRad = 0.01;
     baseArmorPen = 0.65;
+  } else if (weaponKind === 'smg') {
+    baseDamage = 11;
+    fireRate = 4.6;
+    burstCount = 2;
+    burstInterval = 0.052;
+    magSize = 36;
+    reloadTime = 1.3;
+    range = 245;
+    projectileSpeed = 2650;
+    pellets = 1;
+    spreadRad = 0.085;
+    baseArmorPen = 0.08;
+  } else if (weaponKind === 'sniper') {
+    baseDamage = 58;
+    fireRate = 0.78;
+    burstCount = 1;
+    burstInterval = 0.09;
+    magSize = 5;
+    reloadTime = 1.95;
+    range = 400;
+    projectileSpeed = 4800;
+    pellets = 1;
+    spreadRad = 0.005;
+    baseArmorPen = 0.5;
+    weaponCritBonus = 0.22;
+  } else if (weaponKind === 'vibro_blade') {
+    baseDamage = 32;
+    fireRate = 2.4;
+    burstCount = 1;
+    burstInterval = 0.08;
+    magSize = 999;
+    reloadTime = 0.2;
+    range = 128;
+    projectileSpeed = 1400;
+    pellets = 1;
+    spreadRad = 0.04;
+    baseArmorPen = 0.3;
+    weaponCritBonus = 0.14;
+    meleeArcRad = (135 * Math.PI) / 180;
+  } else if (weaponKind === 'breach_axe') {
+    baseDamage = 56;
+    fireRate = 1.45;
+    burstCount = 1;
+    burstInterval = 0.1;
+    magSize = 999;
+    reloadTime = 0.2;
+    range = 142;
+    projectileSpeed = 1250;
+    pellets = 1;
+    spreadRad = 0.06;
+    baseArmorPen = 0.55;
+    weaponCritBonus = 0.1;
+    meleeArcRad = (165 * Math.PI) / 180;
   }
 
+  // Helmet / Chip / Boots bonuses
+  if (helmet?.kind === 'nvg_visor') {
+    range += 18 + helmet.tier * 8;
+  }
+
+  const chipDmgBonus = chip?.kind === 'ap_chip' ? Math.round(5 * chipMult) : 0;
+  const talentDmgBonus = (talents.strength ?? 0) * 5;
   const levelDamageMult = 1 + (save.operatorLevel - 1) * 0.03;
-  // Front-arrow penalty keeps twin-linked balanced yet rewarding without melting bosses
   const frontPenalty = frontStacks > 0 ? Math.pow(0.82, frontStacks) : 1;
+
   const damage = Math.max(
     4,
-    Math.round(baseDamage * wMult * levelDamageMult * (1 + apStacks * 0.12) * frontPenalty)
+    Math.round(
+      (baseDamage * wMult + chipDmgBonus + talentDmgBonus) *
+        levelDamageMult *
+        op.damageMult *
+        (1 + apStacks * 0.12) *
+        frontPenalty
+    )
   );
 
-  const rofMult = 1 + save.passives.fireRate * 0.035 + stimStacks * 0.22;
+  const chipRofBonus = chip?.kind === 'overclock_chip' ? 0.06 + chip.tier * 0.035 : 0;
+  const rofMult =
+    (1 +
+      save.passives.fireRate * 0.035 +
+      (talents.agile ?? 0) * 0.025 +
+      chipRofBonus +
+      stimStacks * 0.22) *
+    op.fireRateMult;
   const finalFireRate = fireRate * rofMult;
   const finalBurstCount = burstCount + multiStacks;
 
   const finalMagSize = Math.round(magSize * (1 + magStacks * 0.4));
-  const finalReloadTime = Math.max(0.55, reloadTime * Math.pow(0.78, magStacks));
+  const chipReloadMult = chip?.kind === 'overclock_chip' ? Math.max(0.65, 1 - (0.06 + chip.tier * 0.03)) : 1;
+  const finalReloadTime = Math.max(0.5, reloadTime * chipReloadMult * Math.pow(0.78, magStacks));
 
+  const chipApBonus = chip?.kind === 'ap_chip' ? 0.07 + chip.tier * 0.04 : 0;
   const armorPen = Math.min(
     0.98,
-    baseArmorPen + save.passives.armorPen * 0.035 + apStacks * 0.35
+    baseArmorPen +
+      save.passives.armorPen * 0.035 +
+      (talents.armor_pierce ?? 0) * 0.03 +
+      chipApBonus +
+      op.armorPenBonus +
+      apStacks * 0.35
   );
 
+  const helmetCritBonus = helmet?.kind === 'nvg_visor' ? 0.04 + helmet.tier * 0.025 : 0;
   const critChance = Math.min(
     0.85,
-    0.06 + save.passives.critChance * 0.022 + laserStacks * 0.14
+    0.06 +
+      weaponCritBonus +
+      save.passives.critChance * 0.022 +
+      (talents.precision ?? 0) * 0.02 +
+      helmetCritBonus +
+      op.critBonus +
+      laserStacks * 0.14
   );
-  const critMultiplier = 1.75 + laserStacks * 0.35;
+  const helmetCritDmgBonus = helmet?.kind === 'tac_helmet' ? 0.12 + helmet.tier * 0.06 : 0;
+  const critMultiplier = 1.75 + helmetCritDmgBonus + laserStacks * 0.35;
 
-  const baseHp = 100 + (save.operatorLevel - 1) * 9 + save.passives.hp * 16;
-  const armorHpBonus = armorTier > 0 ? Math.round(42 * armorMult) : 0;
-  const maxHp = Math.round((baseHp + armorHpBonus) * (1 + flakStacks * 0.3));
+  const baseHp =
+    100 + (save.operatorLevel - 1) * 9 + save.passives.hp * 16 + (talents.vitality ?? 0) * 22;
+  const armorHpBonus =
+    armor?.kind === 'juggernaut_rig'
+      ? Math.round(62 * armorMult)
+      : armor?.kind === 'stealth_vest'
+        ? Math.round(30 * armorMult)
+        : armor?.kind === 'exo_plate'
+          ? Math.round(42 * armorMult)
+          : 0;
+  const helmetHpBonus = helmet?.kind === 'tac_helmet' ? Math.round(24 * helmetMult) : 0;
+  const bootsHpBonus = boots?.kind === 'magnetic_boots' ? Math.round(20 * bootsMult) : 0;
 
-  const flatArmor =
-    (armorTier > 0 ? 2 + armorTier * 2 + Math.floor(armorLevel / 4) : 0) + flakStacks * 4;
-  const moveSpeed = 118 * (1 + stimStacks * 0.1);
+  const maxHp = Math.round(
+    (baseHp + armorHpBonus + helmetHpBonus + bootsHpBonus) * op.hpMult * (1 + flakStacks * 0.3)
+  );
+
+  const armorFlat =
+    armor?.kind === 'juggernaut_rig'
+      ? Math.round(4 + armor.tier * 2.5)
+      : armor?.kind === 'exo_plate'
+        ? Math.round(2 + armor.tier * 2 + Math.floor(getGearLevel(armor) / 4))
+        : armor?.kind === 'stealth_vest'
+          ? armor.tier
+          : 0;
+  const bootsFlat = boots?.kind === 'magnetic_boots' ? Math.round(2 + boots.tier * 1.5) : 0;
+  const flatArmor = Math.round(
+    armorFlat + bootsFlat + (talents.iron_bulwark ?? 0) * 1.5 + op.flatArmorBonus + flakStacks * 4
+  );
+
+  const vestDodge = armor?.kind === 'stealth_vest' ? 0.04 + armor.tier * 0.02 : 0;
+  const bootsDodge = boots?.kind === 'combat_boots' ? 0.03 + boots.tier * 0.02 : 0;
+  const dodgeChance = Math.min(
+    0.45,
+    vestDodge + bootsDodge + (talents.combat_insight ?? 0) * 0.015
+  );
+
+  const bootsSpeedBonus = boots?.kind === 'combat_boots' ? 0.06 + boots.tier * 0.03 : 0;
+  const vestSpeedBonus = armor?.kind === 'stealth_vest' ? 0.04 : 0;
+  const moveSpeed =
+    118 * (1 + bootsSpeedBonus + vestSpeedBonus + stimStacks * 0.1) * op.moveSpeedMult;
+
+  const waveHealBonus =
+    (talents.recover ?? 0) * 6 + (cryoModuleTier > 0 ? Math.round(8 * TIER_STYLES[cryoModuleTier as GearTier].statMult) : 0);
 
   return {
     weaponKind,
+    isMelee,
+    meleeArcRad,
     weaponTier,
     weaponLevel,
     damage,
@@ -652,10 +984,13 @@ export function computeOperatorStats(
     critMultiplier,
     maxHp,
     flatArmor,
+    dodgeChance,
     moveSpeed,
     droneTier,
     droneLevel,
     medkitTier,
     medkitLevel,
+    cryoModuleTier,
+    waveHealBonus,
   };
 }

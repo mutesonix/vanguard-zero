@@ -395,6 +395,20 @@ export function createOperatorRig(): OperatorRig {
     roughness: 0.24,
     metalness: 0.45,
   });
+  const vibroEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0xc9df42,
+    emissive: new THREE.Color(0xb8e030),
+    emissiveIntensity: 1.6,
+    roughness: 0.18,
+    metalness: 0.35,
+  });
+  const axeEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0xff9d3b,
+    emissive: new THREE.Color(0xff7e1a),
+    emissiveIntensity: 1.7,
+    roughness: 0.2,
+    metalness: 0.4,
+  });
   const nvgLensMat = new THREE.MeshStandardMaterial({
     color: 0x34784a,
     emissive: new THREE.Color(0x38a85a),
@@ -957,14 +971,195 @@ export function createOperatorRig(): OperatorRig {
     railgunGroup.add(grip);
   }
 
+  // 4) MP-9X Vector SMG ('smg')
+  const smgGroup = new THREE.Group();
+  {
+    const foldStock = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.095, 0.056), gunPolymerMat);
+    foldStock.position.set(-0.02, 0.02, 0);
+    smgGroup.add(foldStock);
+
+    const upperBodySmg = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.125, 0.082), gunSteelMat);
+    upperBodySmg.position.set(0.28, 0.035, 0);
+    smgGroup.add(upperBodySmg);
+
+    const lowerKriss = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.145, 0.074), gunPolymerMat);
+    lowerKriss.position.set(0.42, -0.055, 0);
+    lowerKriss.rotation.z = -0.16;
+    smgGroup.add(lowerKriss);
+
+    const stickMag = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.27, 0.048), gunAccentMat);
+    stickMag.position.set(0.45, -0.18, 0);
+    stickMag.rotation.z = -0.22;
+    smgGroup.add(stickMag);
+
+    const smgGrip = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.14, 0.06), gunPolymerMat);
+    smgGrip.position.set(0.16, -0.085, 0);
+    smgGrip.rotation.z = 0.24;
+    smgGroup.add(smgGrip);
+
+    const smgRail = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.022, 0.052), tierAccentMat);
+    smgRail.position.set(0.32, 0.105, 0);
+    smgGroup.add(smgRail);
+
+    const microOptic = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.068, 0.062), gunPolymerMat);
+    microOptic.position.set(0.26, 0.145, 0);
+    smgGroup.add(microOptic);
+
+    const smgReticle = new THREE.Mesh(new THREE.SphereGeometry(0.013, 6, 5), opticRedMat);
+    smgReticle.position.set(0.29, 0.15, 0);
+    smgGroup.add(smgReticle);
+
+    const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.034, 0.24, 8), gunSteelMat);
+    shroud.rotation.z = Math.PI * 0.5;
+    shroud.position.set(0.60, 0.035, 0);
+    smgGroup.add(shroud);
+  }
+
+  // 5) M200-K Anti-Materiel Sniper ('sniper')
+  const sniperGroup = new THREE.Group();
+  {
+    const chassisStock = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.145, 0.078), gunPolymerMat);
+    chassisStock.position.set(-0.10, -0.01, 0);
+    sniperGroup.add(chassisStock);
+
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.15, 0.094), gunSteelMat);
+    receiver.position.set(0.30, 0.02, 0);
+    sniperGroup.add(receiver);
+
+    const sniperRail = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.025, 0.058), tierAccentMat);
+    sniperRail.position.set(0.52, 0.105, 0);
+    sniperGroup.add(sniperRail);
+
+    const boxMag = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 0.066), gunAccentMat);
+    boxMag.position.set(0.34, -0.11, 0);
+    sniperGroup.add(boxMag);
+
+    const sniperGrip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.15, 0.065), gunPolymerMat);
+    sniperGrip.position.set(0.13, -0.10, 0);
+    sniperGrip.rotation.z = 0.22;
+    sniperGroup.add(sniperGrip);
+
+    const longHandguard = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.105, 0.088), gunPolymerMat);
+    longHandguard.position.set(0.76, 0.03, 0);
+    sniperGroup.add(longHandguard);
+
+    const longBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.030, 0.62, 8), gunSteelMat);
+    longBarrel.rotation.z = Math.PI * 0.5;
+    longBarrel.position.set(1.24, 0.04, 0);
+    sniperGroup.add(longBarrel);
+
+    const heavySuppressor = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.36, 10), gunPolymerMat);
+    heavySuppressor.rotation.z = Math.PI * 0.5;
+    heavySuppressor.position.set(1.62, 0.04, 0);
+    sniperGroup.add(heavySuppressor);
+
+    // Long-range magnified optic scope + rings
+    const scopeTube = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.038, 0.48, 10), gunSteelMat);
+    scopeTube.rotation.z = Math.PI * 0.5;
+    scopeTube.position.set(0.38, 0.185, 0);
+    sniperGroup.add(scopeTube);
+
+    const scopeBell = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.042, 0.12, 10), gunPolymerMat);
+    scopeBell.rotation.z = Math.PI * 0.5;
+    scopeBell.position.set(0.64, 0.185, 0);
+    sniperGroup.add(scopeBell);
+
+    const scopeLens = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.016, 10), opticRedMat);
+    scopeLens.rotation.z = Math.PI * 0.5;
+    scopeLens.position.set(0.70, 0.185, 0);
+    sniperGroup.add(scopeLens);
+  }
+
+  // 6) VB-4 Vibro-Katana ('vibro_blade')
+  const vibroBladeGroup = new THREE.Group();
+  {
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.36, 8), gunPolymerMat);
+    hilt.rotation.z = Math.PI * 0.5;
+    hilt.position.set(0.24, 0.0, 0);
+    vibroBladeGroup.add(hilt);
+
+    const pommel = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.038, 0.06, 8), tierAccentMat);
+    pommel.rotation.z = Math.PI * 0.5;
+    pommel.position.set(0.05, 0.0, 0);
+    vibroBladeGroup.add(pommel);
+
+    const tsuba = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.18, 0.14), gunSteelMat);
+    tsuba.position.set(0.43, 0.01, 0);
+    vibroBladeGroup.add(tsuba);
+
+    // Sleek dark-steel katana spine
+    const bladeSpine = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.072, 0.024), gunSteelMat);
+    bladeSpine.position.set(1.03, 0.045, 0);
+    bladeSpine.rotation.z = 0.045;
+    vibroBladeGroup.add(bladeSpine);
+
+    // Glowing chartreuse (#c9df42) high-frequency vibro cutting edge
+    const vibroEdge = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.032, 0.014), vibroEdgeMat);
+    vibroEdge.position.set(1.05, 0.002, 0);
+    vibroEdge.rotation.z = 0.045;
+    vibroBladeGroup.add(vibroEdge);
+
+    // Angled tanto tip
+    const bladeTip = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.22, 4), vibroEdgeMat);
+    bladeTip.rotation.z = -Math.PI * 0.5 + 0.06;
+    bladeTip.position.set(1.72, 0.055, 0);
+    vibroBladeGroup.add(bladeTip);
+  }
+
+  // 7) AX-9 Kinetic Breaching Axe ('breach_axe')
+  const breachAxeGroup = new THREE.Group();
+  {
+    const haft = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 1.38, 8), gunPolymerMat);
+    haft.rotation.z = Math.PI * 0.5;
+    haft.position.set(0.64, 0.0, 0);
+    breachAxeGroup.add(haft);
+
+    const gripWrap = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.38, 8), gunAccentMat);
+    gripWrap.rotation.z = Math.PI * 0.5;
+    gripWrap.position.set(0.26, 0.0, 0);
+    breachAxeGroup.add(gripWrap);
+
+    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.12), tierAccentMat);
+    collar.position.set(1.24, 0.0, 0);
+    breachAxeGroup.add(collar);
+
+    // Heavy armored axe head
+    const axeHead = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 0.068), gunSteelMat);
+    axeHead.position.set(1.28, -0.14, 0);
+    breachAxeGroup.add(axeHead);
+
+    // Rear breaching spike
+    const rearPick = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.26, 4), gunSteelMat);
+    rearPick.position.set(1.26, 0.18, 0);
+    breachAxeGroup.add(rearPick);
+
+    // Glowing orange-amber (#ff9d3b) kinetic bevel edge
+    const kineticEdge = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.085, 0.032), axeEdgeMat);
+    kineticEdge.position.set(1.30, -0.34, 0);
+    breachAxeGroup.add(kineticEdge);
+  }
+
   const weapons: Record<RenderWeaponKind, THREE.Group> = {
     pistol: pistolGroup,
     rifle: rifleGroup,
     shotgun: shotgunGroup,
     railgun: railgunGroup,
+    smg: smgGroup,
+    sniper: sniperGroup,
+    vibro_blade: vibroBladeGroup,
+    breach_axe: breachAxeGroup,
   };
 
-  weaponRecoilGroup.add(pistolGroup, rifleGroup, shotgunGroup, railgunGroup);
+  weaponRecoilGroup.add(
+    pistolGroup,
+    rifleGroup,
+    shotgunGroup,
+    railgunGroup,
+    smgGroup,
+    sniperGroup,
+    vibroBladeGroup,
+    breachAxeGroup
+  );
 
   const muzzleFlash = createMuzzleFlashStar(1.0);
   weaponRecoilGroup.add(muzzleFlash);
@@ -974,6 +1169,10 @@ export function createOperatorRig(): OperatorRig {
     rifle: { x: 1.33, y: 0.03 },
     shotgun: { x: 1.24, y: 0.03 },
     railgun: { x: 1.44, y: 0.03 },
+    smg: { x: 0.74, y: 0.035 },
+    sniper: { x: 1.80, y: 0.04 },
+    vibro_blade: { x: 1.65, y: 0.04 },
+    breach_axe: { x: 1.36, y: -0.15 },
   };
 
   const muzzleLocalPos = new THREE.Vector3(1.55, 1.18, 0.22);
@@ -1030,6 +1229,7 @@ export function createOperatorRig(): OperatorRig {
   let antennaBendZ = 0;
   let pumpTimer = 0;
   let prevMuzzleFlash = 0;
+  let meleeSwingDir = 1;
   let hitFlinch = 0;
   let prevHitFlash = 0;
 
@@ -1063,10 +1263,15 @@ export function createOperatorRig(): OperatorRig {
     group.rotation.y = -state.angle;
 
     // 2. Detect new shot & hit impulses
+    const isMeleeWeapon =
+      state.weaponKind === 'vibro_blade' || state.weaponKind === 'breach_axe';
     const shotJustFired = state.muzzleFlashTimer > prevMuzzleFlash + 0.01;
     prevMuzzleFlash = state.muzzleFlashTimer;
     if (shotJustFired && state.weaponKind === 'shotgun') {
       pumpTimer = 0.24;
+    }
+    if (shotJustFired && isMeleeWeapon) {
+      meleeSwingDir = -meleeSwingDir;
     }
     if (pumpTimer > 0) {
       pumpTimer = Math.max(0, pumpTimer - dt);
@@ -1147,7 +1352,14 @@ export function createOperatorRig(): OperatorRig {
     let leftArmRotZ = 0;
     let magDropY = 0;
 
-    if (state.reloading) {
+    if (isMeleeWeapon && state.muzzleFlashTimer > 0) {
+      // Snappy horizontal cleave swing animation for Vibro-Katana & Breach Axe
+      const swingDur = state.weaponKind === 'breach_axe' ? 0.16 : 0.12;
+      const swingP = 1 - Math.max(0, Math.min(1, state.muzzleFlashTimer / swingDur));
+      targetWeaponRotY = meleeSwingDir * (-1.45 + swingP * 2.9);
+      targetWeaponRotZ = -0.28 + Math.sin(swingP * Math.PI) * 0.42;
+      targetWeaponRotX = meleeSwingDir * 0.45;
+    } else if (state.reloading) {
       if (reloadP < 0.22) {
         // Stage 1: Cant weapon sideways & tilt up
         const t = reloadP / 0.22;
@@ -1186,8 +1398,8 @@ export function createOperatorRig(): OperatorRig {
       }
     }
 
-    const lerpSpeed = Math.min(1, dt * 18);
-    weaponRecoilGroup.position.x = -recoilUnits;
+    const lerpSpeed = Math.min(1, dt * (isMeleeWeapon && state.muzzleFlashTimer > 0 ? 34 : 18));
+    weaponRecoilGroup.position.x = isMeleeWeapon ? 0.08 : -recoilUnits;
     weaponRecoilGroup.position.y = Math.sin(animTime * 2.6) * 0.008 * (1 - smoothMoveBlend);
     weaponRecoilGroup.rotation.y += (targetWeaponRotY - weaponRecoilGroup.rotation.y) * lerpSpeed;
     weaponRecoilGroup.rotation.z += (targetWeaponRotZ - weaponRecoilGroup.rotation.z) * lerpSpeed;
@@ -1232,17 +1444,17 @@ export function createOperatorRig(): OperatorRig {
     const strobe = Math.pow(0.5 + 0.5 * Math.sin(animTime * 4.2), 6);
     iffAccentMat.emissiveIntensity = 0.55 + strobe * 1.35;
 
-    // 7. Muzzle flash star toggle
-    if (state.muzzleFlashTimer > 0) {
+    // 7. Muzzle flash star toggle (hidden for melee weapons)
+    if (state.muzzleFlashTimer > 0 && !isMeleeWeapon) {
       muzzleFlash.visible = true;
       flashSpin += 1.9 + dt * 45;
       muzzleFlash.rotation.x = flashSpin;
       const wScale =
         state.weaponKind === 'shotgun'
           ? 1.38
-          : state.weaponKind === 'railgun'
+          : state.weaponKind === 'railgun' || state.weaponKind === 'sniper'
             ? 1.28
-            : state.weaponKind === 'pistol'
+            : state.weaponKind === 'pistol' || state.weaponKind === 'smg'
               ? 0.74
               : 0.96;
       const jitter = 0.85 + (Math.sin(flashSpin * 3.7) * 0.5 + 0.5) * 0.35;

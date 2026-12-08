@@ -31,6 +31,7 @@ import type {
   RenderEmpPulse,
   RenderEnemyState,
   RenderHazardState,
+  RenderMeleeSlash,
   RenderMortarState,
   RenderObstacleState,
   RenderPickupState,
@@ -53,6 +54,7 @@ const MAX_ICHOR_DROPLETS = 180;
 const MAX_SMOKE_PUFFS = 120;
 const MAX_SMOKE_TRAILS = 36;
 const MAX_EMP_PULSES = 8;
+const MAX_MELEE_SLASHES = 6;
 const DUST_COUNT = 260;
 
 const SECTOR_MAP_URLS = [
@@ -104,6 +106,11 @@ interface EmpPulseSlot {
   outerMat: THREE.MeshBasicMaterial;
   innerMesh: THREE.Mesh;
   innerMat: THREE.MeshBasicMaterial;
+}
+
+interface MeleeSlashSlot {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
 }
 
 interface DroneVisual {
@@ -195,6 +202,49 @@ function createCrossedTracerGeometry(): THREE.BufferGeometry {
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+/**
+ * Glowing 3D crescent slash arc in XZ plane centered at origin, pointing along +X.
+ * Radius = 1.0, smoothly tapering to sharp tips at both ends.
+ */
+function createMeleeCrescentGeometry(segments = 24): THREE.BufferGeometry {
+  const halfArc = Math.PI * 0.44;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments; // 0..1
+    const theta = -halfArc + t * halfArc * 2;
+    const taper = Math.sin(t * Math.PI); // 0 at ends, 1 at center
+    const outerR = 1.0;
+    const innerR = 1.0 - 0.44 * Math.pow(taper, 0.72);
+
+    const cos = Math.cos(theta);
+    const sin = Math.sin(theta);
+
+    // Outer vertex
+    positions.push(cos * outerR, 0, sin * outerR);
+    uvs.push(t, 1);
+
+    // Inner vertex
+    positions.push(cos * innerR, 0, sin * innerR);
+    uvs.push(t, 0);
+
+    if (i < segments) {
+      const base = i * 2;
+      indices.push(base, base + 1, base + 2);
+      indices.push(base + 1, base + 3, base + 2);
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geom.setIndex(indices);
   geom.computeVertexNormals();
   return geom;
@@ -341,6 +391,7 @@ export class ThreeCombatRenderer {
   private unitRingXZ: THREE.RingGeometry;
   private empOuterRingGeom: THREE.RingGeometry;
   private empInnerRingGeom: THREE.RingGeometry;
+  private meleeCrescentGeom: THREE.BufferGeometry;
   private mortarProjGeom: THREE.SphereGeometry;
   private tracerGeom: THREE.BufferGeometry;
   private smokeTrailGeom: THREE.PlaneGeometry;
@@ -349,6 +400,7 @@ export class ThreeCombatRenderer {
   private tracerPools: Record<TracerKind, TracerPoolSlot[]>;
   private smokeTrailPool: SmokeTrailSlot[] = [];
   private empPulsePool: EmpPulseSlot[] = [];
+  private meleeSlashPool: MeleeSlashSlot[] = [];
 
   // Instanced VFX meshes
   private shellInstanced: THREE.InstancedMesh;
@@ -443,6 +495,8 @@ export class ThreeCombatRenderer {
 
     this.empInnerRingGeom = new THREE.RingGeometry(0.62, 0.86, 48);
     this.empInnerRingGeom.rotateX(-Math.PI * 0.5);
+
+    this.meleeCrescentGeom = createMeleeCrescentGeometry(24);
 
     this.mortarProjGeom = new THREE.SphereGeometry(0.44, 10, 10);
     this.tracerGeom = createCrossedTracerGeometry();
@@ -616,6 +670,7 @@ export class ThreeCombatRenderer {
       railgun: this.createTracerSubPool(8, 0xffffff, 0x3de8ff),
       drone: this.createTracerSubPool(12, 0xe8ffba, 0x7ce846),
       ricochet: this.createTracerSubPool(10, 0xfff0c2, 0xff8c29),
+      melee: this.createTracerSubPool(8, 0xf6ff9e, 0xc9df42),
     };
 
     for (let i = 0; i < MAX_SMOKE_TRAILS; i++) {
@@ -670,6 +725,26 @@ export class ThreeCombatRenderer {
       this.scene.add(innerMesh);
 
       this.empPulsePool.push({ outerMesh, outerMat, innerMesh, innerMat });
+    }
+
+    // Pre-allocated 3D Melee Crescent Slash pool (6 meshes, zero per-frame allocations)
+    for (let i = 0; i < MAX_MELEE_SLASHES; i++) {
+      const material = new THREE.MeshBasicMaterial({
+        color: 0xc9df42,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(this.meleeCrescentGeom, material);
+      mesh.position.y = 1.15;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 5;
+      this.scene.add(mesh);
+      this.meleeSlashPool.push({ mesh, material });
     }
 
     // 11. Instanced VFX Meshes (Shells, Sparks, Wet Ichor, Smoke Puffs)
@@ -1989,10 +2064,11 @@ export class ThreeCombatRenderer {
     this.syncMortars(state.mortars, state.arenaW, state.arenaH, state.runTime);
     this.syncHazards(state.hazards, state.arenaW, state.arenaH, state.runTime);
 
-    // 5. Sync High-Speed Ballistics, EMP Shockwaves & Instanced Particle Systems
+    // 5. Sync High-Speed Ballistics, EMP Shockwaves, Melee Slashes & Instanced Particle Systems
     this.syncTracers(state.tracers, state.arenaW, state.arenaH);
     this.syncSmokeTrails(state.smokeTrails, state.arenaW, state.arenaH);
     this.syncEmpPulses(state.empPulses, state.arenaW, state.arenaH);
+    this.syncMeleeSlashes(state.meleeSlashes, state.arenaW, state.arenaH);
     this.syncShells(state.shells, state.arenaW, state.arenaH);
     this.syncSparks(state.sparks, state.arenaW, state.arenaH);
 
@@ -2128,25 +2204,33 @@ export class ThreeCombatRenderer {
     }
 
     // High-Impact Dynamic Muzzle Flash PointLight (95..135 burst) + 3D Flash Star
-    if (player.muzzleFlashTimer > 0) {
+    const isMelee = player.weaponKind === 'vibro_blade' || player.weaponKind === 'breach_axe';
+    if (player.muzzleFlashTimer > 0 && isMelee) {
+      const ratio = clamp(player.muzzleFlashTimer / 0.14, 0, 1);
+      const isHeavy = player.weaponKind === 'breach_axe';
+      this.muzzleLight.color.setHex(isHeavy ? 0xff9d3b : 0xc9df42);
+      this.muzzleLight.position.set(px + dirX * 1.4, 1.35, pz + dirZ * 1.4);
+      this.muzzleLight.intensity = (isHeavy ? 68 : 48) * ratio;
+      this.muzzleFlashMesh.visible = false;
+    } else if (player.muzzleFlashTimer > 0) {
       const ratio = clamp(player.muzzleFlashTimer / 0.06, 0, 1);
-      const isRail = player.weaponKind === 'railgun';
-      this.muzzleLight.color.setHex(isRail ? 0x7ce8ff : 0xffbe52);
+      const isRail = player.weaponKind === 'railgun' || player.weaponKind === 'sniper';
+      this.muzzleLight.color.setHex(player.weaponKind === 'railgun' ? 0x7ce8ff : 0xffbe52);
       this.muzzleLight.position.set(mx + dirX * 0.45, my + 0.25, mz + dirZ * 0.45);
       const burstPeak = isRail ? 135 : player.weaponKind === 'shotgun' ? 122 : 102;
       this.muzzleLight.intensity = burstPeak * ratio;
 
-      this.muzzleFlashMat.color.setHex(isRail ? 0x9cf3ff : 0xffdf8a);
+      this.muzzleFlashMat.color.setHex(player.weaponKind === 'railgun' ? 0x9cf3ff : 0xffdf8a);
       this.muzzleFlashMat.opacity = 0.85 * ratio;
       this.muzzleFlashMesh.visible = true;
       this.muzzleFlashMesh.position.set(mx, my, mz);
       this.muzzleFlashMesh.lookAt(mx + dirX * 4, my, mz + dirZ * 4);
-      const isPistol = player.weaponKind === 'pistol';
+      const isCompact = player.weaponKind === 'pistol' || player.weaponKind === 'smg';
       const flashLen =
-        (isRail ? 2.2 : player.weaponKind === 'shotgun' ? 1.8 : isPistol ? 0.92 : 1.35) *
+        (isRail ? 2.2 : player.weaponKind === 'shotgun' ? 1.8 : isCompact ? 0.92 : 1.35) *
         (0.65 + ratio * 0.55);
       const flashWid =
-        (isRail ? 0.95 : player.weaponKind === 'shotgun' ? 1.05 : isPistol ? 0.52 : 0.72) *
+        (isRail ? 0.95 : player.weaponKind === 'shotgun' ? 1.05 : isCompact ? 0.52 : 0.72) *
         (0.65 + ratio * 0.45);
       this.muzzleFlashMesh.scale.set(flashWid, flashWid, flashLen);
     } else {
@@ -2154,8 +2238,8 @@ export class ThreeCombatRenderer {
       this.muzzleFlashMesh.visible = false;
     }
 
-    // IR Laser Sight Beam & Target Contact Dot
-    if (player.reloading) {
+    // IR Laser Sight Beam & Target Contact Dot (disabled for melee weapons & during reload)
+    if (player.reloading || isMelee) {
       this.laserBeam.visible = false;
       this.laserDot.visible = false;
     } else if (player.targetX !== null && player.targetY !== null) {
@@ -2617,6 +2701,7 @@ export class ThreeCombatRenderer {
       railgun: 0,
       drone: 0,
       ricochet: 0,
+      melee: 0,
     };
 
     for (let i = 0; i < tracers.length; i++) {
@@ -2636,7 +2721,14 @@ export class ThreeCombatRenderer {
       const slot = pool[idx];
       const lifeRatio = clamp(tr.life / Math.max(0.001, tr.maxLife), 0, 1);
 
-      const widthMult = tr.kind === 'railgun' ? 2.25 : tr.kind === 'shotgun' ? 1.35 : 1.15;
+      const widthMult =
+        tr.kind === 'railgun'
+          ? 2.25
+          : tr.kind === 'melee'
+            ? 2.1
+            : tr.kind === 'shotgun'
+              ? 1.35
+              : 1.15;
       const worldWidth = Math.max(0.14, tr.width * SCALE * widthMult);
       const yPos = tr.kind === 'drone' ? 2.15 : 1.15;
 
@@ -2735,6 +2827,43 @@ export class ThreeCombatRenderer {
       const slot = this.empPulsePool[i];
       slot.outerMesh.visible = false;
       slot.innerMesh.visible = false;
+    }
+  }
+
+  private syncMeleeSlashes(
+    slashes: RenderMeleeSlash[] | undefined,
+    arenaW: number,
+    arenaH: number
+  ): void {
+    let used = 0;
+
+    if (slashes && slashes.length > 0) {
+      const count = Math.min(slashes.length, MAX_MELEE_SLASHES);
+      for (let i = 0; i < count; i++) {
+        const sl = slashes[i];
+        const life = clamp(sl.lifeRatio, 0, 1);
+        if (life <= 0.001) continue;
+
+        const slot = this.meleeSlashPool[used++];
+        const wx = this.toWorldX(sl.x, arenaW);
+        const wz = this.toWorldZ(sl.y, arenaH);
+        const progress = 1 - life;
+        const worldR = Math.max(1.2, sl.radius * SCALE) * (0.72 + progress * 0.36);
+        const arcScale = clamp(sl.arcRad / (Math.PI * 0.88), 0.75, 1.45);
+
+        slot.mesh.visible = true;
+        slot.mesh.position.set(wx, sl.heavy ? 1.05 : 1.18, wz);
+        // Align crescent +X axis to aim angle and whip slightly forward during cleave
+        slot.mesh.rotation.set(sl.heavy ? 0.08 : -0.06, -sl.angle - 0.25 + progress * 0.5, 0);
+        slot.mesh.scale.set(worldR, 1, worldR * arcScale);
+
+        slot.material.color.set(sl.color || (sl.heavy ? '#ff9d3b' : '#c9df42'));
+        slot.material.opacity = clamp(Math.pow(life, 0.65) * (sl.heavy ? 0.92 : 0.86), 0, 0.95);
+      }
+    }
+
+    for (let i = used; i < MAX_MELEE_SLASHES; i++) {
+      this.meleeSlashPool[i].mesh.visible = false;
     }
   }
 
@@ -3434,6 +3563,12 @@ export class ThreeCombatRenderer {
     }
     this.empPulsePool.length = 0;
 
+    for (const slot of this.meleeSlashPool) {
+      this.scene.remove(slot.mesh);
+      slot.material.dispose();
+    }
+    this.meleeSlashPool.length = 0;
+
     // Dispose remaining scene objects
     disposeObject3D(this.scene);
 
@@ -3443,6 +3578,7 @@ export class ThreeCombatRenderer {
     this.unitRingXZ.dispose();
     this.empOuterRingGeom.dispose();
     this.empInnerRingGeom.dispose();
+    this.meleeCrescentGeom.dispose();
     this.mortarProjGeom.dispose();
     this.tracerGeom.dispose();
     this.smokeTrailGeom.dispose();

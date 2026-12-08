@@ -49,13 +49,16 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
         ? 'bg-[#e3cc2e] shadow-[0_0_8px_rgba(227,204,46,0.45)]'
         : 'bg-gradient-to-r from-[#88be5c] to-[#c9df42] shadow-[0_0_8px_rgba(201,223,66,0.45)]';
 
+  const isMeleeWeapon = snapshot.maxAmmo >= 500;
   // Magazine block readout (cap visible blocks to 12 for crisp mobile alignment)
-  const blockCount = Math.min(12, Math.max(4, snapshot.maxAmmo));
-  const filledBlocks = snapshot.reloading
-    ? Math.floor(snapshot.reloadProgress * blockCount)
-    : Math.ceil((snapshot.ammo / Math.max(1, snapshot.maxAmmo)) * blockCount);
+  const blockCount = isMeleeWeapon ? 8 : Math.min(12, Math.max(4, snapshot.maxAmmo));
+  const filledBlocks = isMeleeWeapon
+    ? blockCount
+    : snapshot.reloading
+      ? Math.floor(snapshot.reloadProgress * blockCount)
+      : Math.ceil((snapshot.ammo / Math.max(1, snapshot.maxAmmo)) * blockCount);
 
-  const isLowAmmo = snapshot.ammo <= Math.max(2, Math.floor(snapshot.maxAmmo * 0.25));
+  const isLowAmmo = !isMeleeWeapon && snapshot.ammo <= Math.max(2, Math.floor(snapshot.maxAmmo * 0.25));
 
   const perkEntries = (Object.entries(activePerks.stacks) as [PerkId, number][]).filter(
     ([, count]) => count > 0
@@ -234,7 +237,11 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
                   {snapshot.weaponLabel} {tierStyle.mkLabel}
                 </span>
 
-                {snapshot.reloading ? (
+                {isMeleeWeapon ? (
+                  <span className="font-mono-tac text-[10px] font-bold text-[#c9df42] shrink-0">
+                    MELEE ∞
+                  </span>
+                ) : snapshot.reloading ? (
                   <span className="font-mono-tac text-[9px] font-bold text-[#e3cc2e] shrink-0 animate-pulse">
                     RLD {Math.round(snapshot.reloadProgress * 100)}%
                   </span>

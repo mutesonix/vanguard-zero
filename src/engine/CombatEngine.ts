@@ -4,6 +4,7 @@ import {
   TIER_STYLES,
   computeOperatorStats,
   createGearItem,
+  getOperatorDef,
 } from '../data/gameData';
 import type {
   ActiveRunPerkState,
@@ -31,6 +32,7 @@ import type {
   RenderEnemyState,
   RenderFloatingText,
   RenderHazardState,
+  RenderMeleeSlash,
   RenderMortarState,
   RenderObstacleState,
   RenderPickupState,
@@ -120,7 +122,7 @@ interface Projectile {
   radius: number;
   life: number;
   maxLife: number;
-  weaponKind: 'pistol' | 'rifle' | 'shotgun' | 'railgun' | 'drone';
+  weaponKind: 'pistol' | 'rifle' | 'shotgun' | 'railgun' | 'smg' | 'sniper' | 'melee' | 'drone';
   pierceLeft: number;
   bouncesLeft: number;
   hitIds: Set<number>;
@@ -260,6 +262,18 @@ interface EmpPulse {
   maxRadius: number;
   life: number;
   maxLife: number;
+}
+
+interface MeleeSlashEffect {
+  x: number;
+  y: number;
+  angle: number;
+  arcRad: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  heavy: boolean;
 }
 
 interface FloatingText {
@@ -561,6 +575,7 @@ export class CombatEngine {
   private creditsInWave = 0;
   private partsEarnedRun = 0;
   private partsInWave = 0;
+  private gemsEarnedRun = 0;
   private operatorXpEarnedRun = 0;
   private cratesCollectedRun = 0;
   private cratesInWave = 0;
@@ -579,6 +594,7 @@ export class CombatEngine {
   private smokeTrails: SmokeTrail[] = [];
   private dynamicLights: DynamicLight[] = [];
   private empPulses: EmpPulse[] = [];
+  private meleeSlashes: MeleeSlashEffect[] = [];
   private mortars: MortarLob[] = [];
   private acidPools: AcidPool[] = [];
   private cryoZones: CryoZone[] = [];
@@ -731,6 +747,21 @@ export class CombatEngine {
 
     this.perks = { stacks: {} };
     this.runMaxHpPenalty = 0;
+
+    // VALKYRIE-X (or any operator with startsWithFreePerk) grants 1 random strong starter perk
+    const opDef = getOperatorDef(this.saveData.selectedOperator ?? 'vanguard');
+    if (opDef.startsWithFreePerk) {
+      const starterPerks: PerkId[] = [
+        'adrenaline_stim',
+        'ap_rounds',
+        'laser_targeter',
+        'front_arrow',
+        'flak_vest',
+      ];
+      const chosenStarter = starterPerks[Math.floor(Math.random() * starterPerks.length)];
+      this.perks.stacks[chosenStarter] = 1;
+    }
+
     this.stats = computeOperatorStats(this.saveData, this.perks);
 
     this.wave = 1;
@@ -740,6 +771,7 @@ export class CombatEngine {
     this.totalKills = 0;
     this.creditsEarnedRun = 0;
     this.partsEarnedRun = 0;
+    this.gemsEarnedRun = 0;
     this.operatorXpEarnedRun = 0;
     this.cratesCollectedRun = 0;
     this.tookDamageThisWave = false;
@@ -757,7 +789,7 @@ export class CombatEngine {
     this.lastReloadChatterAt = -99;
 
     this.player.hp = this.getEffectiveMaxHp();
-    this.player.ammo = this.stats.magSize;
+    this.player.ammo = this.stats.isMelee ? 999 : this.stats.magSize;
     this.player.reloading = false;
     this.player.reloadTimer = 0;
     this.player.fireCooldown = 0.25;
@@ -787,7 +819,7 @@ export class CombatEngine {
     const nextMaxHp = this.getEffectiveMaxHp();
     const hpDelta = Math.max(0, nextMaxHp - prevMaxHp);
     this.player.hp = clamp(this.player.hp + hpDelta, 1, nextMaxHp);
-    this.player.ammo = this.stats.magSize;
+    this.player.ammo = this.stats.isMelee ? 999 : this.stats.magSize;
     this.player.reloading = false;
     this.player.reloadTimer = 0;
     this.player.burstRemaining = 0;
@@ -888,6 +920,7 @@ export class CombatEngine {
     this.smokeTrails = [];
     this.dynamicLights = [];
     this.empPulses = [];
+    this.meleeSlashes = [];
     this.mortars = [];
     this.acidPools = [];
     this.cryoZones = [];
@@ -1745,10 +1778,23 @@ export class CombatEngine {
       lifeRatio: clamp(ep.life / ep.maxLife, 0, 1),
     }));
 
+    const meleeSlashes: RenderMeleeSlash[] = this.meleeSlashes.map((sl) => ({
+      x: sl.x,
+      y: sl.y,
+      angle: sl.angle,
+      arcRad: sl.arcRad,
+      radius: sl.radius,
+      lifeRatio: clamp(sl.life / sl.maxLife, 0, 1),
+      color: sl.color,
+      heavy: sl.heavy,
+    }));
+
+    const visualWave = this.wave + (this.saveData?.selectedSector ?? 0) * 5;
+
     return {
       arenaW: ARENA_W,
       arenaH: ARENA_H,
-      wave: this.wave,
+      wave: visualWave,
       runTime: this.runTime,
       shakeX: this.currentShakeX,
       shakeY: this.currentShakeY,
@@ -1765,8 +1811,12 @@ export class CombatEngine {
         muzzleX,
         muzzleY,
         hitFlashTimer: p.hitFlashTimer,
-        reloading: p.reloading,
-        reloadProgress: p.reloading ? clamp(p.reloadTimer / reloadTime, 0, 1) : 1,
+        reloading: this.stats.isMelee ? false : p.reloading,
+        reloadProgress: this.stats.isMelee
+          ? 1
+          : p.reloading
+            ? clamp(p.reloadTimer / reloadTime, 0, 1)
+            : 1,
         weaponKind,
         weaponTier,
         range,
@@ -1790,6 +1840,7 @@ export class CombatEngine {
       floatingTexts,
       dynamicLights,
       empPulses,
+      meleeSlashes,
       joystick: {
         active: this.joystick.active,
         originX: this.joystick.originX,
@@ -1976,14 +2027,15 @@ export class CombatEngine {
       p.angle = lerpAngle(p.angle, targetAngle, dt * 16);
 
       const angleDiff = Math.abs(normalizeAngle(targetAngle - p.angle));
+      const aimTolerance = this.stats.isMelee ? 0.55 : 0.34;
 
-      if (!p.reloading && angleDiff < 0.34) {
+      if ((!p.reloading || this.stats.isMelee) && angleDiff < aimTolerance) {
         if (p.burstRemaining > 0) {
           p.burstTimer -= dt;
           if (p.burstTimer <= 0) {
             this.fireOperatorShot();
             p.burstRemaining -= 1;
-            if (p.burstRemaining > 0 && p.ammo > 0) {
+            if (p.burstRemaining > 0 && (this.stats.isMelee || p.ammo > 0)) {
               p.burstTimer = this.stats.burstInterval;
             } else {
               p.burstRemaining = 0;
@@ -1991,13 +2043,15 @@ export class CombatEngine {
             }
           }
         } else if (p.fireCooldown <= 0) {
-          if (p.ammo <= 0) {
+          if (!this.stats.isMelee && p.ammo <= 0) {
             this.startReload();
           } else {
-            p.burstRemaining = Math.min(this.stats.burstCount, p.ammo);
+            p.burstRemaining = this.stats.isMelee
+              ? this.stats.burstCount
+              : Math.min(this.stats.burstCount, p.ammo);
             this.fireOperatorShot();
             p.burstRemaining -= 1;
-            if (p.burstRemaining > 0 && p.ammo > 0) {
+            if (p.burstRemaining > 0 && (this.stats.isMelee || p.ammo > 0)) {
               p.burstTimer = this.stats.burstInterval;
             } else {
               p.burstRemaining = 0;
@@ -2010,7 +2064,7 @@ export class CombatEngine {
   }
 
   private startReload(): void {
-    if (this.player.reloading) return;
+    if (this.stats.isMelee || this.player.reloading) return;
     this.player.reloading = true;
     this.player.reloadTimer = 0;
     this.player.burstRemaining = 0;
@@ -2034,7 +2088,8 @@ export class CombatEngine {
 
   private acquireTarget(): Enemy | null {
     const p = this.player;
-    const rangeSq = this.stats.range * this.stats.range;
+    const acquireRange = this.stats.isMelee ? this.stats.range * 1.1 : this.stats.range;
+    const rangeSq = acquireRange * acquireRange;
     let bestVisible: Enemy | null = null;
     let bestVisibleScore = Infinity;
     let bestFallback: Enemy | null = null;
@@ -2066,7 +2121,9 @@ export class CombatEngine {
     return bestVisible ?? bestFallback;
   }
 
-  private getSupersonicSpeed(kind: 'pistol' | 'rifle' | 'shotgun' | 'railgun' | 'drone'): number {
+  private getSupersonicSpeed(
+    kind: 'pistol' | 'rifle' | 'shotgun' | 'railgun' | 'smg' | 'sniper' | 'melee' | 'drone'
+  ): number {
     switch (kind) {
       case 'pistol':
         return 2400;
@@ -2076,6 +2133,12 @@ export class CombatEngine {
         return 2400;
       case 'railgun':
         return 4600;
+      case 'smg':
+        return 2650;
+      case 'sniper':
+        return 4800;
+      case 'melee':
+        return 920;
       case 'drone':
         return 2600;
     }
@@ -2086,30 +2149,51 @@ export class CombatEngine {
     originY: number,
     shotAngle: number,
     speed: number,
-    weaponKind: 'pistol' | 'rifle' | 'shotgun' | 'railgun',
+    weaponKind: 'pistol' | 'rifle' | 'shotgun' | 'railgun' | 'smg' | 'sniper' | 'melee',
     pierceLeft: number,
     bouncesLeft: number,
     incendiaryStacks: number,
     bracedSandbagId: number | null,
-    rangeMargin: number
+    rangeMargin: number,
+    damageOverride?: number,
+    maxRangeOverride?: number
   ): void {
-    const tracerKind: RenderTracerStreak['kind'] = weaponKind === 'pistol' ? 'rifle' : weaponKind;
+    const tracerKind: RenderTracerStreak['kind'] =
+      weaponKind === 'melee'
+        ? 'melee'
+        : weaponKind === 'sniper'
+          ? 'railgun'
+          : weaponKind === 'pistol' || weaponKind === 'smg'
+            ? 'rifle'
+            : weaponKind;
     const tracerMaxLife =
       weaponKind === 'railgun'
         ? 0.24
-        : weaponKind === 'pistol'
-          ? 0.075
-          : weaponKind === 'shotgun'
-            ? 0.075
-            : 0.09;
+        : weaponKind === 'sniper'
+          ? 0.22
+          : weaponKind === 'melee'
+            ? 0.14
+            : weaponKind === 'smg'
+              ? 0.055
+              : weaponKind === 'pistol'
+                ? 0.075
+                : weaponKind === 'shotgun'
+                  ? 0.075
+                  : 0.09;
     const tracerWidth =
       weaponKind === 'railgun'
         ? 3.4
-        : weaponKind === 'pistol'
-          ? 1.25
-          : weaponKind === 'shotgun'
-            ? 1.35
-            : 1.65;
+        : weaponKind === 'melee'
+          ? 3.6
+          : weaponKind === 'sniper'
+            ? 2.5
+            : weaponKind === 'smg'
+              ? 1.05
+              : weaponKind === 'pistol'
+                ? 1.25
+                : weaponKind === 'shotgun'
+                  ? 1.35
+                  : 1.65;
 
     const tracer = this.spawnTracerStreak(
       originX,
@@ -2122,21 +2206,28 @@ export class CombatEngine {
     );
 
     const smokeMaxLife =
-      weaponKind === 'railgun'
+      weaponKind === 'railgun' || weaponKind === 'sniper'
         ? 0.45
-        : weaponKind === 'pistol'
-          ? 0.26
-          : weaponKind === 'shotgun'
-            ? 0.32
-            : 0.36;
-    const smokeTrail = this.spawnSmokeTrail(
-      originX,
-      originY,
-      originX + Math.cos(shotAngle) * 8,
-      originY + Math.sin(shotAngle) * 8,
-      weaponKind === 'railgun' ? 'railgun' : 'bullet',
-      smokeMaxLife
-    );
+        : weaponKind === 'smg'
+          ? 0.18
+          : weaponKind === 'pistol'
+            ? 0.26
+            : weaponKind === 'shotgun'
+              ? 0.32
+              : 0.36;
+    const smokeTrail =
+      weaponKind === 'melee'
+        ? null
+        : this.spawnSmokeTrail(
+            originX,
+            originY,
+            originX + Math.cos(shotAngle) * 8,
+            originY + Math.sin(shotAngle) * 8,
+            weaponKind === 'railgun' || weaponKind === 'sniper' ? 'railgun' : 'bullet',
+            smokeMaxLife
+          );
+
+    const maxTravel = maxRangeOverride ?? this.stats.range + rangeMargin;
 
     this.projectiles.push({
       id: this.nextEntityId++,
@@ -2147,13 +2238,20 @@ export class CombatEngine {
       prevY: originY,
       vx: Math.cos(shotAngle) * speed,
       vy: Math.sin(shotAngle) * speed,
-      damage: this.stats.damage,
+      damage: damageOverride ?? this.stats.damage,
       armorPen: this.stats.armorPen,
       critChance: this.stats.critChance,
       critMult: this.stats.critMultiplier,
-      radius: weaponKind === 'railgun' ? 3.5 : weaponKind === 'pistol' ? 2.6 : 3.0,
+      radius:
+        weaponKind === 'melee'
+          ? 12
+          : weaponKind === 'railgun' || weaponKind === 'sniper'
+            ? 3.5
+            : weaponKind === 'pistol' || weaponKind === 'smg'
+              ? 2.6
+              : 3.0,
       life: 0,
-      maxLife: Math.max(0.09, (this.stats.range + rangeMargin) / speed),
+      maxLife: Math.max(0.09, maxTravel / speed),
       weaponKind,
       pierceLeft,
       bouncesLeft,
@@ -2165,35 +2263,220 @@ export class CombatEngine {
     });
   }
 
+  private performMeleeSwing(): void {
+    const p = this.player;
+    const weaponKind = this.stats.weaponKind;
+    const heavy = weaponKind === 'breach_axe';
+    const diagonalStacks = this.perks.stacks.diagonal_arrows ?? 0;
+    const frontStacks = this.perks.stacks.front_arrow ?? 0;
+    const incendiaryStacks = this.perks.stacks.incendiary_tracers ?? 0;
+    const pierceStacks = this.perks.stacks.piercing_sabot ?? 0;
+    const cryoSynergy = (this.perks.stacks.cryo_grenade ?? 0) > 0 || this.stats.cryoModuleTier > 0;
+
+    const arcRad = this.stats.meleeArcRad + diagonalStacks * 0.44;
+    const cos = Math.cos(p.angle);
+    const sin = Math.sin(p.angle);
+
+    p.ammo = 999;
+    p.reloading = false;
+    p.recoilOffset = heavy ? 4.5 : 2.6;
+    p.muzzleFlashTimer = heavy ? 0.16 : 0.12;
+
+    this.meleeSlashes.push({
+      x: p.x,
+      y: p.y,
+      angle: p.angle,
+      arcRad,
+      radius: this.stats.range,
+      life: 0.18,
+      maxLife: 0.18,
+      color: heavy ? '#ff9d3b' : '#c9df42',
+      heavy,
+    });
+
+    soundEngine.playMeleeSlash(heavy);
+    this.addShake(heavy ? 3.8 : 1.8);
+    this.spawnDynamicLight(
+      p.x + cos * 26,
+      p.y + sin * 26,
+      14,
+      heavy ? 0xff9d3b : 0xc9df42,
+      heavy ? 34 : 24,
+      18,
+      0.13
+    );
+
+    const basePush = heavy ? 42 : 24;
+    let hitCount = 0;
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      const dx = e.x - p.x;
+      const dy = e.y - p.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > this.stats.range + e.radius) continue;
+
+      const enemyAngle = Math.atan2(dy, dx);
+      const angleDelta = Math.abs(normalizeAngle(enemyAngle - p.angle));
+      if (dist >= 34 && angleDelta > arcRad * 0.52) continue;
+
+      hitCount++;
+
+      // Armor / weakpoint / crit calculation
+      const facingX = Math.cos(e.angle);
+      const facingY = Math.sin(e.angle);
+      const incomingX = dist > 0.01 ? -dx / dist : -cos;
+      const incomingY = dist > 0.01 ? -dy / dist : -sin;
+      const frontDot = incomingX * facingX + incomingY * facingY;
+
+      let finalDamage = this.stats.damage;
+      let isArmoredDeflect = false;
+      let isWeakpoint = false;
+
+      if (e.kind === 'charger' && frontDot > 0.5736) {
+        const armorMitigation = 0.78 * (1 - this.stats.armorPen);
+        finalDamage = Math.max(2, Math.round(finalDamage * (1 - armorMitigation)));
+        if (this.stats.armorPen < 0.5) {
+          isArmoredDeflect = true;
+        }
+      }
+
+      if (e.kind === 'boss' && frontDot < -0.25) {
+        finalDamage = Math.round(finalDamage * 1.75);
+        isWeakpoint = true;
+      }
+
+      const isCrit = !isArmoredDeflect && Math.random() < this.stats.critChance;
+      if (isCrit) {
+        finalDamage = Math.round(finalDamage * this.stats.critMultiplier);
+      }
+
+      e.hp -= finalDamage;
+      e.hitFlash = 0.1;
+
+      // Strong knockback along aim vector
+      const push =
+        e.kind === 'boss' ? basePush * 0.18 : e.kind === 'charger' ? basePush * 0.55 : basePush;
+      e.x = clamp(e.x + cos * push, e.radius + 8, ARENA_W - e.radius - 8);
+      e.y = clamp(e.y + sin * push, 52 + e.radius * 0.5, ARENA_H - e.radius - 10);
+
+      // Incendiary burn synergy
+      if (incendiaryStacks > 0) {
+        e.burnTimer = 3.0;
+        e.burnTickTimer = Math.min(e.burnTickTimer || 0.25, 0.35);
+        e.burnDps = Math.max(
+          e.burnDps,
+          this.stats.damage * (0.16 + incendiaryStacks * 0.11)
+        );
+      }
+
+      // Cryo slow synergy
+      if (cryoSynergy) {
+        e.slowTimer = Math.max(e.slowTimer, 1.4);
+        e.slowFactor = Math.min(e.slowFactor, 0.55);
+      }
+
+      this.spawnSparks(e.x, e.y, heavy ? '#ff9d3b' : '#c9df42', heavy ? 7 : 5, cos, sin);
+      this.spawnIchorBurst(e.x, e.y, heavy ? 7 : 5, cos, sin);
+      this.spawnFloatingText(
+        e.x,
+        e.y - e.radius - 5,
+        isCrit ? `${finalDamage}!` : `${finalDamage}`,
+        isCrit ? '#ffd966' : heavy ? '#ff9d3b' : '#d6f06e',
+        isCrit ? 12.5 : 11
+      );
+
+      if (e.hp <= 0) {
+        this.killEnemy(i, isCrit || isWeakpoint);
+      }
+    }
+
+    if (hitCount > 0) {
+      soundEngine.playEnemyHit(false);
+    }
+
+    // Twin-Linked Barrel (front_arrow) fires a forward piercing crescent energy wave up to 240px!
+    if (frontStacks > 0) {
+      const waveDamage = Math.max(4, Math.round(this.stats.damage * 0.65));
+      const waveSpeed = this.getSupersonicSpeed('melee');
+      const wavePierce = 3 + pierceStacks * 2;
+      const startX = p.x + cos * 18;
+      const startY = p.y + sin * 18;
+      const perpX = -sin;
+      const perpY = cos;
+      for (let f = 0; f < frontStacks; f++) {
+        const latOffset = (f - (frontStacks - 1) * 0.5) * 14;
+        this.spawnPlayerProjectile(
+          startX + perpX * latOffset,
+          startY + perpY * latOffset,
+          p.angle,
+          waveSpeed,
+          'melee',
+          wavePierce,
+          0,
+          incendiaryStacks,
+          null,
+          0,
+          waveDamage,
+          240
+        );
+      }
+    }
+  }
+
   private fireOperatorShot(): void {
+    if (this.stats.isMelee) {
+      this.performMeleeSwing();
+      return;
+    }
+
     const p = this.player;
     if (p.ammo <= 0) {
       this.startReload();
       return;
     }
 
-    const weaponKind = this.stats.weaponKind;
+    const weaponKind = this.stats.weaponKind as
+      | 'pistol'
+      | 'rifle'
+      | 'shotgun'
+      | 'railgun'
+      | 'smg'
+      | 'sniper';
     p.ammo -= 1;
     p.recoilOffset =
       weaponKind === 'shotgun'
         ? 6.5
         : weaponKind === 'railgun'
           ? 7.5
-          : weaponKind === 'pistol'
-            ? 2.4
-            : 3.6;
+          : weaponKind === 'sniper'
+            ? 7.0
+            : weaponKind === 'smg'
+              ? 2.0
+              : weaponKind === 'pistol'
+                ? 2.4
+                : 3.6;
     p.muzzleFlashTimer =
       weaponKind === 'shotgun'
         ? 0.075
         : weaponKind === 'railgun'
           ? 0.095
-          : weaponKind === 'pistol'
-            ? 0.042
-            : 0.052;
+          : weaponKind === 'sniper'
+            ? 0.085
+            : weaponKind === 'smg'
+              ? 0.036
+              : weaponKind === 'pistol'
+                ? 0.042
+                : 0.052;
 
     const cos = Math.cos(p.angle);
     const sin = Math.sin(p.angle);
-    const muzzleDist = weaponKind === 'railgun' ? 21 : weaponKind === 'pistol' ? 14 : 17;
+    const muzzleDist =
+      weaponKind === 'railgun' || weaponKind === 'sniper'
+        ? 22
+        : weaponKind === 'pistol' || weaponKind === 'smg'
+          ? 14
+          : 17;
     const muzzleX = p.x + cos * muzzleDist;
     const muzzleY = p.y + sin * muzzleDist;
 
@@ -2213,11 +2496,17 @@ export class CombatEngine {
     const diagonalStacks = this.perks.stacks.diagonal_arrows ?? 0;
     const pierceStacks = this.perks.stacks.piercing_sabot ?? 0;
 
-    const totalPierce = (weaponKind === 'railgun' ? 2 : 0) + pierceStacks * 2;
+    const totalPierce =
+      (weaponKind === 'railgun' ? 2 : weaponKind === 'sniper' ? 1 : 0) + pierceStacks * 2;
     // Supersonic shotgun fires a crisp 6-pellet flechette/buckshot spread
     const pellets = weaponKind === 'shotgun' ? Math.max(6, this.stats.pellets) : this.stats.pellets;
     const baseSpeed = this.getSupersonicSpeed(weaponKind);
-    const rangeMargin = weaponKind === 'railgun' ? 200 : weaponKind === 'shotgun' ? 50 : 120;
+    const rangeMargin =
+      weaponKind === 'railgun' || weaponKind === 'sniper'
+        ? 200
+        : weaponKind === 'shotgun'
+          ? 50
+          : 120;
     const frontCount = 1 + frontStacks;
     const frontSpacing = 7;
 
@@ -2282,9 +2571,11 @@ export class CombatEngine {
     if (weaponKind === 'railgun') {
       this.spawnDynamicLight(muzzleX, muzzleY, 16, 0x8ae8ff, 40, 20, 0.11);
       this.spawnDynamicLight(muzzleX, muzzleY, 15, 0xffc66b, 26, 16, 0.065);
+    } else if (weaponKind === 'sniper') {
+      this.spawnDynamicLight(muzzleX, muzzleY, 16, 0xffe08a, 38, 22, 0.09);
     } else if (weaponKind === 'shotgun') {
       this.spawnDynamicLight(muzzleX, muzzleY, 16, 0xffb84d, 34, 19, 0.075);
-    } else if (weaponKind === 'pistol') {
+    } else if (weaponKind === 'pistol' || weaponKind === 'smg') {
       this.spawnDynamicLight(muzzleX, muzzleY, 15, 0xffc15e, 16, 14, 0.045);
     } else {
       this.spawnDynamicLight(muzzleX, muzzleY, 16, 0xffb84d, 24, 18, 0.055);
@@ -2292,7 +2583,13 @@ export class CombatEngine {
 
     // Muzzle gas & gunsmoke puff
     const puffCount =
-      weaponKind === 'shotgun' ? 4 : weaponKind === 'railgun' ? 3 : weaponKind === 'pistol' ? 1 : 2;
+      weaponKind === 'shotgun'
+        ? 4
+        : weaponKind === 'railgun' || weaponKind === 'sniper'
+          ? 3
+          : weaponKind === 'pistol' || weaponKind === 'smg'
+            ? 1
+            : 2;
     for (let k = 0; k < puffCount; k++) {
       const spreadA = p.angle + (Math.random() - 0.5) * 0.65;
       const spd = 28 + Math.random() * 48;
@@ -2345,6 +2642,12 @@ export class CombatEngine {
     } else if (weaponKind === 'railgun') {
       soundEngine.playRailgunCrack();
       this.addShake(5.5);
+    } else if (weaponKind === 'sniper') {
+      soundEngine.playSniperShot();
+      this.addShake(4.8);
+    } else if (weaponKind === 'smg') {
+      soundEngine.playSmgShot();
+      this.addShake(0.6);
     } else if (weaponKind === 'pistol') {
       soundEngine.playPistolShot();
       this.addShake(0.65);
@@ -2538,6 +2841,19 @@ export class CombatEngine {
               this.killEnemy(i, false);
             }
           }
+        }
+      }
+    }
+
+    // 5. Equipped Cryo Core Module (passive chill aura slowing nearby hostiles)
+    const cryoTier = this.stats.cryoModuleTier;
+    if (cryoTier > 0 && this.enemies.length > 0) {
+      const chillRadius = 95 + cryoTier * 16;
+      const chillFactor = Math.max(0.5, 0.76 - cryoTier * 0.05);
+      for (const e of this.enemies) {
+        if (distSq(p.x, p.y, e.x, e.y) <= (chillRadius + e.radius) ** 2) {
+          e.slowTimer = Math.max(e.slowTimer, 0.4);
+          e.slowFactor = Math.min(e.slowFactor, chillFactor);
         }
       }
     }
@@ -3858,6 +4174,14 @@ export class CombatEngine {
   private damagePlayer(rawAmount: number, isAcidTick = false): void {
     if (this.runOver) return;
     const p = this.player;
+
+    // Evasion / Dodge roll (Stealth Vest, Exo Boots, Evasion talent)
+    if (this.stats.dodgeChance > 0 && Math.random() < this.stats.dodgeChance) {
+      p.invulnTimer = Math.max(p.invulnTimer, 0.25);
+      this.spawnFloatingText(p.x, p.y - 24, 'DODGE', '#7ec8ff', 12);
+      return;
+    }
+
     const mitigated = Math.max(2, Math.round(rawAmount - this.stats.flatArmor * (isAcidTick ? 0.5 : 1.0)));
 
     this.tookDamageThisWave = true;
@@ -3941,7 +4265,17 @@ export class CombatEngine {
     const operatorXpReward = 26 + this.wave * 12 + (isBossWave ? 65 : 0);
     this.operatorXpEarnedRun += operatorXpReward;
 
-    // Medkit wave-end recovery + small field bandage recovery
+    // Gems rewards: Boss wave clear = +20 Gems (+5 per boss tier); every 3rd wave = +5 Gems
+    let gemsReward = 0;
+    if (isBossWave) {
+      const bossTier = Math.max(0, Math.floor(this.wave / 5) - 1);
+      gemsReward += 20 + bossTier * 5;
+    } else if (this.wave % 3 === 0) {
+      gemsReward += 5;
+    }
+    this.gemsEarnedRun += gemsReward;
+
+    // Medkit wave-end recovery + field bandage + recover/cryo bonus
     const effectiveMaxHp = this.getEffectiveMaxHp();
     const medkitTier = this.stats.medkitTier;
     const medkitLvlMult = 1 + (this.stats.medkitLevel - 1) * 0.065;
@@ -3949,28 +4283,45 @@ export class CombatEngine {
       medkitTier !== 0 ? Math.round(13 * TIER_STYLES[medkitTier].statMult * medkitLvlMult) : 0;
     const fieldTriage = Math.round(effectiveMaxHp * 0.08);
     const prevHp = this.player.hp;
-    this.player.hp = Math.min(effectiveMaxHp, this.player.hp + medkitHeal + fieldTriage);
+    this.player.hp = Math.min(
+      effectiveMaxHp,
+      this.player.hp + medkitHeal + fieldTriage + (this.stats.waveHealBonus ?? 0)
+    );
     const hpRestored = Math.round(this.player.hp - prevHp);
 
-    // Weighted gear picker (favors rifle/shotgun/exo_plate/medkit/drone, occasional railgun/pistol)
+    // Weighted gear picker (includes all weapons, armor, helmets, support, chips, boots)
     const pickWeightedGearKind = (includePistol = true): GearKind => {
       const pool: GearKind[] = includePistol
         ? [
-            'rifle', 'rifle', 'rifle',
-            'shotgun', 'shotgun', 'shotgun',
-            'exo_plate', 'exo_plate', 'exo_plate',
-            'medkit', 'medkit', 'medkit',
-            'drone', 'drone', 'drone',
-            'railgun', 'railgun',
+            'rifle', 'rifle',
+            'shotgun', 'shotgun',
+            'smg', 'smg',
+            'sniper',
+            'vibro_blade', 'vibro_blade',
+            'breach_axe',
+            'railgun',
             'pistol',
+            'exo_plate', 'exo_plate',
+            'stealth_vest', 'juggernaut_rig',
+            'tac_helmet', 'nvg_visor',
+            'medkit', 'drone', 'cryo_module',
+            'ap_chip', 'overclock_chip',
+            'combat_boots', 'magnetic_boots',
           ]
         : [
-            'rifle', 'rifle', 'rifle',
-            'shotgun', 'shotgun', 'shotgun',
-            'exo_plate', 'exo_plate', 'exo_plate',
-            'medkit', 'medkit', 'medkit',
-            'drone', 'drone', 'drone',
-            'railgun', 'railgun',
+            'rifle', 'rifle',
+            'shotgun', 'shotgun',
+            'smg', 'smg',
+            'sniper',
+            'vibro_blade', 'vibro_blade',
+            'breach_axe',
+            'railgun',
+            'exo_plate', 'exo_plate',
+            'stealth_vest', 'juggernaut_rig',
+            'tac_helmet', 'nvg_visor',
+            'medkit', 'drone', 'cryo_module',
+            'ap_chip', 'overclock_chip',
+            'combat_boots', 'magnetic_boots',
           ];
       return pool[Math.floor(Math.random() * pool.length)];
     };
@@ -4135,6 +4486,7 @@ export class CombatEngine {
       killsInWave: this.killsInWave,
       creditsReward: waveCreditsTotal,
       partsReward: wavePartsTotal,
+      gemsReward,
       operatorXpReward,
       lootDrops,
       hpRestored,
@@ -4154,6 +4506,7 @@ export class CombatEngine {
       totalKills: this.totalKills,
       creditsEarned: this.creditsEarnedRun,
       partsEarned: this.partsEarnedRun,
+      gemsEarned: this.gemsEarnedRun,
       operatorXpEarned: this.operatorXpEarnedRun + Math.round(this.killsInWave * 3),
       isNewRecord: this.wave > this.saveData.highestWave,
     };
@@ -4292,6 +4645,15 @@ export class CombatEngine {
       }
       const prog = 1 - ep.life / ep.maxLife;
       ep.radius = ep.maxRadius * prog;
+    }
+
+    // Melee crescent slash VFX decay
+    for (let i = this.meleeSlashes.length - 1; i >= 0; i--) {
+      const sl = this.meleeSlashes[i];
+      sl.life -= dt;
+      if (sl.life <= 0) {
+        this.meleeSlashes.splice(i, 1);
+      }
     }
 
     // Floating combat text
@@ -4633,12 +4995,14 @@ export class CombatEngine {
     const snapshot: CombatHudSnapshot = {
       hp: Math.ceil(this.player.hp),
       maxHp: this.getEffectiveMaxHp(),
-      ammo: this.player.ammo,
-      maxAmmo: this.stats.magSize,
-      reloading: this.player.reloading,
-      reloadProgress: this.player.reloading
-        ? clamp(this.player.reloadTimer / this.stats.reloadTime, 0, 1)
-        : 1,
+      ammo: this.stats.isMelee ? 999 : this.player.ammo,
+      maxAmmo: this.stats.isMelee ? 999 : this.stats.magSize,
+      reloading: this.stats.isMelee ? false : this.player.reloading,
+      reloadProgress: this.stats.isMelee
+        ? 1
+        : this.player.reloading
+          ? clamp(this.player.reloadTimer / this.stats.reloadTime, 0, 1)
+          : 1,
       wave: this.wave,
       enemiesRemaining: this.enemies.length + this.spawnQueue.length,
       enemiesTotal: Math.max(1, this.waveEnemiesTotal),

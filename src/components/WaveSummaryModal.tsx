@@ -7,6 +7,7 @@ import {
   Crosshair,
   Crown,
   Flame,
+  Gem,
   Heart,
   Home,
   Package,
@@ -304,6 +305,15 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
                 +{summary.partsReward}
               </span>
             </div>
+
+            {(summary.gemsReward ?? 0) > 0 && (
+              <div className="cod-tile rounded-[2px] px-2.5 py-1.5 flex items-center gap-1.5 border-[#4ee3a1]/45 bg-[#123828]/45 flex-1 min-w-[74px] justify-center">
+                <Gem className="w-3.5 h-3.5 text-[#4ee3a1] shrink-0" />
+                <span className="font-display-tac text-[15px] font-extrabold text-[#6ff5ba] leading-none">
+                  +{summary.gemsReward}
+                </span>
+              </div>
+            )}
 
             <div className="cod-tile rounded-[2px] px-2.5 py-1.5 flex items-center gap-1 flex-1 min-w-[80px] justify-center">
               <span className="font-mono-tac text-[12px] font-bold text-[#a7ddf0] leading-none">
@@ -720,6 +730,20 @@ export const RunOverModal: React.FC<RunOverModalProps> = ({
               </span>
             </div>
           </div>
+
+          {(summary.gemsEarned ?? 0) > 0 && (
+            <div className="cod-tile rounded-[2px] px-3 py-2 border-[#4ee3a1]/45 bg-[#123828]/45 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[#7ef2bf]">
+                <Gem className="w-4 h-4 text-[#4ee3a1] shrink-0" />
+                <span className="font-mono-tac text-[11px] font-semibold tracking-wider uppercase">
+                  GEMS EARNED
+                </span>
+              </div>
+              <span className="font-display-tac text-[20px] font-extrabold text-[#6ff5ba] leading-none">
+                +{summary.gemsEarned}
+              </span>
+            </div>
+          )}
 
           {/* Action Row */}
           <div className="grid grid-cols-2 gap-2">

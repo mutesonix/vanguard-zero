@@ -1,6 +1,14 @@
 import type { GearTier } from '../../types/game';
 
-export type RenderWeaponKind = 'pistol' | 'rifle' | 'shotgun' | 'railgun';
+export type RenderWeaponKind =
+  | 'pistol'
+  | 'rifle'
+  | 'shotgun'
+  | 'railgun'
+  | 'smg'
+  | 'sniper'
+  | 'vibro_blade'
+  | 'breach_axe';
 export type RenderObstacleKind = 'sandbag' | 'barrier' | 'crater';
 export type RenderEnemyKind = 'swarmer' | 'spitter' | 'charger' | 'boss' | 'stalker' | 'flanker';
 
@@ -65,7 +73,7 @@ export interface RenderTracerStreak {
   y0: number;
   x1: number;
   y1: number;
-  kind: 'rifle' | 'shotgun' | 'railgun' | 'drone' | 'ricochet';
+  kind: 'rifle' | 'shotgun' | 'railgun' | 'drone' | 'ricochet' | 'melee';
   life: number;
   maxLife: number;
   width: number;
@@ -184,6 +192,17 @@ export interface RenderEmpPulse {
   lifeRatio: number;
 }
 
+export interface RenderMeleeSlash {
+  x: number;
+  y: number;
+  angle: number;
+  arcRad: number;
+  radius: number;
+  lifeRatio: number; // 1 -> 0
+  color: string;
+  heavy: boolean;
+}
+
 export interface CombatRenderState {
   arenaW: number;
   arenaH: number;
@@ -207,5 +226,6 @@ export interface CombatRenderState {
   floatingTexts: RenderFloatingText[];
   dynamicLights: RenderDynamicLight[];
   empPulses?: RenderEmpPulse[];
+  meleeSlashes?: RenderMeleeSlash[];
   joystick: RenderJoystickState;
 }

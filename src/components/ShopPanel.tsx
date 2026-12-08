@@ -4,11 +4,12 @@ import {
   Coins,
   Cpu,
   Crown,
+  Gem,
   Package,
-  PackageOpen,
-  RefreshCw,
   ShoppingBag,
   Sparkles,
+  Wrench,
+  Zap,
 } from 'lucide-react';
 import {
   GEAR_META,
@@ -17,71 +18,108 @@ import {
   getGearStatSummary,
 } from '../data/gameData';
 import { soundEngine } from '../engine/sound';
-import type { GearItem, GearKind, GearTier, PlayerSaveData } from '../types/game';
+import type { GearItem, GearKind, PlayerSaveData } from '../types/game';
 import {
-  INVENTORY_SIZE,
+  GOLDEN_CHEST_GEMS,
   OBSIDIAN_CRATE_COST,
   OBSIDIAN_PITY_LIMIT,
   REQUISITION_COST,
+  addLootToInventory,
   rollObsidianCrate,
   rollRequisitionCrate,
 } from '../utils/storage';
 import { GearTile } from './GearTile';
 
 export interface ShopPanelProps {
-  saveData: PlayerSaveData;
+  save: PlayerSaveData;
   onUpdateSave: (next: PlayerSaveData) => void;
+  onOpenArmory?: () => void;
 }
 
-const BUNDLE_3X_COST = 195;
-const STOCK_REFRESH_COST = 30;
-const FEATURED_MK2_PRICE = 240;
+const STARTER_PACK_ID = 'starter_vanguard';
+const STARTER_PACK_GEMS = 60;
+const OBSIDIAN_GEMS_COST = 240;
 
-interface DirectStockCatalogEntry {
+interface DirectGearOffer {
+  id: string;
   kind: GearKind;
-  mk1Price: number;
+  priceCredits: number;
 }
 
-const DIRECT_STOCK_CATALOG: DirectStockCatalogEntry[] = [
-  { kind: 'rifle', mk1Price: 110 },
-  { kind: 'exo_plate', mk1Price: 105 },
-  { kind: 'shotgun', mk1Price: 115 },
-  { kind: 'drone', mk1Price: 125 },
-  { kind: 'medkit', mk1Price: 100 },
-  { kind: 'railgun', mk1Price: 140 },
+const DIRECT_GEAR_OFFERS: DirectGearOffer[] = [
+  { id: 'stock_vibro', kind: 'vibro_blade', priceCredits: 95 },
+  { id: 'stock_axe', kind: 'breach_axe', priceCredits: 115 },
+  { id: 'stock_smg', kind: 'smg', priceCredits: 100 },
 ];
 
-interface DirectStockOffer {
-  offerId: string;
-  item: GearItem;
-  price: number;
-  featured: boolean;
-  sold: boolean;
-}
-
-interface PartsPackDef {
+interface SupplyPackDef {
   id: string;
-  partsAmount: number;
-  costCredits: number;
-  bestValue?: boolean;
+  kind: 'gems_sim' | 'credits' | 'parts';
+  amount: number;
+  label: string;
+  bonusTag?: string;
+  priceLabel: string;
+  gemCost?: number;
+  simulatedTag?: boolean;
 }
 
-const PARTS_EXCHANGE_PACKS: PartsPackDef[] = [
+const SUPPLY_PACKS: SupplyPackDef[] = [
   {
-    id: 'alloy_salvage',
-    partsAmount: 25,
-    costCredits: 65,
+    id: 'sim_gems_120',
+    kind: 'gems_sim',
+    amount: 120,
+    label: '120 GEMS',
+    priceLabel: '$0.99',
+    simulatedTag: true,
   },
   {
-    id: 'heavy_ordnance',
-    partsAmount: 70,
-    costCredits: 160,
-    bestValue: true,
+    id: 'sim_gems_320',
+    kind: 'gems_sim',
+    amount: 320,
+    label: '320 GEMS',
+    bonusTag: '+15%',
+    priceLabel: '$2.99',
+    simulatedTag: true,
+  },
+  {
+    id: 'sim_gems_700',
+    kind: 'gems_sim',
+    amount: 700,
+    label: '700 GEMS',
+    bonusTag: '+25%',
+    priceLabel: '$5.99',
+    simulatedTag: true,
+  },
+  {
+    id: 'pack_cr_500',
+    kind: 'credits',
+    amount: 500,
+    label: '500 CR',
+    priceLabel: '40 GEMS',
+    gemCost: 40,
+  },
+  {
+    id: 'pack_cr_1500',
+    kind: 'credits',
+    amount: 1500,
+    label: '1500 CR',
+    bonusTag: 'BEST',
+    priceLabel: '100 GEMS',
+    gemCost: 100,
+  },
+  {
+    id: 'pack_pt_60',
+    kind: 'parts',
+    amount: 60,
+    label: '60 PT',
+    priceLabel: '45 GEMS',
+    gemCost: 45,
   },
 ];
 
 interface CrateRevealState {
   title: string;
+  subtitle?: string;
   items: GearItem[];
   hitPity: boolean;
 }
@@ -89,64 +127,16 @@ interface CrateRevealState {
 interface ShopToast {
   id: number;
   text: string;
-  tone: 'lime' | 'gold' | 'warn';
+  tone: 'lime' | 'gold' | 'gem' | 'warn';
 }
 
-function appendItemsToUnlimitedStash(
-  save: PlayerSaveData,
-  items: GearItem[]
-): PlayerSaveData {
-  const nextInv = save.inventory.slice();
-  const minLen = Math.max(INVENTORY_SIZE, Math.ceil(nextInv.length / 4) * 4);
-  while (nextInv.length < minLen) nextInv.push(null);
-
-  for (const item of items) {
-    const emptyIdx = nextInv.findIndex((s) => s === null);
-    if (emptyIdx !== -1) {
-      nextInv[emptyIdx] = item;
-    } else {
-      nextInv.push(item, null, null, null);
-    }
-  }
-
-  return {
-    ...save,
-    inventory: nextInv,
-    updatedAt: new Date().toISOString(),
-  };
-}
-
-function generateDirectStockOffers(): DirectStockOffer[] {
-  const pool = [...DIRECT_STOCK_CATALOG];
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = pool[i];
-    pool[i] = pool[j];
-    pool[j] = tmp;
-  }
-
-  const chosen = pool.slice(0, 3);
-  const hasFeaturedMk2 = Math.random() < 0.22;
-
-  return chosen.map((entry, idx) => {
-    const isFeatured = idx === 0 && hasFeaturedMk2;
-    const tier: GearTier = isFeatured ? 2 : 1;
-    const price = isFeatured ? FEATURED_MK2_PRICE : entry.mk1Price;
-    return {
-      offerId: `offer_${idx}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      item: createGearItem(entry.kind, tier, 1),
-      price,
-      featured: isFeatured,
-      sold: false,
-    };
-  });
-}
-
-export const ShopPanel: React.FC<ShopPanelProps> = ({ saveData, onUpdateSave }) => {
-  const [directOffers, setDirectOffers] = useState<DirectStockOffer[]>(() =>
-    generateDirectStockOffers()
-  );
+export const ShopPanel: React.FC<ShopPanelProps> = ({
+  save,
+  onUpdateSave,
+  onOpenArmory,
+}) => {
   const [crateReveal, setCrateReveal] = useState<CrateRevealState | null>(null);
+  const [soldDirectIds, setSoldDirectIds] = useState<string[]>([]);
   const [toast, setToast] = useState<ShopToast | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -157,7 +147,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ saveData, onUpdateSave }) 
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
-    }, 2400);
+    }, 2600);
   }, []);
 
   useEffect(() => {
@@ -168,27 +158,76 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ saveData, onUpdateSave }) 
     };
   }, []);
 
-  const pityPct = Math.min(100, Math.round((saveData.obsidianPity / OBSIDIAN_PITY_LIMIT) * 100));
+  const starterAvailable = !save.purchasedPacks.includes(STARTER_PACK_ID);
+  const pullsRemaining = Math.max(1, OBSIDIAN_PITY_LIMIT - save.obsidianPity);
+  const pityPct = Math.min(100, Math.round((save.obsidianPity / OBSIDIAN_PITY_LIMIT) * 100));
 
-  const handleBuyFieldCrate = () => {
-    if (saveData.credits < REQUISITION_COST) {
+  const starterBladePreview: GearItem = {
+    id: 'preview_starter_blade',
+    kind: 'vibro_blade',
+    tier: 3,
+    level: 1,
+  };
+  const starterArmorPreview: GearItem = {
+    id: 'preview_starter_armor',
+    kind: 'exo_plate',
+    tier: 3,
+    level: 1,
+  };
+
+  const handleClaimStarterPack = () => {
+    if (!starterAvailable) return;
+    if (save.gems < STARTER_PACK_GEMS) {
       soundEngine.playUiClick();
-      showToast(`NEED ${REQUISITION_COST} CR`, 'warn');
+      showToast(`NEED ${STARTER_PACK_GEMS} GEMS`, 'warn');
       return;
     }
 
-    const rolled = rollRequisitionCrate();
-    const afterSpend: PlayerSaveData = {
-      ...saveData,
-      credits: saveData.credits - REQUISITION_COST,
+    const blade = createGearItem('vibro_blade', 3, 1);
+    const armor = createGearItem('exo_plate', 3, 1);
+    const baseNext: PlayerSaveData = {
+      ...save,
+      gems: save.gems - STARTER_PACK_GEMS + 150,
+      credits: save.credits + 300,
+      parts: save.parts + 40,
+      purchasedPacks: [...save.purchasedPacks, STARTER_PACK_ID],
       updatedAt: new Date().toISOString(),
     };
-    const nextSave = appendItemsToUnlimitedStash(afterSpend, [rolled]);
+    const withLoot = addLootToInventory(baseNext, [blade, armor]);
 
-    onUpdateSave(nextSave);
+    onUpdateSave(withLoot.save);
     soundEngine.playJackpotChime();
     setCrateReveal({
-      title: 'FIELD CRATE',
+      title: 'VANGUARD STARTER PACK',
+      subtitle: '+300 CR · +150 GEMS · +40 PT',
+      items: [blade, armor],
+      hitPity: false,
+    });
+    showToast('STARTER PACK CLAIMED · +2 MK-III GEAR!', 'gold');
+  };
+
+  const handleBuyGoldenCrate = (currency: 'gems' | 'credits') => {
+    const cost = currency === 'gems' ? GOLDEN_CHEST_GEMS : REQUISITION_COST;
+    const balance = currency === 'gems' ? save.gems : save.credits;
+    if (balance < cost) {
+      soundEngine.playUiClick();
+      showToast(`NEED ${cost} ${currency === 'gems' ? 'GEMS' : 'CR'}`, 'warn');
+      return;
+    }
+
+    const rolled = rollRequisitionCrate(save);
+    const spent: PlayerSaveData = {
+      ...save,
+      gems: currency === 'gems' ? save.gems - cost : save.gems,
+      credits: currency === 'credits' ? save.credits - cost : save.credits,
+      updatedAt: new Date().toISOString(),
+    };
+    const withLoot = addLootToInventory(spent, [rolled]);
+
+    onUpdateSave(withLoot.save);
+    soundEngine.playJackpotChime();
+    setCrateReveal({
+      title: 'GOLDEN CRATE',
       items: [rolled],
       hitPity: false,
     });
@@ -198,23 +237,26 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ saveData, onUpdateSave }) 
     );
   };
 
-  const handleBuyObsidianCrate = () => {
-    if (saveData.credits < OBSIDIAN_CRATE_COST) {
+  const handleBuyObsidianCrate = (currency: 'gems' | 'credits') => {
+    const cost = currency === 'gems' ? OBSIDIAN_GEMS_COST : OBSIDIAN_CRATE_COST;
+    const balance = currency === 'gems' ? save.gems : save.credits;
+    if (balance < cost) {
       soundEngine.playUiClick();
-      showToast(`NEED ${OBSIDIAN_CRATE_COST} CR`, 'warn');
+      showToast(`NEED ${cost} ${currency === 'gems' ? 'GEMS' : 'CR'}`, 'warn');
       return;
     }
 
-    const result = rollObsidianCrate(saveData.obsidianPity);
-    const afterSpend: PlayerSaveData = {
-      ...saveData,
-      credits: saveData.credits - OBSIDIAN_CRATE_COST,
+    const result = rollObsidianCrate(save.obsidianPity, save);
+    const spent: PlayerSaveData = {
+      ...save,
+      gems: currency === 'gems' ? save.gems - cost : save.gems,
+      credits: currency === 'credits' ? save.credits - cost : save.credits,
       obsidianPity: result.nextPity,
       updatedAt: new Date().toISOString(),
     };
-    const nextSave = appendItemsToUnlimitedStash(afterSpend, [result.item]);
+    const withLoot = addLootToInventory(spent, [result.item]);
 
-    onUpdateSave(nextSave);
+    onUpdateSave(withLoot.save);
     soundEngine.playJackpotChime();
     setCrateReveal({
       title: 'OBSIDIAN CRATE',
@@ -223,121 +265,105 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ saveData, onUpdateSave }) 
     });
     showToast(
       result.hitPity
-        ? `PITY: ${GEAR_META[result.item.kind].code} ${TIER_STYLES[result.item.tier].mkLabel}!`
+        ? `PITY EPIC: ${GEAR_META[result.item.kind].code} ${TIER_STYLES[result.item.tier].mkLabel}!`
         : `+${GEAR_META[result.item.kind].code} ${TIER_STYLES[result.item.tier].mkLabel}`,
       'gold'
     );
   };
 
-  const handleBuyBundle3x = () => {
-    if (saveData.credits < BUNDLE_3X_COST) {
+  const handleBuyDirectGear = (offer: DirectGearOffer) => {
+    if (soldDirectIds.includes(offer.id)) return;
+    if (save.credits < offer.priceCredits) {
       soundEngine.playUiClick();
-      showToast(`NEED ${BUNDLE_3X_COST} CR`, 'warn');
+      showToast(`NEED ${offer.priceCredits} CR`, 'warn');
       return;
     }
 
-    const drops: GearItem[] = [
-      rollRequisitionCrate(),
-      rollRequisitionCrate(),
-      rollRequisitionCrate(),
-    ];
-    const afterSpend: PlayerSaveData = {
-      ...saveData,
-      credits: saveData.credits - BUNDLE_3X_COST,
+    const item = createGearItem(offer.kind, 1, 1);
+    const spent: PlayerSaveData = {
+      ...save,
+      credits: save.credits - offer.priceCredits,
       updatedAt: new Date().toISOString(),
     };
-    const nextSave = appendItemsToUnlimitedStash(afterSpend, drops);
+    const withLoot = addLootToInventory(spent, [item]);
 
-    onUpdateSave(nextSave);
-    soundEngine.playJackpotChime();
-    setCrateReveal({
-      title: '3× BUNDLE',
-      items: drops,
-      hitPity: false,
-    });
-    showToast('+3 ITEMS STORED IN STASH', 'lime');
+    onUpdateSave(withLoot.save);
+    setSoldDirectIds((prev) => [...prev, offer.id]);
+    soundEngine.playUiClick();
+    showToast(`+${GEAR_META[offer.kind].code} MK-I ADDED TO GEAR`, 'lime');
   };
 
-  const handleBuyDirectOffer = (offer: DirectStockOffer) => {
-    if (offer.sold) return;
-    if (saveData.credits < offer.price) {
+  const handleBuyTechParts20 = (currency: 'credits' | 'gems') => {
+    const cost = currency === 'credits' ? 80 : 30;
+    const balance = currency === 'credits' ? save.credits : save.gems;
+    if (balance < cost) {
       soundEngine.playUiClick();
-      showToast(`NEED ${offer.price} CR`, 'warn');
+      showToast(`NEED ${cost} ${currency === 'credits' ? 'CR' : 'GEMS'}`, 'warn');
       return;
     }
 
-    const purchasedItem = createGearItem(offer.item.kind, offer.item.tier, 1);
-    const afterSpend: PlayerSaveData = {
-      ...saveData,
-      credits: saveData.credits - offer.price,
+    onUpdateSave({
+      ...save,
+      credits: currency === 'credits' ? save.credits - cost : save.credits,
+      gems: currency === 'gems' ? save.gems - cost : save.gems,
+      parts: save.parts + 20,
       updatedAt: new Date().toISOString(),
-    };
-    const nextSave = appendItemsToUnlimitedStash(afterSpend, [purchasedItem]);
+    });
+    soundEngine.playUiClick();
+    showToast('+20 TECH PARTS', 'lime');
+  };
 
-    onUpdateSave(nextSave);
-    setDirectOffers((prev) =>
-      prev.map((o) => (o.offerId === offer.offerId ? { ...o, sold: true } : o))
-    );
-
-    if (offer.featured) {
+  const handleBuySupplyPack = (pack: SupplyPackDef) => {
+    if (pack.kind === 'gems_sim') {
+      onUpdateSave({
+        ...save,
+        gems: save.gems + pack.amount,
+        updatedAt: new Date().toISOString(),
+      });
       soundEngine.playJackpotChime();
-    } else {
-      soundEngine.playUiClick();
+      showToast(`SIMULATED TOP-UP: +${pack.amount} GEMS`, 'gem');
+      return;
     }
 
-    const meta = GEAR_META[purchasedItem.kind];
-    const tierStyle = TIER_STYLES[purchasedItem.tier];
-    showToast(`+${meta.code} ${tierStyle.mkLabel}`, offer.featured ? 'gold' : 'lime');
-  };
-
-  const handleRefreshStock = () => {
-    if (saveData.credits < STOCK_REFRESH_COST) {
+    const gemCost = pack.gemCost ?? 0;
+    if (save.gems < gemCost) {
       soundEngine.playUiClick();
-      showToast(`NEED ${STOCK_REFRESH_COST} CR`, 'warn');
+      showToast(`NEED ${gemCost} GEMS`, 'warn');
       return;
     }
 
     onUpdateSave({
-      ...saveData,
-      credits: saveData.credits - STOCK_REFRESH_COST,
+      ...save,
+      gems: save.gems - gemCost,
+      credits: pack.kind === 'credits' ? save.credits + pack.amount : save.credits,
+      parts: pack.kind === 'parts' ? save.parts + pack.amount : save.parts,
       updatedAt: new Date().toISOString(),
     });
-    setDirectOffers(generateDirectStockOffers());
-    soundEngine.playUiClick();
-    showToast('STOCK REFRESHED', 'lime');
+    soundEngine.playJackpotChime();
+    showToast(`+${pack.amount} ${pack.kind === 'credits' ? 'CR' : 'PT'}`, 'gold');
   };
 
-  const handleBuyPartsPack = (pack: PartsPackDef) => {
-    if (saveData.credits < pack.costCredits) {
-      soundEngine.playUiClick();
-      showToast(`NEED ${pack.costCredits} CR`, 'warn');
-      return;
-    }
-
-    onUpdateSave({
-      ...saveData,
-      credits: saveData.credits - pack.costCredits,
-      parts: saveData.parts + pack.partsAmount,
-      updatedAt: new Date().toISOString(),
-    });
-    soundEngine.playUiClick();
-    showToast(`+${pack.partsAmount} PT`, 'lime');
-  };
+  const primaryRevealItem = crateReveal?.items[0] ?? null;
+  const primaryRevealStyle = primaryRevealItem
+    ? TIER_STYLES[primaryRevealItem.tier]
+    : TIER_STYLES[3];
 
   return (
     <div className="relative flex flex-col w-full h-full bg-transparent text-[#eceee9] overflow-hidden">
-      {/* Toast Notification Bar (only when active) */}
+      {/* Toast Bar */}
       {toast && (
-        <div className="relative z-10 px-3 py-1.5 bg-black/55 backdrop-blur-md border-y border-white/10 shrink-0">
+        <div className="relative z-20 px-3 py-1.5 bg-[#0d1113]/90 backdrop-blur-md border-y border-white/10 shrink-0">
           <div
             key={toast.id}
             className={[
               'vz-chatter-in font-mono-tac text-[11px] font-bold tracking-wide truncate',
               toast.tone === 'lime'
                 ? 'text-[#c9df42]'
-                : toast.tone === 'warn'
-                  ? 'text-[#eb7d6a]'
-                  : 'text-[#e3cc2e]',
+                : toast.tone === 'gem'
+                  ? 'text-[#5eead4]'
+                  : toast.tone === 'warn'
+                    ? 'text-[#eb7d6a]'
+                    : 'text-[#ffd966]',
             ].join(' ')}
           >
             ▸ {toast.text}
@@ -345,10 +371,78 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ saveData, onUpdateSave }) 
         </div>
       )}
 
-      {/* Main Scrollable Shop Surface */}
-      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden tac-scroll px-2.5 pt-2 safe-pb-lg flex flex-col gap-3">
-        {/* ==================== SECTION 1: CRATES ==================== */}
-        <section className="vz-stagger-1 flex flex-col gap-2">
+      {/* Main Scrollable Shop */}
+      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden tac-scroll px-2.5 pt-2 pb-4 flex flex-col gap-3">
+        {/* ==================== 1. ONCE-ONLY 800% VALUE STARTER PACK ==================== */}
+        {starterAvailable && (
+          <section className="vz-stagger-1 relative rounded-[3px] p-2.5 overflow-hidden border border-[#e3b330]/75 bg-gradient-to-br from-[#351b54]/85 via-[#1c1a24]/92 to-[#2a230e]/90 shadow-[0_0_24px_rgba(156,92,230,0.28),inset_0_1px_0_rgba(255,217,102,0.35)]">
+            {/* Top accent line */}
+            <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#9c5ce6] via-[#ffd966] to-[#9c5ce6]" />
+
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="px-1.5 py-[2px] rounded-[1px] bg-[#9c5ce6] text-white font-mono-tac text-[9px] font-extrabold tracking-wider uppercase leading-none shrink-0">
+                  ONCE-ONLY
+                </span>
+                <span className="cod-tag-yellow px-1.5 py-[2px] rounded-[1px] text-[9.5px] leading-none uppercase shrink-0">
+                  800% VALUE
+                </span>
+              </div>
+              <Sparkles className="w-3.5 h-3.5 text-[#ffd966] shrink-0" />
+            </div>
+
+            <h2 className="font-display-tac text-[19px] font-extrabold uppercase tracking-wider text-white leading-none">
+              VANGUARD STARTER PACK
+            </h2>
+
+            {/* Contents Preview */}
+            <div className="mt-2 flex items-center gap-2">
+              <div className="w-[50px] h-[50px] shrink-0">
+                <GearTile item={starterBladePreview} compact />
+              </div>
+              <div className="w-[50px] h-[50px] shrink-0">
+                <GearTile item={starterArmorPreview} compact />
+              </div>
+
+              <div className="min-w-0 flex-1 flex flex-col gap-1">
+                <p className="font-mono-tac text-[9.5px] font-bold text-[#7ec8ff] leading-tight truncate">
+                  VB-4 BLADE + EXO-PLATE (MK-III)
+                </p>
+                <div className="flex flex-wrap items-center gap-1 font-mono-tac text-[9.5px] font-extrabold">
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[2px] bg-black/50 border border-[#e3b330]/35 text-[#ffd966]">
+                    <Coins className="w-2.5 h-2.5" />
+                    +300
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[2px] bg-black/50 border border-[#5eead4]/35 text-[#5eead4]">
+                    <Gem className="w-2.5 h-2.5" />
+                    +150
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[2px] bg-black/50 border border-[#c9df42]/35 text-[#c9df42]">
+                    <Wrench className="w-2.5 h-2.5" />
+                    +40
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleClaimStarterPack}
+              className={[
+                'vz-btn-sheen vz-press mt-2.5 w-full py-2 px-3 rounded-[2px] border font-display-tac text-[15px] font-extrabold tracking-[0.14em] uppercase flex items-center justify-center gap-1.5 transition-all cursor-pointer',
+                save.gems >= STARTER_PACK_GEMS
+                  ? 'bg-gradient-to-r from-[#e3b330] via-[#f5cf54] to-[#c9df42] border-[#fff0a8] text-[#0c100a] shadow-[0_0_20px_rgba(227,179,48,0.4)]'
+                  : 'bg-white/[0.06] border-white/15 text-white/45',
+              ].join(' ')}
+            >
+              <Gem className="w-3.5 h-3.5 shrink-0" />
+              <span>CLAIM · {STARTER_PACK_GEMS} GEMS</span>
+            </button>
+          </section>
+        )}
+
+        {/* ==================== 2. SIDE-BY-SIDE SUPPLY CRATES ==================== */}
+        <section className="vz-stagger-1 flex flex-col gap-1.5">
           <div className="flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 bg-[#c9df42] rounded-[0.5px] shrink-0" />
             <h2 className="font-display-tac text-[14px] font-bold uppercase tracking-[0.12em] text-white/90">
@@ -356,368 +450,448 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ saveData, onUpdateSave }) 
             </h2>
           </div>
 
-          {/* 2-Column Crates */}
           <div className="grid grid-cols-2 gap-2">
-            {/* FIELD CRATE */}
-            <div className="cod-glass rounded-[3px] p-2.5 flex flex-col justify-between gap-2.5 border-[#e3cc2e]/25 min-w-0">
+            {/* GOLDEN CRATE */}
+            <div className="cod-glass rounded-[3px] p-2.5 flex flex-col justify-between gap-2 border-[#e3b330]/40 bg-gradient-to-b from-[#2e2612]/65 to-[#0d1113]/90 min-w-0">
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="inline-flex items-center justify-center w-8 h-8 rounded-[2px] bg-[#e3cc2e]/15 border border-[#e3cc2e]/45 text-[#e3cc2e] shrink-0">
+                  <span className="inline-flex items-center justify-center w-8 h-8 rounded-[2px] bg-[#e3b330]/18 border border-[#e3b330]/55 text-[#ffd966] shrink-0">
                     <Package className="w-4 h-4" />
                   </span>
-                  <span className="font-mono-tac text-[10px] font-bold px-1.5 py-0.5 rounded-[2px] bg-black/50 border border-white/12 text-white/80">
+                  <span className="font-mono-tac text-[9.5px] font-bold px-1.5 py-0.5 rounded-[2px] bg-black/55 border border-[#e3b330]/30 text-[#ffd966]">
                     MK-I / II
                   </span>
                 </div>
 
-                <h3 className="font-display-tac text-[17px] font-extrabold uppercase tracking-wide text-white leading-tight truncate">
-                  FIELD CRATE
+                <h3 className="font-display-tac text-[16px] font-extrabold uppercase tracking-wide text-[#ffebb0] leading-tight truncate">
+                  GOLDEN CRATE
                 </h3>
+                <p className="font-mono-tac text-[9px] text-white/55 uppercase leading-tight">
+                  COMMON – GREAT GEAR
+                </p>
               </div>
 
-              <button
-                type="button"
-                onClick={handleBuyFieldCrate}
-                disabled={saveData.credits < REQUISITION_COST}
-                className={[
-                  'vz-press w-full py-2 px-2 rounded-[2px] border font-display-tac text-[14px] font-extrabold tracking-[0.1em] uppercase flex items-center justify-center gap-1 transition-all',
-                  saveData.credits >= REQUISITION_COST
-                    ? 'bg-[#e3cc2e]/20 hover:bg-[#e3cc2e]/30 border-[#e3cc2e]/65 text-[#f7e772] cursor-pointer shadow-[0_0_12px_rgba(227,204,46,0.18)]'
-                    : 'bg-white/[0.04] border-white/10 text-white/35 cursor-not-allowed',
-                ].join(' ')}
-              >
-                <Coins className="w-3.5 h-3.5 shrink-0" />
-                <span>{REQUISITION_COST} CR</span>
-              </button>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleBuyGoldenCrate('gems')}
+                  className={[
+                    'vz-press py-1.5 px-1 rounded-[2px] border font-mono-tac text-[10px] font-extrabold flex items-center justify-center gap-0.5 transition-all cursor-pointer',
+                    save.gems >= GOLDEN_CHEST_GEMS
+                      ? 'bg-[#14b8a6]/22 hover:bg-[#14b8a6]/35 border-[#5eead4]/60 text-[#99f6e4]'
+                      : 'bg-white/[0.04] border-white/10 text-white/35',
+                  ].join(' ')}
+                >
+                  <Gem className="w-3 h-3 shrink-0" />
+                  <span>{GOLDEN_CHEST_GEMS}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBuyGoldenCrate('credits')}
+                  className={[
+                    'vz-press py-1.5 px-1 rounded-[2px] border font-mono-tac text-[10px] font-extrabold flex items-center justify-center gap-0.5 transition-all cursor-pointer',
+                    save.credits >= REQUISITION_COST
+                      ? 'bg-[#e3b330]/22 hover:bg-[#e3b330]/35 border-[#e3b330]/65 text-[#ffd966]'
+                      : 'bg-white/[0.04] border-white/10 text-white/35',
+                  ].join(' ')}
+                >
+                  <Coins className="w-3 h-3 shrink-0" />
+                  <span>{REQUISITION_COST}</span>
+                </button>
+              </div>
             </div>
 
             {/* OBSIDIAN CRATE */}
-            <div className="cod-glass rounded-[3px] p-2.5 flex flex-col justify-between gap-2 border-[#6cb8d4]/45 bg-gradient-to-b from-[#1a333e]/65 to-[#0e1518]/85 min-w-0 shadow-[0_0_18px_rgba(74,122,140,0.18)]">
+            <div className="cod-glass rounded-[3px] p-2.5 flex flex-col justify-between gap-2 border-[#9c5ce6]/60 bg-gradient-to-b from-[#2c1945]/75 to-[#0d1113]/92 min-w-0 shadow-[0_0_20px_rgba(156,92,230,0.22)]">
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="inline-flex items-center justify-center w-8 h-8 rounded-[2px] bg-[#4a7a8c]/30 border border-[#6cb8d4]/60 text-[#e3cc2e] shrink-0">
+                  <span className="inline-flex items-center justify-center w-8 h-8 rounded-[2px] bg-[#9c5ce6]/25 border border-[#cfa3ff]/60 text-[#cfa3ff] shrink-0">
                     <Crown className="w-4 h-4" />
                   </span>
-                  <span className="font-mono-tac text-[10px] font-bold px-1.5 py-0.5 rounded-[2px] bg-[#1e3a46] border border-[#6cb8d4]/45 text-[#89c4da]">
-                    MK-II / III
+                  <span className="font-mono-tac text-[9.5px] font-bold px-1.5 py-0.5 rounded-[2px] bg-[#381e59] border border-[#9c5ce6]/60 text-[#cfa3ff]">
+                    MK-II – IV
                   </span>
                 </div>
 
-                <h3 className="font-display-tac text-[17px] font-extrabold uppercase tracking-wide text-[#c8eefc] leading-tight truncate">
+                <h3 className="font-display-tac text-[16px] font-extrabold uppercase tracking-wide text-[#e3c7ff] leading-tight truncate">
                   OBSIDIAN CRATE
                 </h3>
 
-                {/* Pity Bar */}
+                {/* Pity Progress Bar */}
                 <div>
-                  <div className="flex items-center justify-between font-mono-tac text-[10px] font-bold text-[#e3cc2e]">
-                    <span>PITY</span>
-                    <span>
-                      {saveData.obsidianPity}/{OBSIDIAN_PITY_LIMIT}
-                    </span>
+                  <div className="flex items-center justify-between font-mono-tac text-[9px] font-bold text-[#cfa3ff]">
+                    <span className="truncate">EPIC IN {pullsRemaining} PULLS</span>
                   </div>
-                  <div className="w-full h-1.5 mt-0.5 bg-black/60 border border-white/12 rounded-full overflow-hidden">
+                  <div className="w-full h-1.5 mt-0.5 bg-black/65 border border-[#9c5ce6]/35 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-gradient-to-r from-[#4a7a8c] via-[#89c4da] to-[#e3cc2e] shadow-[0_0_8px_rgba(227,204,46,0.7)] transition-all duration-300 ease-out"
+                      className="h-full bg-gradient-to-r from-[#9c5ce6] via-[#cfa3ff] to-[#ffd966] transition-all duration-300 ease-out"
                       style={{ width: `${pityPct}%` }}
                     />
                   </div>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={handleBuyObsidianCrate}
-                disabled={saveData.credits < OBSIDIAN_CRATE_COST}
-                className={[
-                  'vz-press w-full py-2 px-2 rounded-[2px] border font-display-tac text-[14px] font-extrabold tracking-[0.1em] uppercase flex items-center justify-center gap-1 transition-all',
-                  saveData.credits >= OBSIDIAN_CRATE_COST
-                    ? 'vz-btn-sheen bg-gradient-to-r from-[#285060] to-[#3c7388] hover:from-[#316275] hover:to-[#4888a1] border-[#89c4da]/75 text-white cursor-pointer shadow-[0_0_16px_rgba(108,184,212,0.28)]'
-                    : 'bg-white/[0.04] border-white/10 text-white/35 cursor-not-allowed',
-                ].join(' ')}
-              >
-                <Coins className="w-3.5 h-3.5 shrink-0" />
-                <span>{OBSIDIAN_CRATE_COST} CR</span>
-              </button>
-            </div>
-          </div>
-
-          {/* 3× BUNDLE */}
-          <div className="cod-glass rounded-[3px] p-2.5 border-[#c9df42]/40 bg-gradient-to-r from-[#303d19]/65 via-[#181f14]/80 to-[#111513]/85 flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <span className="inline-flex items-center justify-center w-9 h-9 rounded-[2px] bg-[#c9df42]/18 border border-[#c9df42]/50 text-[#c9df42] shrink-0">
-                <PackageOpen className="w-5 h-5" />
-              </span>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <h3 className="font-display-tac text-[18px] font-extrabold uppercase tracking-wide text-white leading-none truncate">
-                    3× BUNDLE
-                  </h3>
-                  <span className="cod-tag-yellow px-1.5 py-[2px] text-[9.5px] leading-none rounded-[1px] shrink-0 uppercase">
-                    SAVE 13%
-                  </span>
-                </div>
-                <span className="font-mono-tac text-[10.5px] font-bold text-[#c9df42]/85 block mt-0.5">
-                  3× FIELD CRATES
-                </span>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleBuyObsidianCrate('gems')}
+                  className={[
+                    'vz-press py-1.5 px-1 rounded-[2px] border font-mono-tac text-[10px] font-extrabold flex items-center justify-center gap-0.5 transition-all cursor-pointer',
+                    save.gems >= OBSIDIAN_GEMS_COST
+                      ? 'bg-[#9c5ce6]/35 hover:bg-[#9c5ce6]/50 border-[#cfa3ff]/75 text-white shadow-[0_0_10px_rgba(156,92,230,0.35)]'
+                      : 'bg-white/[0.04] border-white/10 text-white/35',
+                  ].join(' ')}
+                >
+                  <Gem className="w-3 h-3 text-[#5eead4] shrink-0" />
+                  <span>{OBSIDIAN_GEMS_COST}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBuyObsidianCrate('credits')}
+                  className={[
+                    'vz-press py-1.5 px-1 rounded-[2px] border font-mono-tac text-[10px] font-extrabold flex items-center justify-center gap-0.5 transition-all cursor-pointer',
+                    save.credits >= OBSIDIAN_CRATE_COST
+                      ? 'bg-[#e3b330]/22 hover:bg-[#e3b330]/35 border-[#e3b330]/65 text-[#ffd966]'
+                      : 'bg-white/[0.04] border-white/10 text-white/35',
+                  ].join(' ')}
+                >
+                  <Coins className="w-3 h-3 shrink-0" />
+                  <span>{OBSIDIAN_CRATE_COST}</span>
+                </button>
               </div>
             </div>
-
-            <button
-              type="button"
-              onClick={handleBuyBundle3x}
-              disabled={saveData.credits < BUNDLE_3X_COST}
-              className={[
-                'vz-press shrink-0 flex flex-col items-center justify-center px-3.5 py-1.5 rounded-[2px] border font-display-tac uppercase transition-all',
-                saveData.credits >= BUNDLE_3X_COST
-                  ? 'vz-btn-sheen bg-[#c9df42] hover:bg-[#d8ee52] border-[#e5f870] text-[#0c100a] font-extrabold shadow-[0_0_18px_rgba(201,223,66,0.3)] cursor-pointer'
-                  : 'bg-white/[0.05] border-white/12 text-white/35 font-bold cursor-not-allowed',
-              ].join(' ')}
-            >
-              <span className="text-[15px] tracking-[0.08em] leading-none flex items-center gap-1">
-                <Coins className="w-3.5 h-3.5" />
-                {BUNDLE_3X_COST} CR
-              </span>
-              <span className="font-mono-tac text-[9px] line-through opacity-70 leading-none mt-0.5">
-                225 CR
-              </span>
-            </button>
           </div>
         </section>
 
-        {/* ==================== SECTION 2: DIRECT-BUY STOCK ==================== */}
-        <section className="vz-stagger-2 flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <ShoppingBag className="w-3.5 h-3.5 text-[#e3cc2e] shrink-0" />
-              <h2 className="font-display-tac text-[14px] font-bold uppercase tracking-[0.12em] text-white/90 truncate">
-                DAILY STOCK
-              </h2>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleRefreshStock}
-              disabled={saveData.credits < STOCK_REFRESH_COST}
-              className={[
-                'vz-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-mono-tac text-[10px] font-bold uppercase shrink-0 transition-all',
-                saveData.credits >= STOCK_REFRESH_COST
-                  ? 'cod-pill hover:border-[#c9df42]/60 text-[#c9df42] cursor-pointer'
-                  : 'bg-white/[0.03] border-white/10 text-white/35 cursor-not-allowed',
-              ].join(' ')}
-            >
-              <RefreshCw className="w-3 h-3 shrink-0" />
-              <span>{STOCK_REFRESH_COST} CR</span>
-            </button>
+        {/* ==================== 3. DIRECT-BUY TACTICAL STOCK (4 ITEMS) ==================== */}
+        <section className="vz-stagger-2 flex flex-col gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <ShoppingBag className="w-3.5 h-3.5 text-[#c9df42] shrink-0" />
+            <h2 className="font-display-tac text-[14px] font-bold uppercase tracking-[0.12em] text-white/90">
+              TACTICAL STOCK
+            </h2>
           </div>
 
           <div className="flex flex-col gap-1.5">
-            {directOffers.map((offer) => {
-              const meta = GEAR_META[offer.item.kind];
-              const style = TIER_STYLES[offer.item.tier];
-              const canAfford = !offer.sold && saveData.credits >= offer.price;
+            {DIRECT_GEAR_OFFERS.map((offer) => {
+              const previewItem: GearItem = {
+                id: offer.id,
+                kind: offer.kind,
+                tier: 1,
+                level: 1,
+              };
+              const meta = GEAR_META[offer.kind];
+              const isSold = soldDirectIds.includes(offer.id);
+              const canAfford = !isSold && save.credits >= offer.priceCredits;
 
               return (
                 <div
-                  key={offer.offerId}
+                  key={offer.id}
                   className={[
-                    'cod-glass rounded-[3px] p-2 flex items-center gap-2.5 transition-opacity',
-                    offer.featured && !offer.sold
-                      ? 'border-[#9bc47f]/55 bg-gradient-to-r from-[#24341b]/70 to-[#121614]/85'
-                      : '',
-                    offer.sold ? 'opacity-50' : '',
+                    'cod-glass rounded-[3px] p-2 flex items-center gap-2.5',
+                    isSold ? 'opacity-55' : '',
                   ].join(' ')}
                 >
-                  <div className="w-[58px] h-[58px] shrink-0">
-                    <GearTile item={offer.item} compact />
+                  <div className="w-[50px] h-[50px] shrink-0">
+                    <GearTile item={previewItem} compact />
                   </div>
 
-                  <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span
-                        className="font-mono-tac text-[10px] font-bold px-1.5 py-[1px] rounded-[1px] bg-black/50 border border-white/12 leading-none"
-                        style={{ color: style.textColor }}
-                      >
-                        {style.mkLabel}
+                      <span className="font-mono-tac text-[9px] font-bold px-1 py-[1px] rounded-[1px] bg-black/55 border border-white/15 text-[#c8d0cc] leading-none">
+                        MK-I
                       </span>
-                      {offer.featured && (
-                        <span className="cod-tag-yellow px-1.5 py-[1px] text-[9px] leading-none rounded-[1px] uppercase">
-                          HOT
-                        </span>
-                      )}
+                      <span className="font-mono-tac text-[9px] font-bold text-white/50 truncate">
+                        {meta.role}
+                      </span>
                     </div>
-
-                    <h3 className="font-display-tac text-[16px] font-extrabold uppercase text-white leading-tight truncate">
+                    <h3 className="font-display-tac text-[15px] font-extrabold uppercase text-white leading-tight truncate mt-0.5">
                       {meta.name}
                     </h3>
-
-                    <p className="font-mono-tac text-[10.5px] font-semibold text-[#c9df42]/90 truncate">
-                      {getGearStatSummary(offer.item)}
+                    <p className="font-mono-tac text-[9.5px] font-semibold text-[#c9df42]/90 truncate">
+                      {getGearStatSummary(previewItem)}
                     </p>
                   </div>
 
-                  {offer.sold ? (
+                  {isSold ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[2px] bg-white/[0.06] border border-white/12 font-mono-tac text-[10px] font-bold text-white/45 uppercase shrink-0">
-                      <Check className="w-3.5 h-3.5 text-[#c9df42]" />
-                      SOLD
+                      <Check className="w-3 h-3 text-[#c9df42]" />
+                      OWNED
                     </span>
                   ) : (
                     <button
                       type="button"
-                      onClick={() => handleBuyDirectOffer(offer)}
-                      disabled={!canAfford}
+                      onClick={() => handleBuyDirectGear(offer)}
                       className={[
-                        'vz-press px-3 py-2 rounded-[2px] border font-display-tac text-[13.5px] tracking-[0.08em] uppercase shrink-0 transition-all',
+                        'vz-press px-2.5 py-1.5 rounded-[2px] border font-display-tac text-[13px] font-extrabold tracking-[0.08em] uppercase inline-flex items-center gap-1 shrink-0 transition-all cursor-pointer',
                         canAfford
-                          ? offer.featured
-                            ? 'vz-btn-sheen bg-[#c9df42] hover:bg-[#d8ee52] border-[#e2f56e] text-[#0c100a] font-extrabold cursor-pointer shadow-[0_0_12px_rgba(201,223,66,0.28)]'
-                            : 'bg-[#e3cc2e]/18 hover:bg-[#e3cc2e]/28 border-[#e3cc2e]/60 text-[#f5e36c] font-extrabold cursor-pointer'
-                          : 'bg-white/[0.04] border-white/10 text-white/35 font-bold cursor-not-allowed',
+                          ? 'bg-[#e3b330]/20 hover:bg-[#e3b330]/32 border-[#e3b330]/65 text-[#ffd966]'
+                          : 'bg-white/[0.04] border-white/10 text-white/35',
                       ].join(' ')}
                     >
-                      BUY · {offer.price} CR
+                      <Coins className="w-3 h-3 shrink-0" />
+                      <span>{offer.priceCredits}</span>
                     </button>
                   )}
                 </div>
               );
             })}
+
+            {/* 4th Item: Tech Parts ×20 (80 CR or 30 GEMS) */}
+            <div className="cod-glass rounded-[3px] p-2 flex items-center gap-2.5 border-[#c9df42]/30">
+              <div className="w-[50px] h-[50px] shrink-0 rounded-[2px] bg-[#c9df42]/12 border border-[#c9df42]/45 flex flex-col items-center justify-center text-[#c9df42]">
+                <Cpu className="w-5 h-5" />
+                <span className="font-mono-tac text-[9px] font-extrabold leading-none mt-0.5">
+                  ×20
+                </span>
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <h3 className="font-display-tac text-[15px] font-extrabold uppercase text-white leading-tight truncate">
+                  TECH PARTS ×20
+                </h3>
+                <p className="font-mono-tac text-[9.5px] font-semibold text-white/60 truncate">
+                  UPGRADE GEAR LEVELS
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleBuyTechParts20('credits')}
+                  className={[
+                    'vz-press px-2 py-1.5 rounded-[2px] border font-mono-tac text-[10px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer',
+                    save.credits >= 80
+                      ? 'bg-[#e3b330]/20 hover:bg-[#e3b330]/32 border-[#e3b330]/65 text-[#ffd966]'
+                      : 'bg-white/[0.04] border-white/10 text-white/35',
+                  ].join(' ')}
+                >
+                  <Coins className="w-3 h-3 shrink-0" />
+                  <span>80</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBuyTechParts20('gems')}
+                  className={[
+                    'vz-press px-2 py-1.5 rounded-[2px] border font-mono-tac text-[10px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer',
+                    save.gems >= 30
+                      ? 'bg-[#14b8a6]/22 hover:bg-[#14b8a6]/35 border-[#5eead4]/60 text-[#99f6e4]'
+                      : 'bg-white/[0.04] border-white/10 text-white/35',
+                  ].join(' ')}
+                >
+                  <Gem className="w-3 h-3 shrink-0" />
+                  <span>30</span>
+                </button>
+              </div>
+            </div>
           </div>
         </section>
 
-        {/* ==================== SECTION 3: TECH PARTS EXCHANGE ==================== */}
-        <section className="vz-stagger-3 flex flex-col gap-2 pb-1">
-          <div className="flex items-center gap-1.5">
-            <Cpu className="w-3.5 h-3.5 text-[#c9df42] shrink-0" />
-            <h2 className="font-display-tac text-[14px] font-bold uppercase tracking-[0.12em] text-white/90">
-              TECH PARTS
-            </h2>
+        {/* ==================== 4. 6-CARD GEM & CREDIT SUPPLY PACKS ==================== */}
+        <section className="vz-stagger-3 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Gem className="w-3.5 h-3.5 text-[#5eead4] shrink-0" />
+              <h2 className="font-display-tac text-[14px] font-bold uppercase tracking-[0.12em] text-white/90">
+                SUPPLY PACKS
+              </h2>
+            </div>
+            <span className="font-mono-tac text-[9px] text-white/45 uppercase">
+              SIMULATED STORE
+            </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            {PARTS_EXCHANGE_PACKS.map((pack) => {
-              const affordable = saveData.credits >= pack.costCredits;
+          <div className="grid grid-cols-3 gap-1.5">
+            {SUPPLY_PACKS.map((pack) => {
+              const isSim = pack.kind === 'gems_sim';
+              const affordable = isSim || save.gems >= (pack.gemCost ?? 0);
               return (
-                <div
+                <button
                   key={pack.id}
+                  type="button"
+                  onClick={() => handleBuySupplyPack(pack)}
                   className={[
-                    'vz-stagger-4 cod-glass rounded-[3px] p-2.5 flex flex-col justify-between gap-2 min-w-0',
-                    pack.bestValue ? 'border-[#c9df42]/40' : '',
+                    'vz-press relative cod-glass rounded-[3px] p-2 flex flex-col items-center justify-between gap-1.5 min-w-0 text-center cursor-pointer transition-all',
+                    isSim
+                      ? 'border-[#5eead4]/35 hover:border-[#5eead4]/75 bg-gradient-to-b from-[#133030]/60 to-[#0d1113]/90'
+                      : pack.kind === 'credits'
+                        ? 'border-[#e3b330]/35 hover:border-[#e3b330]/70 bg-gradient-to-b from-[#2b2412]/55 to-[#0d1113]/90'
+                        : 'border-[#c9df42]/35 hover:border-[#c9df42]/70 bg-gradient-to-b from-[#1f2915]/55 to-[#0d1113]/90',
                   ].join(' ')}
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <div className="inline-flex items-center gap-1.5 font-display-tac text-[20px] font-extrabold text-[#c9df42] leading-none">
-                      <Cpu className="w-4 h-4 shrink-0" />
-                      <span>+{pack.partsAmount} PT</span>
-                    </div>
-                    {pack.bestValue && (
-                      <span className="cod-tag-yellow px-1 py-[1px] text-[8.5px] leading-none rounded-[1px] uppercase shrink-0">
-                        VALUE
-                      </span>
+                  {pack.bonusTag && (
+                    <span className="absolute -top-1.5 right-1 px-1 py-[1px] rounded-[1px] bg-[#c9df42] text-[#0c100a] font-mono-tac text-[8px] font-extrabold leading-none uppercase">
+                      {pack.bonusTag}
+                    </span>
+                  )}
+
+                  <div className="mt-0.5 flex items-center justify-center w-8 h-8 rounded-full bg-black/45 border border-white/10">
+                    {pack.kind === 'gems_sim' ? (
+                      <Gem className="w-4 h-4 text-[#5eead4]" />
+                    ) : pack.kind === 'credits' ? (
+                      <Coins className="w-4 h-4 text-[#ffd966]" />
+                    ) : (
+                      <Zap className="w-4 h-4 text-[#c9df42]" />
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleBuyPartsPack(pack)}
-                    disabled={!affordable}
+                  <div className="leading-none">
+                    <div className="font-display-tac text-[14px] font-extrabold text-white tracking-wide">
+                      {pack.label}
+                    </div>
+                    {pack.simulatedTag && (
+                      <div className="font-mono-tac text-[8px] text-[#5eead4]/70 uppercase mt-0.5">
+                        SIMULATED
+                      </div>
+                    )}
+                  </div>
+
+                  <span
                     className={[
-                      'vz-press w-full py-1.5 px-2 rounded-[2px] border font-display-tac text-[14px] font-extrabold tracking-[0.1em] uppercase flex items-center justify-center gap-1 transition-all',
-                      affordable
-                        ? 'bg-[#c9df42]/18 hover:bg-[#c9df42]/28 border-[#c9df42]/65 text-[#dff266] cursor-pointer'
-                        : 'bg-white/[0.04] border-white/10 text-white/35 cursor-not-allowed',
+                      'w-full py-1 px-1 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase leading-none flex items-center justify-center gap-0.5',
+                      isSim
+                        ? 'bg-[#14b8a6]/25 border border-[#5eead4]/55 text-[#99f6e4]'
+                        : affordable
+                          ? 'bg-[#c9df42]/20 border border-[#c9df42]/60 text-[#dff266]'
+                          : 'bg-white/[0.05] border border-white/10 text-white/35',
                     ].join(' ')}
                   >
-                    <Coins className="w-3.5 h-3.5 shrink-0" />
-                    <span>{pack.costCredits} CR</span>
-                  </button>
-                </div>
+                    {!isSim && <Gem className="w-2.5 h-2.5 text-[#5eead4] shrink-0" />}
+                    <span>{pack.priceLabel}</span>
+                  </span>
+                </button>
               );
             })}
           </div>
         </section>
       </div>
 
-      {/* ==================== CRATE UNBOXING REVEAL MODAL ==================== */}
-      {crateReveal && (
+      {/* ==================== DRAMATIC CRATE REVEAL MODAL (ARCHERO SCREEN 8) ==================== */}
+      {crateReveal && primaryRevealItem && (
         <div
-          className="vz-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[#050807]/88 backdrop-blur-md p-3"
+          className="vz-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[#050807]/90 backdrop-blur-md p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Supply Crate Unboxing Reveal"
+          aria-label="Crate Reveal"
         >
-          <div className="vz-modal-pop w-full max-w-[390px] max-h-[calc(100dvh-28px)] flex flex-col cod-glass-dark rounded-[3px] border border-[#c9df42]/40 overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.9),0_0_32px_rgba(201,223,66,0.16)]">
-            <div className="h-[2.5px] w-full bg-gradient-to-r from-[#c9df42] via-[#e3cc2e] to-transparent shrink-0" />
+          <div
+            className="vz-modal-pop relative w-full max-w-[350px] flex flex-col cod-glass-dark rounded-[4px] overflow-hidden"
+            style={{
+              borderColor: `${primaryRevealStyle.borderColor}cc`,
+              boxShadow: `0 24px 64px rgba(0,0,0,0.92), 0 0 44px ${primaryRevealStyle.borderColor}44`,
+            }}
+          >
+            {/* Radiant radial glow behind item */}
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background: `radial-gradient(circle at 50% 34%, ${primaryRevealStyle.borderColor}42 0%, ${primaryRevealStyle.borderColor}10 42%, transparent 72%)`,
+              }}
+            />
 
-            <header className="px-3.5 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <h2 className="font-display-tac text-[23px] font-extrabold uppercase leading-none text-white tracking-wide truncate">
+            <div
+              className="relative h-[3px] w-full shrink-0"
+              style={{
+                background: `linear-gradient(90deg, transparent, ${primaryRevealStyle.borderColor}, #ffffff, ${primaryRevealStyle.borderColor}, transparent)`,
+              }}
+            />
+
+            <div className="relative px-4 pt-4 pb-3 flex flex-col items-center text-center">
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono-tac text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/65">
                   {crateReveal.title}
-                </h2>
+                </span>
                 {crateReveal.hitPity && (
-                  <span className="cod-tag-yellow px-1.5 py-[2px] text-[10px] leading-none rounded-[1px] shrink-0">
-                    PITY MK-III
+                  <span className="px-1.5 py-[2px] rounded-[1px] bg-[#9c5ce6] text-white font-mono-tac text-[9px] font-extrabold uppercase">
+                    PITY EPIC
                   </span>
                 )}
               </div>
 
-              <span className="inline-flex items-center justify-center w-8 h-8 rounded-[2px] bg-[#c9df42]/15 border border-[#c9df42]/50 text-[#c9df42] shrink-0">
-                <PackageOpen className="w-4 h-4" />
-              </span>
-            </header>
+              {crateReveal.subtitle && (
+                <p className="mt-1 font-mono-tac text-[10.5px] font-bold text-[#ffd966]">
+                  {crateReveal.subtitle}
+                </p>
+              )}
 
-            <div className="flex-1 min-h-0 overflow-y-auto tac-scroll p-3 flex flex-col gap-2.5">
-              {crateReveal.items.map((item, idx) => {
-                const meta = GEAR_META[item.kind];
-                const style = TIER_STYLES[item.tier];
-                return (
-                  <div
-                    key={item.id}
-                    className="vz-drop-slam cod-glass rounded-[3px] p-2.5 flex items-center gap-3"
-                    style={{
-                      animationDelay: `${idx * 120}ms`,
-                      borderColor: `${style.borderColor}aa`,
-                    }}
-                  >
-                    <div className="w-[70px] h-[70px] shrink-0">
-                      <GearTile item={item} selected={item.tier >= 2} />
-                    </div>
-
-                    <div className="min-w-0 flex-1 flex flex-col gap-1">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="font-mono-tac text-[10px] font-extrabold px-1.5 py-[2px] rounded-[1px] bg-black/55 border border-white/15 leading-none uppercase"
-                          style={{ color: style.textColor }}
-                        >
-                          {style.mkLabel}
-                        </span>
-                        {item.tier >= 3 && (
-                          <Sparkles className="w-3.5 h-3.5 text-[#e3cc2e] shrink-0" />
-                        )}
+              {/* Single vs Multi Reveal */}
+              <div
+                className={[
+                  'mt-4 w-full flex items-center justify-center gap-3',
+                  crateReveal.items.length > 1 ? 'flex-wrap' : 'flex-col',
+                ].join(' ')}
+              >
+                {crateReveal.items.map((item, idx) => {
+                  const meta = GEAR_META[item.kind];
+                  const style = TIER_STYLES[item.tier];
+                  const isSingle = crateReveal.items.length === 1;
+                  return (
+                    <div
+                      key={item.id}
+                      className="vz-drop-slam flex flex-col items-center"
+                      style={{ animationDelay: `${idx * 110}ms` }}
+                    >
+                      <div
+                        className={[
+                          'rounded-[4px] p-1',
+                          isSingle ? 'w-[120px] h-[120px]' : 'w-[92px] h-[92px]',
+                        ].join(' ')}
+                        style={{
+                          boxShadow: `0 0 28px ${style.borderColor}66`,
+                        }}
+                      >
+                        <GearTile item={item} selected />
                       </div>
 
-                      <h3 className="font-display-tac text-[19px] font-extrabold uppercase leading-none text-white tracking-wide truncate">
+                      <span
+                        className="mt-2.5 px-2 py-0.5 rounded-[2px] font-mono-tac text-[10px] font-extrabold tracking-[0.14em] uppercase border"
+                        style={{
+                          backgroundColor: style.badgeBg,
+                          borderColor: style.borderColor,
+                          color: style.textColor,
+                        }}
+                      >
+                        {style.rarityName} · {style.mkLabel}
+                      </span>
+
+                      <h3 className="mt-1.5 font-display-tac text-[22px] font-extrabold uppercase text-white leading-none tracking-wide">
                         {meta.name}
                       </h3>
 
-                      <p className="font-mono-tac text-[11px] font-bold text-[#c9df42] truncate">
+                      <p className="mt-1 font-mono-tac text-[11px] font-bold text-[#c9df42]">
                         {getGearStatSummary(item)}
                       </p>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="px-3 pb-3 pt-1 shrink-0">
+            <div className="relative px-4 pb-4 pt-2 flex flex-col gap-1.5">
               <button
                 type="button"
                 onClick={() => {
                   soundEngine.playUiClick();
                   setCrateReveal(null);
                 }}
-                className="vz-btn-sheen vz-press w-full py-2.5 px-3 bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[16px] font-extrabold tracking-[0.16em] uppercase rounded-[2px] shadow-[0_0_22px_rgba(201,223,66,0.34)] cursor-pointer transition-colors"
+                className="vz-btn-sheen vz-press w-full py-2.5 px-4 bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[17px] font-extrabold tracking-[0.18em] uppercase rounded-[2px] shadow-[0_0_24px_rgba(201,223,66,0.38)] cursor-pointer transition-colors"
               >
-                COLLECT
+                CLAIM
               </button>
+
+              {onOpenArmory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setCrateReveal(null);
+                    onOpenArmory();
+                  }}
+                  className="w-full py-1.5 font-mono-tac text-[10.5px] font-bold uppercase tracking-wider text-white/65 hover:text-[#c9df42] cursor-pointer transition-colors"
+                >
+                  OPEN IN GEAR ▸
+                </button>
+              )}
             </div>
           </div>
         </div>

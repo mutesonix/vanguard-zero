@@ -270,6 +270,135 @@ export class SoundEngine {
     }
   }
 
+  public playSmgShot(): void {
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx || !this.masterGain) return;
+      const now = ctx.currentTime;
+      const jitter = 0.94 + Math.random() * 0.12;
+
+      // Snappy light high-ROF pop
+      this.playNoiseBurst(ctx, now, 0.042, 'bandpass', 3200 * jitter, 1350, 1.3, 0.28);
+      this.playNoiseBurst(ctx, now, 0.018, 'highpass', 4200 * jitter, 2200, 1.0, 0.18);
+
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(340 * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(95, now + 0.036);
+      g.gain.setValueAtTime(0.22, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.044);
+    } catch {
+      // silent
+    }
+  }
+
+  public playSniperShot(): void {
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx || !this.masterGain) return;
+      const now = ctx.currentTime;
+      const jitter = 0.96 + Math.random() * 0.08;
+
+      // Deep high-caliber anti-materiel crack
+      this.playNoiseBurst(ctx, now, 0.16, 'bandpass', 1800 * jitter, 320, 0.75, 0.6);
+      this.playNoiseBurst(ctx, now, 0.055, 'highpass', 3400 * jitter, 1200, 0.9, 0.42);
+
+      // Chest-rattling sub punch
+      const sub = ctx.createOscillator();
+      const sg = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(165 * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(28, now + 0.24);
+      sg.gain.setValueAtTime(0.62, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      sub.connect(sg);
+      sg.connect(this.masterGain);
+      sub.start(now);
+      sub.stop(now + 0.27);
+
+      // Delayed supersonic whip echo
+      this.playNoiseBurst(ctx, now + 0.095, 0.15, 'bandpass', 2400 * jitter, 680, 1.6, 0.26);
+    } catch {
+      // silent
+    }
+  }
+
+  public playMeleeSlash(heavy: boolean): void {
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx || !this.masterGain) return;
+      const now = ctx.currentTime;
+      const jitter = 0.95 + Math.random() * 0.1;
+
+      if (heavy) {
+        // Heavy kinetic axe air-cleave whoosh + deep metallic thud
+        this.playNoiseBurst(ctx, now, 0.19, 'bandpass', 1450 * jitter, 280, 1.35, 0.54);
+        this.playNoiseBurst(ctx, now + 0.02, 0.11, 'highpass', 2400 * jitter, 900, 1.1, 0.24);
+
+        // Deep heavy kinetic thud
+        const thud = ctx.createOscillator();
+        const tg = ctx.createGain();
+        thud.type = 'sine';
+        thud.frequency.setValueAtTime(135 * jitter, now);
+        thud.frequency.exponentialRampToValueAtTime(34, now + 0.16);
+        tg.gain.setValueAtTime(0.52, now);
+        tg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        thud.connect(tg);
+        tg.connect(this.masterGain);
+        thud.start(now);
+        thud.stop(now + 0.19);
+
+        // Metallic resonant ring
+        const ping = ctx.createOscillator();
+        const pg = ctx.createGain();
+        ping.type = 'triangle';
+        ping.frequency.setValueAtTime(1080 * jitter, now + 0.01);
+        ping.frequency.exponentialRampToValueAtTime(520, now + 0.15);
+        pg.gain.setValueAtTime(0.16, now + 0.01);
+        pg.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        ping.connect(pg);
+        pg.connect(this.masterGain);
+        ping.start(now + 0.01);
+        ping.stop(now + 0.17);
+      } else {
+        // Fast vibro-katana crisp filtered whoosh + sharp metallic harmonic ping
+        this.playNoiseBurst(ctx, now, 0.125, 'bandpass', 2900 * jitter, 680, 1.8, 0.42);
+        this.playNoiseBurst(ctx, now, 0.065, 'highpass', 4200 * jitter, 1800, 1.2, 0.22);
+
+        const ping1 = ctx.createOscillator();
+        const g1 = ctx.createGain();
+        ping1.type = 'sine';
+        ping1.frequency.setValueAtTime(2550 * jitter, now);
+        ping1.frequency.exponentialRampToValueAtTime(1420, now + 0.11);
+        g1.gain.setValueAtTime(0.16, now);
+        g1.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        ping1.connect(g1);
+        g1.connect(this.masterGain);
+        ping1.start(now);
+        ping1.stop(now + 0.125);
+
+        const ping2 = ctx.createOscillator();
+        const g2 = ctx.createGain();
+        ping2.type = 'triangle';
+        ping2.frequency.setValueAtTime(3820 * jitter, now + 0.008);
+        ping2.frequency.exponentialRampToValueAtTime(2100, now + 0.09);
+        g2.gain.setValueAtTime(0.09, now + 0.008);
+        g2.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+        ping2.connect(g2);
+        g2.connect(this.masterGain);
+        ping2.start(now + 0.008);
+        ping2.stop(now + 0.1);
+      }
+    } catch {
+      // silent
+    }
+  }
+
   public playReloadStart(): void {
     try {
       const ctx = this.ensureContext();

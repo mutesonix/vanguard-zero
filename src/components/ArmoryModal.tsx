@@ -1,66 +1,68 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowUp,
   ArrowUpCircle,
+  Check,
   Coins,
   Cpu,
   Crosshair,
-  Crown,
-  PackagePlus,
+  Footprints,
+  Gem,
+  HardHat,
+  Layers,
+  Lock,
   Shield,
   Sparkles,
   Trash2,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
 import {
   GEAR_META,
+  OPERATORS,
   TIER_STYLES,
+  computeOperatorStats,
   getGearLevel,
   getGearMaxLevel,
   getGearStatSummary,
   getGearUpgradeCost,
+  getOperatorDef,
 } from '../data/gameData';
-import type { GearCategory, GearItem, PlayerSaveData } from '../types/game';
+import type {
+  GearCategory,
+  GearItem,
+  GearTier,
+  OperatorDefinition,
+  PlayerSaveData,
+} from '../types/game';
 import {
-  INVENTORY_SIZE,
-  OBSIDIAN_CRATE_COST,
-  OBSIDIAN_PITY_LIMIT,
-  REQUISITION_COST,
   autoMergeAllGear,
-  canEquipInSlot,
-  canMergeItems,
+  canFuseThree,
   countAvailableMerges,
+  ensureSpareStashRow,
+  fuseThreeItems,
+  getInvestedUpgradeRefund,
   getSalvageYield,
-  mergeTwoItems,
-  rollObsidianCrate,
-  rollRequisitionCrate,
   upgradeGearItemLevel,
 } from '../utils/storage';
 import { GearTile } from './GearTile';
 
 export interface ArmoryModalProps {
-  saveData: PlayerSaveData;
+  save: PlayerSaveData;
   onUpdateSave: (next: PlayerSaveData) => void;
-  mode?: 'embedded' | 'modal';
   onClose?: () => void;
-  onActionSound?: () => void;
+  embedded?: boolean; // true when rendered directly inside BaseCamp's GEAR tab
 }
 
 type SlotRef =
   | { type: 'equipped'; slot: GearCategory }
   | { type: 'inventory'; index: number };
 
-interface DragState {
-  source: SlotRef;
+interface OwnedGearEntry {
+  ref: SlotRef;
+  key: string;
   item: GearItem;
-  startX: number;
-  startY: number;
-  x: number;
-  y: number;
-  isDragging: boolean;
-  hoverTarget: SlotRef | null;
 }
 
 interface ToastMessage {
@@ -69,20 +71,29 @@ interface ToastMessage {
   tone: 'merge' | 'info' | 'warn';
 }
 
-const EQUIP_SLOTS: { slot: GearCategory; label: string }[] = [
-  { slot: 'weapon', label: 'WEAPON' },
-  { slot: 'armor', label: 'ARMOR' },
-  { slot: 'support', label: 'SUPPORT' },
+const LEFT_SLOTS: { slot: GearCategory; tag: string }[] = [
+  { slot: 'weapon', tag: 'WPN' },
+  { slot: 'armor', tag: 'ARM' },
+  { slot: 'helmet', tag: 'HLM' },
 ];
 
-function slotKey(ref: SlotRef | null): string | null {
-  if (!ref) return null;
-  return ref.type === 'equipped' ? `eq:${ref.slot}` : `inv:${ref.index}`;
-}
+const RIGHT_SLOTS: { slot: GearCategory; tag: string }[] = [
+  { slot: 'support', tag: 'SUP' },
+  { slot: 'chip', tag: 'CHP' },
+  { slot: 'boots', tag: 'BTS' },
+];
 
-function sameSlot(a: SlotRef | null, b: SlotRef | null): boolean {
-  if (!a || !b) return false;
-  return slotKey(a) === slotKey(b);
+const ALL_EQUIP_SLOTS: GearCategory[] = [
+  'weapon',
+  'armor',
+  'helmet',
+  'support',
+  'chip',
+  'boots',
+];
+
+function slotKey(ref: SlotRef): string {
+  return ref.type === 'equipped' ? `eq:${ref.slot}` : `inv:${ref.index}`;
 }
 
 function getItemAt(save: PlayerSaveData, ref: SlotRef): GearItem | null {
@@ -92,80 +103,41 @@ function getItemAt(save: PlayerSaveData, ref: SlotRef): GearItem | null {
   return save.inventory[ref.index] ?? null;
 }
 
-function setItemAt(
-  save: PlayerSaveData,
-  ref: SlotRef,
-  item: GearItem | null
-): PlayerSaveData {
-  if (ref.type === 'equipped') {
-    return {
-      ...save,
-      equipped: {
-        ...save.equipped,
-        [ref.slot]: item,
-      },
-      updatedAt: new Date().toISOString(),
-    };
+function renderEmptySlotIcon(slot: GearCategory) {
+  const cls = 'w-4 h-4 text-white/30';
+  switch (slot) {
+    case 'weapon':
+      return <Crosshair className={cls} />;
+    case 'armor':
+      return <Shield className={cls} />;
+    case 'helmet':
+      return <HardHat className={cls} />;
+    case 'support':
+      return <Wrench className={cls} />;
+    case 'chip':
+      return <Cpu className={cls} />;
+    case 'boots':
+      return <Footprints className={cls} />;
   }
-  const minLen = Math.max(
-    INVENTORY_SIZE,
-    save.inventory.length,
-    Math.ceil((ref.index + 1) / 4) * 4
-  );
-  const nextInv = save.inventory.slice();
-  while (nextInv.length < minLen) nextInv.push(null);
-  nextInv[ref.index] = item;
-  return {
-    ...save,
-    inventory: nextInv,
-    updatedAt: new Date().toISOString(),
-  };
-}
-
-function parseSlotFromPoint(clientX: number, clientY: number): SlotRef | null {
-  const el = document.elementFromPoint(clientX, clientY);
-  if (!el) return null;
-  const target = el.closest<HTMLElement>('[data-slot-type]');
-  if (!target) return null;
-  const type = target.dataset.slotType;
-  const idx = target.dataset.slotIndex;
-  if (type === 'equipped' && (idx === 'weapon' || idx === 'armor' || idx === 'support')) {
-    return { type: 'equipped', slot: idx };
-  }
-  if (type === 'inventory' && idx !== undefined) {
-    const parsed = Number.parseInt(idx, 10);
-    if (!Number.isNaN(parsed) && parsed >= 0) {
-      return { type: 'inventory', index: parsed };
-    }
-  }
-  return null;
 }
 
 export const ArmoryModal: React.FC<ArmoryModalProps> = ({
-  saveData,
+  save,
   onUpdateSave,
-  mode = 'embedded',
   onClose,
-  onActionSound,
+  embedded = false,
 }) => {
-  const [selectedSlot, setSelectedSlot] = useState<SlotRef | null>(null);
-  const [dragState, setDragState] = useState<DragState | null>(null);
-  const [flashSlotKey, setFlashSlotKey] = useState<string | null>(null);
-  const [popSlotKey, setPopSlotKey] = useState<string | null>(null);
+  const [view, setView] = useState<'gear' | 'fuse'>('gear');
+  const [showOperators, setShowOperators] = useState(false);
+  const [inspectedSlot, setInspectedSlot] = useState<SlotRef | null>(null);
+  const [fuseSlots, setFuseSlots] = useState<[SlotRef | null, SlotRef | null, SlotRef | null]>([
+    null,
+    null,
+    null,
+  ]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  const saveRef = useRef(saveData);
-  saveRef.current = saveData;
-
-  const dragRef = useRef<DragState | null>(null);
-  dragRef.current = dragState;
-
-  const selectedRef = useRef<SlotRef | null>(null);
-  selectedRef.current = selectedSlot;
-
   const toastTimerRef = useRef<number | null>(null);
-  const flashTimerRef = useRef<number | null>(null);
-  const popTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
     setToast({ id: Date.now(), text, tone });
@@ -174,446 +146,479 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
-    }, 2400);
-  }, []);
-
-  const triggerFlash = useCallback((ref: SlotRef) => {
-    const key = slotKey(ref);
-    setFlashSlotKey(key);
-    if (flashTimerRef.current !== null) {
-      window.clearTimeout(flashTimerRef.current);
-    }
-    flashTimerRef.current = window.setTimeout(() => {
-      setFlashSlotKey(null);
-    }, 550);
-  }, []);
-
-  const triggerPop = useCallback((ref: SlotRef) => {
-    const key = ref.type === 'equipped' ? `equipped:${ref.slot}` : `inventory:${ref.index}`;
-    setPopSlotKey(null);
-    window.requestAnimationFrame(() => {
-      setPopSlotKey(key);
-    });
-    if (popTimerRef.current !== null) {
-      window.clearTimeout(popTimerRef.current);
-    }
-    popTimerRef.current = window.setTimeout(() => {
-      setPopSlotKey(null);
-    }, 450);
+    }, 2500);
   }, []);
 
   useEffect(() => {
     return () => {
-      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
-      if (popTimerRef.current !== null) window.clearTimeout(popTimerRef.current);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
     };
   }, []);
 
-  const selectedItem = useMemo(() => {
-    if (!selectedSlot) return null;
-    return getItemAt(saveData, selectedSlot);
-  }, [saveData, selectedSlot]);
+  const activeOperator = useMemo(
+    () => getOperatorDef(save.selectedOperator),
+    [save.selectedOperator]
+  );
 
+  const stats = useMemo(() => computeOperatorStats(save), [save]);
+  const availableMerges = useMemo(() => countAvailableMerges(save), [save]);
+
+  const inspectedItem = useMemo(
+    () => (inspectedSlot ? getItemAt(save, inspectedSlot) : null),
+    [save, inspectedSlot]
+  );
+
+  // Close inspector if item disappears
   useEffect(() => {
-    if (selectedSlot && !selectedItem) {
-      setSelectedSlot(null);
+    if (inspectedSlot && !inspectedItem) {
+      setInspectedSlot(null);
     }
-  }, [selectedSlot, selectedItem]);
+  }, [inspectedSlot, inspectedItem]);
 
-  const performTransfer = useCallback(
-    (source: SlotRef, target: SlotRef) => {
-      if (sameSlot(source, target)) return;
-
-      const currentSave = saveRef.current;
-      const sourceItem = getItemAt(currentSave, source);
-      if (!sourceItem) return;
-
-      const targetItem = getItemAt(currentSave, target);
-
-      // 1. Merge check
-      if (targetItem && canMergeItems(sourceItem, targetItem)) {
-        const merged = mergeTwoItems(sourceItem, targetItem);
-        const dest = target;
-        let next = setItemAt(currentSave, source, null);
-        next = setItemAt(next, dest, merged);
-        onUpdateSave(next);
-        onActionSound?.();
-        setSelectedSlot(dest);
-        triggerFlash(dest);
-        triggerPop(dest);
-        const meta = GEAR_META[merged.kind];
-        const tierStyle = TIER_STYLES[merged.tier];
-        showToast(`MERGED → ${meta.code} ${tierStyle.mkLabel}`, 'merge');
-        return;
-      }
-
-      // 2. Move to empty slot
-      if (!targetItem) {
-        if (target.type === 'equipped' && !canEquipInSlot(sourceItem, target.slot)) {
-          showToast(`REQUIRES ${target.slot.toUpperCase()}`, 'warn');
-          return;
-        }
-        let next = setItemAt(currentSave, source, null);
-        next = setItemAt(next, target, sourceItem);
-        onUpdateSave(next);
-        onActionSound?.();
-        setSelectedSlot(target);
-        return;
-      }
-
-      // 3. Swap two different items
-      if (target.type === 'equipped' && !canEquipInSlot(sourceItem, target.slot)) {
-        showToast(`REQUIRES ${target.slot.toUpperCase()}`, 'warn');
-        return;
-      }
-      if (source.type === 'equipped' && !canEquipInSlot(targetItem, source.slot)) {
-        showToast(`REQUIRES ${source.slot.toUpperCase()}`, 'warn');
-        return;
-      }
-
-      let next = setItemAt(currentSave, source, targetItem);
-      next = setItemAt(next, target, sourceItem);
-      onUpdateSave(next);
-      onActionSound?.();
-      setSelectedSlot(target);
-    },
-    [onActionSound, onUpdateSave, showToast, triggerFlash, triggerPop]
+  // Normalized stash padded to 5-column rows with spare empty row
+  const paddedInventory = useMemo(
+    () => ensureSpareStashRow(save.inventory),
+    [save.inventory]
   );
 
-  const handleSlotTap = useCallback(
-    (tapped: SlotRef) => {
-      const currentSave = saveRef.current;
-      const tappedItem = getItemAt(currentSave, tapped);
-      const currentSelected = selectedRef.current;
-      const currentSelectedItem = currentSelected
-        ? getItemAt(currentSave, currentSelected)
-        : null;
-
-      if (!currentSelected || !currentSelectedItem) {
-        if (tappedItem) {
-          setSelectedSlot(tapped);
-          onActionSound?.();
-        }
-        return;
-      }
-
-      if (sameSlot(currentSelected, tapped)) {
-        setSelectedSlot(null);
-        return;
-      }
-
-      if (tappedItem && canMergeItems(currentSelectedItem, tappedItem)) {
-        if (currentSelected.type === 'equipped' && tapped.type === 'inventory') {
-          performTransfer(tapped, currentSelected);
-        } else {
-          performTransfer(currentSelected, tapped);
-        }
-        return;
-      }
-
-      if (!tappedItem) {
-        performTransfer(currentSelected, tapped);
-        setSelectedSlot(null);
-        return;
-      }
-
-      setSelectedSlot(tapped);
-      onActionSound?.();
-    },
-    [onActionSound, performTransfer]
-  );
-
-  // Global pointer tracking during drag
-  useEffect(() => {
-    if (!dragState) return;
-
-    const handlePointerMove = (e: PointerEvent) => {
-      const curr = dragRef.current;
-      if (!curr) return;
-      const dist = Math.hypot(e.clientX - curr.startX, e.clientY - curr.startY);
-      const draggingNow = curr.isDragging || dist > 6;
-      const hoverTarget = draggingNow ? parseSlotFromPoint(e.clientX, e.clientY) : null;
-
-      setDragState({
-        ...curr,
-        x: e.clientX,
-        y: e.clientY,
-        isDragging: draggingNow,
-        hoverTarget,
-      });
-    };
-
-    const handlePointerUp = (e: PointerEvent) => {
-      const curr = dragRef.current;
-      setDragState(null);
-      if (!curr) return;
-
-      if (curr.isDragging) {
-        const dropTarget = parseSlotFromPoint(e.clientX, e.clientY);
-        if (dropTarget && !sameSlot(curr.source, dropTarget)) {
-          performTransfer(curr.source, dropTarget);
-        }
-      } else {
-        handleSlotTap(curr.source);
-      }
-    };
-
-    const handlePointerCancel = () => {
-      setDragState(null);
-    };
-
-    window.addEventListener('pointermove', handlePointerMove, { passive: true });
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerCancel);
-    return () => {
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerCancel);
-    };
-  }, [Boolean(dragState), handleSlotTap, performTransfer]);
-
-  const startPointerOnSlot = (ref: SlotRef, e: React.PointerEvent) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
-    const item = getItemAt(saveData, ref);
-    if (!item) return;
-
-    e.preventDefault();
-    setDragState({
-      source: ref,
-      item,
-      startX: e.clientX,
-      startY: e.clientY,
-      x: e.clientX,
-      y: e.clientY,
-      isDragging: false,
-      hoverTarget: null,
-    });
-  };
-
-  const activeFocusItem = dragState?.isDragging ? dragState.item : selectedItem;
-  const activeFocusSlot = dragState?.isDragging ? dragState.source : selectedSlot;
-
-  // Dynamic unlimited stash size (rows of 4, minimum 12)
-  const totalStashSlots = useMemo(() => {
-    const baseLen = Math.max(INVENTORY_SIZE, saveData.inventory.length);
-    return Math.ceil(baseLen / 4) * 4;
-  }, [saveData.inventory.length]);
-
-  const usedStashCount = useMemo(
-    () => saveData.inventory.filter(Boolean).length,
-    [saveData.inventory]
-  );
-
-  // Next open slot index (expands past current length automatically if full)
-  const nextOpenSlotIndex = useMemo(() => {
-    const idx = saveData.inventory.findIndex((s) => s === null);
-    return idx !== -1 ? idx : Math.max(INVENTORY_SIZE, saveData.inventory.length);
-  }, [saveData.inventory]);
-
-  const availableMerges = useMemo(() => countAvailableMerges(saveData), [saveData]);
-
-  // Actions for Selected Item Inspector
-  const handleEquipSelected = () => {
-    if (!selectedSlot || !selectedItem || selectedSlot.type !== 'inventory') return;
-    const targetCategory = GEAR_META[selectedItem.kind].category;
-    performTransfer(selectedSlot, { type: 'equipped', slot: targetCategory });
-  };
-
-  const handleUnequipSelected = () => {
-    if (!selectedSlot || !selectedItem || selectedSlot.type !== 'equipped') return;
-    performTransfer(selectedSlot, { type: 'inventory', index: nextOpenSlotIndex });
-  };
-
-  const canSalvageSelected = useMemo(() => {
-    if (!selectedSlot || !selectedItem) return false;
-    if (selectedSlot.type === 'equipped' && selectedSlot.slot === 'weapon') {
-      return saveData.inventory.some(
-        (inv) => inv !== null && GEAR_META[inv.kind].category === 'weapon'
-      );
+  const sortedStashEntries = useMemo(() => {
+    const filled: { index: number; item: GearItem }[] = [];
+    for (let i = 0; i < save.inventory.length; i++) {
+      const it = save.inventory[i];
+      if (it) filled.push({ index: i, item: it });
     }
-    return true;
-  }, [saveData.inventory, selectedItem, selectedSlot]);
-
-  const handleSalvageSelected = () => {
-    if (!selectedSlot || !selectedItem || !canSalvageSelected) return;
-    const yieldRes = getSalvageYield(selectedItem);
-    const cleared = setItemAt(saveData, selectedSlot, null);
-    onUpdateSave({
-      ...cleared,
-      credits: cleared.credits + yieldRes.credits,
-      parts: cleared.parts + yieldRes.parts,
-      updatedAt: new Date().toISOString(),
+    filled.sort((a, b) => {
+      if (b.item.tier !== a.item.tier) return b.item.tier - a.item.tier;
+      const lvlDiff = getGearLevel(b.item) - getGearLevel(a.item);
+      if (lvlDiff !== 0) return lvlDiff;
+      return a.item.kind.localeCompare(b.item.kind);
     });
-    onActionSound?.();
-    showToast(`+${yieldRes.credits} CR · +${yieldRes.parts} PT`, 'info');
-    setSelectedSlot(null);
-  };
+    return filled;
+  }, [save.inventory]);
 
-  const handleUpgradeSelectedLevel = () => {
-    if (!selectedSlot || !selectedItem) return;
-    const currentLvl = getGearLevel(selectedItem);
-    const maxLvl = getGearMaxLevel(selectedItem.tier);
-    if (currentLvl >= maxLvl) {
+  const emptyStashCellCount = Math.max(
+    0,
+    paddedInventory.length - sortedStashEntries.length
+  );
+
+  // ==================== INSPECTOR ACTIONS ====================
+
+  const handleUpgradeInspected = () => {
+    if (!inspectedSlot || !inspectedItem) return;
+    const lvl = getGearLevel(inspectedItem);
+    const maxLvl = getGearMaxLevel(inspectedItem.tier);
+    if (lvl >= maxLvl) {
       showToast(
-        selectedItem.tier < 5 ? 'MAX LV — MERGE TO RAISE CAP' : 'MAX MK-V LEVEL',
+        inspectedItem.tier < 5 ? 'MAX LV — FUSE TO RAISE CAP' : 'MAX MK-V LEVEL',
         'warn'
       );
       return;
     }
 
-    const cost = getGearUpgradeCost(selectedItem);
-    if (saveData.credits < cost.credits || saveData.parts < cost.parts) {
+    const cost = getGearUpgradeCost(inspectedItem);
+    if (save.credits < cost.credits || save.parts < cost.parts) {
       showToast(`NEED ${cost.credits} CR · ${cost.parts} PT`, 'warn');
       return;
     }
 
-    const upgraded = upgradeGearItemLevel(selectedItem, saveData.credits, saveData.parts);
-    if (!upgraded) return;
+    const res = upgradeGearItemLevel(inspectedItem, save.credits, save.parts);
+    if (!res) return;
 
-    const updatedSave = setItemAt(saveData, selectedSlot, upgraded.item);
-    onUpdateSave({
-      ...updatedSave,
-      credits: upgraded.credits,
-      parts: upgraded.parts,
-      updatedAt: new Date().toISOString(),
-    });
-    onActionSound?.();
-    triggerFlash(selectedSlot);
-    triggerPop(selectedSlot);
-    showToast(`${GEAR_META[selectedItem.kind].code} → LV.${getGearLevel(upgraded.item)}`, 'merge');
-  };
-
-  const handleRequisition = () => {
-    if (saveData.credits < REQUISITION_COST) {
-      showToast(`NEED ${REQUISITION_COST} CR`, 'warn');
-      return;
-    }
-    const rolled = rollRequisitionCrate();
-    const target: SlotRef = { type: 'inventory', index: nextOpenSlotIndex };
-    const next = setItemAt(saveData, target, rolled);
-    onUpdateSave({
-      ...next,
-      credits: saveData.credits - REQUISITION_COST,
-      updatedAt: new Date().toISOString(),
-    });
-    onActionSound?.();
-    triggerFlash(target);
-    triggerPop(target);
-    setSelectedSlot(target);
-    showToast(`+${GEAR_META[rolled.kind].code} ${TIER_STYLES[rolled.tier].mkLabel}`, 'info');
-  };
-
-  const handleObsidianCrate = () => {
-    if (saveData.credits < OBSIDIAN_CRATE_COST) {
-      showToast(`NEED ${OBSIDIAN_CRATE_COST} CR`, 'warn');
-      return;
-    }
-    const result = rollObsidianCrate(saveData.obsidianPity);
-    const target: SlotRef = { type: 'inventory', index: nextOpenSlotIndex };
-    const next = setItemAt(saveData, target, result.item);
-    onUpdateSave({
-      ...next,
-      credits: saveData.credits - OBSIDIAN_CRATE_COST,
-      obsidianPity: result.nextPity,
-      updatedAt: new Date().toISOString(),
-    });
-    onActionSound?.();
-    triggerFlash(target);
-    triggerPop(target);
-    setSelectedSlot(target);
-    showToast(
-      result.hitPity
-        ? `PITY: ${GEAR_META[result.item.kind].code} ${TIER_STYLES[result.item.tier].mkLabel}!`
-        : `+${GEAR_META[result.item.kind].code} ${TIER_STYLES[result.item.tier].mkLabel}`,
-      result.item.tier >= 3 ? 'merge' : 'info'
-    );
-  };
-
-  const handleAutoMerge = () => {
-    const result = autoMergeAllGear(saveData);
-    if (result.mergedItems.length === 0) {
-      showToast('NO PAIRS READY', 'warn');
-      return;
-    }
-    onUpdateSave(result.save);
-    onActionSound?.();
-    setSelectedSlot(null);
-    const highest = result.mergedItems[result.mergedItems.length - 1];
-    const eqSlots: GearCategory[] = ['weapon', 'armor', 'support'];
-    const eqHit = eqSlots.find((s) => result.save.equipped[s]?.id === highest.id);
-    if (eqHit) {
-      triggerFlash({ type: 'equipped', slot: eqHit });
-      triggerPop({ type: 'equipped', slot: eqHit });
+    if (inspectedSlot.type === 'equipped') {
+      onUpdateSave({
+        ...save,
+        credits: res.credits,
+        parts: res.parts,
+        equipped: {
+          ...save.equipped,
+          [inspectedSlot.slot]: res.item,
+        },
+        updatedAt: new Date().toISOString(),
+      });
     } else {
-      const invHit = result.save.inventory.findIndex((it) => it?.id === highest.id);
-      if (invHit !== -1) {
-        triggerFlash({ type: 'inventory', index: invHit });
-        triggerPop({ type: 'inventory', index: invHit });
-      }
+      const nextInv = [...save.inventory];
+      nextInv[inspectedSlot.index] = res.item;
+      onUpdateSave({
+        ...save,
+        credits: res.credits,
+        parts: res.parts,
+        inventory: ensureSpareStashRow(nextInv),
+        updatedAt: new Date().toISOString(),
+      });
     }
-    const meta = GEAR_META[highest.kind];
-    const style = TIER_STYLES[highest.tier];
+
     showToast(
-      result.mergedItems.length === 1
-        ? `MERGED → ${meta.code} ${style.mkLabel}`
-        : `MERGED ${result.mergedItems.length}× · TOP ${meta.code} ${style.mkLabel}`,
+      `${GEAR_META[res.item.kind].code} → LV.${getGearLevel(res.item)}`,
       'merge'
     );
   };
 
-  const renderSlotIcon = (slot: GearCategory) => {
-    switch (slot) {
-      case 'weapon':
-        return <Crosshair className="w-5 h-5 text-white/30" />;
-      case 'armor':
-        return <Shield className="w-5 h-5 text-white/30" />;
-      case 'support':
-        return <Wrench className="w-5 h-5 text-white/30" />;
+  const handleEquipOrUnequipInspected = () => {
+    if (!inspectedSlot || !inspectedItem) return;
+
+    if (inspectedSlot.type === 'inventory') {
+      const category = GEAR_META[inspectedItem.kind].category;
+      const prevEquipped = save.equipped[category];
+      const nextInv = [...save.inventory];
+      nextInv[inspectedSlot.index] = prevEquipped;
+
+      onUpdateSave({
+        ...save,
+        equipped: {
+          ...save.equipped,
+          [category]: inspectedItem,
+        },
+        inventory: ensureSpareStashRow(nextInv),
+        updatedAt: new Date().toISOString(),
+      });
+      setInspectedSlot({ type: 'equipped', slot: category });
+      showToast(`EQUIPPED ${GEAR_META[inspectedItem.kind].shortName}`, 'info');
+      return;
+    }
+
+    // Unequipping from equipped slot
+    if (inspectedSlot.slot === 'weapon') {
+      showToast('SELECT ANOTHER WEAPON TO SWAP', 'warn');
+      return;
+    }
+
+    const nextInv = ensureSpareStashRow(save.inventory);
+    const emptyIdx = nextInv.findIndex((s) => s === null);
+    if (emptyIdx !== -1) {
+      nextInv[emptyIdx] = inspectedItem;
+    } else {
+      nextInv.push(inspectedItem);
+    }
+
+    onUpdateSave({
+      ...save,
+      equipped: {
+        ...save.equipped,
+        [inspectedSlot.slot]: null,
+      },
+      inventory: ensureSpareStashRow(nextInv),
+      updatedAt: new Date().toISOString(),
+    });
+    setInspectedSlot(null);
+    showToast(`UNEQUIPPED ${GEAR_META[inspectedItem.kind].shortName}`, 'info');
+  };
+
+  const handleSalvageInspected = () => {
+    if (!inspectedSlot || !inspectedItem || inspectedSlot.type !== 'inventory') return;
+    const yieldRes = getSalvageYield(inspectedItem);
+    const nextInv = [...save.inventory];
+    nextInv[inspectedSlot.index] = null;
+
+    onUpdateSave({
+      ...save,
+      credits: save.credits + yieldRes.credits,
+      parts: save.parts + yieldRes.parts,
+      inventory: ensureSpareStashRow(nextInv),
+      updatedAt: new Date().toISOString(),
+    });
+    setInspectedSlot(null);
+    showToast(`SALVAGED: +${yieldRes.credits} CR · +${yieldRes.parts} PT`, 'info');
+  };
+
+  // ==================== OPERATOR ROSTER ACTIONS ====================
+
+  const handleSelectOperator = (op: OperatorDefinition) => {
+    if (!save.unlockedOperators.includes(op.id)) return;
+    if (save.selectedOperator === op.id) return;
+    onUpdateSave({
+      ...save,
+      selectedOperator: op.id,
+      updatedAt: new Date().toISOString(),
+    });
+    showToast(`ACTIVE: ${op.callsign}`, 'merge');
+  };
+
+  const handleUnlockOperator = (op: OperatorDefinition, currency: 'credits' | 'gems') => {
+    if (save.unlockedOperators.includes(op.id)) return;
+    if (currency === 'credits') {
+      if (!op.costCredits || save.credits < op.costCredits) {
+        showToast(`NEED ${op.costCredits ?? 0} CR`, 'warn');
+        return;
+      }
+      onUpdateSave({
+        ...save,
+        credits: save.credits - op.costCredits,
+        unlockedOperators: [...save.unlockedOperators, op.id],
+        selectedOperator: op.id,
+        updatedAt: new Date().toISOString(),
+      });
+      showToast(`UNLOCKED ${op.callsign}`, 'merge');
+      return;
+    }
+
+    if (!op.costGems || save.gems < op.costGems) {
+      showToast(`NEED ${op.costGems ?? 0} GEMS`, 'warn');
+      return;
+    }
+    onUpdateSave({
+      ...save,
+      gems: save.gems - op.costGems,
+      unlockedOperators: [...save.unlockedOperators, op.id],
+      selectedOperator: op.id,
+      updatedAt: new Date().toISOString(),
+    });
+    showToast(`UNLOCKED ${op.callsign}`, 'merge');
+  };
+
+  // ==================== FUSE FORGE (3 -> 1) ====================
+
+  const fuseItems = useMemo<[GearItem | null, GearItem | null, GearItem | null]>(() => {
+    return [
+      fuseSlots[0] ? getItemAt(save, fuseSlots[0]) : null,
+      fuseSlots[1] ? getItemAt(save, fuseSlots[1]) : null,
+      fuseSlots[2] ? getItemAt(save, fuseSlots[2]) : null,
+    ];
+  }, [save, fuseSlots]);
+
+  const fuseBaseItem = fuseItems[0];
+  const canExecuteFuse = useMemo(() => canFuseThree(fuseItems), [fuseItems]);
+
+  const fusePreviewItem = useMemo<GearItem | null>(() => {
+    if (!fuseBaseItem || fuseBaseItem.tier >= 5) return null;
+    const nextTier = Math.min(5, fuseBaseItem.tier + 1) as GearTier;
+    const maxLvl = Math.max(
+      getGearLevel(fuseBaseItem),
+      fuseItems[1] ? getGearLevel(fuseItems[1]) : 1,
+      fuseItems[2] ? getGearLevel(fuseItems[2]) : 1
+    );
+    return {
+      id: `preview_${fuseBaseItem.id}`,
+      kind: fuseBaseItem.kind,
+      tier: nextTier,
+      level: maxLvl,
+    };
+  }, [fuseBaseItem, fuseItems]);
+
+  const fuseRefundPreview = useMemo(() => {
+    const r1 = fuseItems[1] ? getInvestedUpgradeRefund(fuseItems[1]) : { credits: 0, parts: 0 };
+    const r2 = fuseItems[2] ? getInvestedUpgradeRefund(fuseItems[2]) : { credits: 0, parts: 0 };
+    return { credits: r1.credits + r2.credits, parts: r1.parts + r2.parts };
+  }, [fuseItems]);
+
+  const fuseableOwnedEntries = useMemo<OwnedGearEntry[]>(() => {
+    const entries: OwnedGearEntry[] = [];
+    for (const slot of ALL_EQUIP_SLOTS) {
+      const it = save.equipped[slot];
+      if (it && it.tier < 5) {
+        const ref: SlotRef = { type: 'equipped', slot };
+        entries.push({ ref, key: slotKey(ref), item: it });
+      }
+    }
+    for (let i = 0; i < save.inventory.length; i++) {
+      const it = save.inventory[i];
+      if (it && it.tier < 5) {
+        const ref: SlotRef = { type: 'inventory', index: i };
+        entries.push({ ref, key: slotKey(ref), item: it });
+      }
+    }
+
+    const groupCounts = new Map<string, number>();
+    for (const e of entries) {
+      const gk = `${e.item.kind}:${e.item.tier}`;
+      groupCounts.set(gk, (groupCounts.get(gk) ?? 0) + 1);
+    }
+
+    entries.sort((a, b) => {
+      const aReady = (groupCounts.get(`${a.item.kind}:${a.item.tier}`) ?? 0) >= 3 ? 1 : 0;
+      const bReady = (groupCounts.get(`${b.item.kind}:${b.item.tier}`) ?? 0) >= 3 ? 1 : 0;
+      if (bReady !== aReady) return bReady - aReady;
+      if (b.item.tier !== a.item.tier) return b.item.tier - a.item.tier;
+      if (a.item.kind !== b.item.kind) return a.item.kind.localeCompare(b.item.kind);
+      if (a.ref.type !== b.ref.type) return a.ref.type === 'equipped' ? -1 : 1;
+      return getGearLevel(b.item) - getGearLevel(a.item);
+    });
+
+    return entries;
+  }, [save.equipped, save.inventory]);
+
+  const handleToggleFuseEntry = (entry: OwnedGearEntry) => {
+    const existingIdx = fuseSlots.findIndex((s) => s && slotKey(s) === entry.key);
+    if (existingIdx !== -1) {
+      if (existingIdx === 0) {
+        // Clearing BASE clears all 3 to avoid mismatched materials
+        setFuseSlots([null, null, null]);
+      } else {
+        const next: [SlotRef | null, SlotRef | null, SlotRef | null] = [...fuseSlots];
+        next[existingIdx] = null;
+        setFuseSlots(next);
+      }
+      return;
+    }
+
+    // Picking BASE
+    if (!fuseSlots[0] || !fuseBaseItem) {
+      setFuseSlots([entry.ref, null, null]);
+      return;
+    }
+
+    // Must match BASE kind & tier
+    if (entry.item.kind !== fuseBaseItem.kind || entry.item.tier !== fuseBaseItem.tier) {
+      return;
+    }
+
+    if (!fuseSlots[1]) {
+      setFuseSlots([fuseSlots[0], entry.ref, fuseSlots[2]]);
+      return;
+    }
+    if (!fuseSlots[2]) {
+      setFuseSlots([fuseSlots[0], fuseSlots[1], entry.ref]);
+      return;
     }
   };
 
-  const content = (
+  const handleClearFuseSlot = (idx: 0 | 1 | 2) => {
+    if (idx === 0) {
+      setFuseSlots([null, null, null]);
+      return;
+    }
+    const next: [SlotRef | null, SlotRef | null, SlotRef | null] = [...fuseSlots];
+    next[idx] = null;
+    setFuseSlots(next);
+  };
+
+  const handleExecuteFuse = () => {
+    const [ref0, ref1, ref2] = fuseSlots;
+    const [item0, item1, item2] = fuseItems;
+    if (!ref0 || !ref1 || !ref2 || !item0 || !item1 || !item2) return;
+    if (!canFuseThree([item0, item1, item2])) return;
+
+    const { result, refundCredits, refundParts } = fuseThreeItems(item0, item1, item2);
+
+    const nextEquipped = { ...save.equipped };
+    const nextInv = [...save.inventory];
+
+    // Clear all 3 source slots first
+    for (const r of [ref0, ref1, ref2]) {
+      if (r.type === 'equipped') {
+        nextEquipped[r.slot] = null;
+      } else {
+        nextInv[r.index] = null;
+      }
+    }
+
+    // Place result in primary location (if any fused item was equipped, preserve equipped slot)
+    const equippedRef = [ref0, ref1, ref2].find((r) => r.type === 'equipped');
+    const destRef = equippedRef ?? ref0;
+    if (destRef.type === 'equipped') {
+      nextEquipped[destRef.slot] = result;
+    } else {
+      nextInv[destRef.index] = result;
+    }
+
+    onUpdateSave({
+      ...save,
+      credits: save.credits + refundCredits,
+      parts: save.parts + refundParts,
+      equipped: nextEquipped,
+      inventory: ensureSpareStashRow(nextInv),
+      updatedAt: new Date().toISOString(),
+    });
+
+    setFuseSlots([null, null, null]);
+    const refundText =
+      refundCredits > 0 || refundParts > 0
+        ? ` · REFUND +${refundCredits} CR +${refundParts} PT`
+        : '';
+    showToast(
+      `FUSED → ${GEAR_META[result.kind].shortName} ${TIER_STYLES[result.tier].mkLabel}${refundText}`,
+      'merge'
+    );
+  };
+
+  const handleFuseAll = () => {
+    const res = autoMergeAllGear(save);
+    if (res.mergeCount === 0) {
+      showToast('NO 3× SETS READY TO FUSE', 'warn');
+      return;
+    }
+    onUpdateSave({
+      ...res.save,
+      updatedAt: new Date().toISOString(),
+    });
+    setFuseSlots([null, null, null]);
+    const refundText =
+      res.refundCredits > 0 || res.refundParts > 0
+        ? ` · +${res.refundCredits} CR +${res.refundParts} PT`
+        : '';
+    showToast(`FUSED ${res.mergeCount}× UPGRADE${res.mergeCount > 1 ? 'S' : ''}${refundText}`, 'merge');
+  };
+
+  // ==================== RENDER HELPERS ====================
+
+  const renderEquipSlot = (slot: GearCategory, tag: string) => {
+    const item = save.equipped[slot];
+    const ref: SlotRef = { type: 'equipped', slot };
+    const isSelected = Boolean(inspectedSlot && slotKey(inspectedSlot) === slotKey(ref));
+
+    return (
+      <button
+        key={slot}
+        type="button"
+        onClick={() => {
+          if (item) setInspectedSlot(ref);
+        }}
+        className={[
+          'relative w-full aspect-square rounded-[4px] transition-all text-left',
+          item
+            ? 'cursor-pointer active:scale-[0.96]'
+            : 'cursor-default border border-dashed border-white/15 bg-[#0d1113]/70 flex flex-col items-center justify-center gap-0.5',
+        ].join(' ')}
+      >
+        {item ? (
+          <GearTile item={item} compact equipped selected={isSelected} />
+        ) : (
+          <>
+            {renderEmptySlotIcon(slot)}
+            <span className="font-mono-tac text-[8px] font-bold tracking-wider text-white/35">
+              {tag}
+            </span>
+          </>
+        )}
+      </button>
+    );
+  };
+
+  const atkDisplay = Math.round(stats.damage * Math.max(1, stats.pellets));
+
+  const mainBody = (
     <div
       className={[
         'relative flex flex-col w-full h-full text-[#eceee9] overflow-hidden',
-        mode === 'modal'
-          ? 'vz-modal-pop max-w-[460px] max-h-[820px] rounded-[3px] border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.85)]'
-          : 'vz-enter bg-transparent',
+        embedded
+          ? 'bg-transparent'
+          : 'max-w-[430px] max-h-[840px] rounded-[6px] border border-white/15 bg-[#0d1113] shadow-[0_24px_64px_rgba(0,0,0,0.88)]',
       ].join(' ')}
-      style={
-        mode === 'modal'
-          ? {
-              background:
-                'radial-gradient(ellipse 90% 60% at 70% 18%, #273021 0%, #121614 55%, #090b0a 100%)',
-            }
-          : undefined
-      }
     >
-      {/* Modal-only smoked glass backdrop */}
-      {mode === 'modal' && (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          <div className="absolute inset-0 bg-gradient-to-b from-[#0b0e0d]/78 via-[#0b0e0d]/88 to-[#080a09]/96 backdrop-blur-md" />
-          <div className="absolute inset-0 cod-olive-wash opacity-80" />
-        </div>
-      )}
+      {/* Modal-only Header */}
+      {!embedded && (
+        <header className="relative z-10 px-3 py-2.5 border-b border-white/10 bg-[#0d1113]/95 shrink-0 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-1.5 h-4 bg-[#c9df42] rounded-[1px]" />
+            <h2 className="font-display-tac text-[20px] font-extrabold leading-none text-white uppercase tracking-wider">
+              ARMORY
+            </h2>
+          </div>
 
-      {/* Modal-only Clean Header */}
-      {mode === 'modal' && (
-        <header className="relative z-10 px-3 pt-3 pb-2 border-b border-white/10 shrink-0 flex items-center justify-between gap-2">
-          <h2 className="font-display-tac text-[24px] font-extrabold leading-none text-white uppercase tracking-wider truncate">
-            ARMORY
-          </h2>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <div className="cod-pill rounded-full px-2.5 py-1 flex items-center gap-2 font-mono-tac text-[11px] font-bold">
+          <div className="flex items-center gap-1.5">
+            <div className="cod-pill rounded-full px-2 py-1 flex items-center gap-2 font-mono-tac text-[10px] font-bold">
               <span className="inline-flex items-center gap-0.5 text-[#e3cc2e]">
                 <Coins className="w-3 h-3" />
-                {saveData.credits}
+                {save.credits}
               </span>
               <span className="inline-flex items-center gap-0.5 text-[#c9df42]">
                 <Cpu className="w-3 h-3" />
-                {saveData.parts}
+                {save.parts}
+              </span>
+              <span className="inline-flex items-center gap-0.5 text-[#7ec8ff]">
+                <Gem className="w-3 h-3" />
+                {save.gems}
               </span>
             </div>
             {onClose && (
@@ -621,7 +626,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Close Armory"
-                className="vz-press w-8 h-8 flex items-center justify-center cod-pill hover:border-white/30 text-white/80 hover:text-white rounded-full cursor-pointer transition-colors"
+                className="w-7 h-7 flex items-center justify-center rounded-full bg-white/5 border border-white/15 text-white/75 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -630,13 +635,13 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         </header>
       )}
 
-      {/* Live Toast Notification Bar (only rendered when toast active) */}
+      {/* Toast Notification */}
       {toast && (
-        <div className="relative z-10 px-3 py-1.5 bg-black/55 backdrop-blur-md border-y border-white/10 shrink-0">
+        <div className="relative z-20 px-3 py-1.5 bg-[#0d1113]/95 border-b border-white/12 shrink-0">
           <div
             key={toast.id}
             className={[
-              'font-mono-tac text-[11px] font-bold tracking-wide truncate',
+              'font-mono-tac text-[10.5px] font-bold tracking-wide truncate',
               toast.tone === 'merge'
                 ? 'text-[#c9df42]'
                 : toast.tone === 'warn'
@@ -649,376 +654,709 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         </div>
       )}
 
-      {/* Main Scrollable Armory Surface */}
-      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto tac-scroll px-2.5 py-2 flex flex-col gap-2.5">
-        {/* Equipped Active Loadout Row */}
-        <section className="rounded-[3px] p-2 bg-gradient-to-r from-[#88a838]/16 via-[#6f8a32]/10 to-black/25 border border-[#c9df42]/20 backdrop-blur-[6px]">
-          <div className="flex items-center gap-1.5 mb-1.5">
-            <span className="w-1.5 h-1.5 bg-[#c9df42] rounded-[0.5px]" />
-            <span className="font-display-tac text-[13px] font-bold uppercase tracking-[0.12em] text-white/90 leading-none">
-              LOADOUT
+      {/* ==================== VIEW 1: MAIN GEAR (ARCHERO SCREEN 3) ==================== */}
+      {view === 'gear' ? (
+        <div className="relative z-10 flex-1 min-h-0 flex flex-col overflow-hidden">
+          {/* Top Hero Showcase + Action Bar (Non-scrolling header block) */}
+          <div className="px-2.5 pt-2 pb-2 shrink-0 flex flex-col gap-2">
+            {/* Hero Showcase: 3 Left Slots | Center Operator Card | 3 Right Slots */}
+            <div className="grid grid-cols-[64px_1fr_64px] gap-2 items-stretch">
+              {/* 3 Left Equipment Slots */}
+              <div className="flex flex-col justify-between gap-1.5">
+                {LEFT_SLOTS.map(({ slot, tag }) => renderEquipSlot(slot, tag))}
+              </div>
+
+              {/* Center Operator Card */}
+              <div
+                className="relative flex flex-col rounded-[6px] overflow-hidden bg-[#0d1113]/90 border"
+                style={{
+                  borderColor: `${activeOperator.accentColor}88`,
+                  boxShadow: `0 0 22px ${activeOperator.accentColor}1c, inset 0 1px 0 rgba(255,255,255,0.08)`,
+                }}
+              >
+                {/* Operator Portrait */}
+                <div className="relative flex-1 min-h-[122px] overflow-hidden bg-[#090c0e]">
+                  <img
+                    src="/assets/lobby-operator-snow.jpg"
+                    alt={activeOperator.callsign}
+                    draggable={false}
+                    className="w-full h-full object-cover object-top select-none"
+                  />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0d1113] via-[#0d1113]/25 to-transparent" />
+
+                  {/* Role Badge Top-Left */}
+                  <span
+                    className="absolute top-1.5 left-1.5 font-mono-tac text-[8px] font-extrabold uppercase tracking-wider px-1.5 py-[2px] rounded-[2px] bg-[#0d1113]/85 border"
+                    style={{
+                      color: activeOperator.accentColor,
+                      borderColor: `${activeOperator.accentColor}66`,
+                    }}
+                  >
+                    {activeOperator.role}
+                  </span>
+
+                  {/* Callsign Bottom Overlay */}
+                  <div className="absolute inset-x-0 bottom-1 px-2 text-center">
+                    <div className="font-display-tac text-[17px] font-extrabold uppercase tracking-wider text-white leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+                      {activeOperator.callsign}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4 Compact Stat Pills (ATK, HP, ARM, CRIT) */}
+                <div className="grid grid-cols-2 gap-1 p-1.5 bg-[#0d1113]/95 border-t border-white/10">
+                  <div className="flex items-center justify-between px-1.5 py-0.5 rounded-[3px] bg-white/[0.04] border border-white/8">
+                    <span className="font-mono-tac text-[8px] font-bold text-white/45">ATK</span>
+                    <span className="font-mono-tac text-[10px] font-extrabold text-[#e37364]">
+                      {atkDisplay}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between px-1.5 py-0.5 rounded-[3px] bg-white/[0.04] border border-white/8">
+                    <span className="font-mono-tac text-[8px] font-bold text-white/45">HP</span>
+                    <span className="font-mono-tac text-[10px] font-extrabold text-[#8ee07b]">
+                      {Math.round(stats.maxHp)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between px-1.5 py-0.5 rounded-[3px] bg-white/[0.04] border border-white/8">
+                    <span className="font-mono-tac text-[8px] font-bold text-white/45">ARM</span>
+                    <span className="font-mono-tac text-[10px] font-extrabold text-[#7ec8ff]">
+                      {Math.round(stats.flatArmor)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between px-1.5 py-0.5 rounded-[3px] bg-white/[0.04] border border-white/8">
+                    <span className="font-mono-tac text-[8px] font-bold text-white/45">CRIT</span>
+                    <span className="font-mono-tac text-[10px] font-extrabold text-[#ffd966]">
+                      {Math.round(stats.critChance * 100)}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 3 Right Equipment Slots */}
+              <div className="flex flex-col justify-between gap-1.5">
+                {RIGHT_SLOTS.map(({ slot, tag }) => renderEquipSlot(slot, tag))}
+              </div>
+            </div>
+
+            {/* Action Bar: OPERATORS + FUSE */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setShowOperators(true)}
+                className="vz-press flex items-center justify-center gap-1.5 py-2 px-3 rounded-[4px] bg-[#0d1113]/90 hover:bg-[#151c20] border border-white/18 text-white cursor-pointer transition-colors"
+              >
+                <Users className="w-3.5 h-3.5 text-[#c9df42]" />
+                <span className="font-display-tac text-[14px] font-extrabold uppercase tracking-wider leading-none">
+                  OPERATORS
+                </span>
+                <span className="font-mono-tac text-[9px] font-bold text-white/50">
+                  {save.unlockedOperators.length}/{OPERATORS.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setInspectedSlot(null);
+                  setFuseSlots([null, null, null]);
+                  setView('fuse');
+                }}
+                className={[
+                  'vz-press relative flex items-center justify-center gap-1.5 py-2 px-3 rounded-[4px] border cursor-pointer transition-all',
+                  availableMerges > 0
+                    ? 'bg-[#c9df42]/16 hover:bg-[#c9df42]/24 border-[#c9df42]/80 text-[#c9df42] shadow-[0_0_16px_rgba(201,223,66,0.2)]'
+                    : 'bg-[#0d1113]/90 hover:bg-[#151c20] border-white/18 text-white',
+                ].join(' ')}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span className="font-display-tac text-[14px] font-extrabold uppercase tracking-wider leading-none">
+                  FUSE
+                </span>
+                {availableMerges > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-[18px] h-[16px] px-1 rounded-full bg-[#c9df42] text-[#0c0f0a] font-mono-tac text-[9.5px] font-extrabold leading-none">
+                    {availableMerges}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Unlimited Stash Grid (5 columns) */}
+          <div className="flex-1 min-h-0 flex flex-col border-t border-white/10 bg-[#0d1113]/60">
+            <div className="px-2.5 py-1.5 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 bg-[#c9df42] rounded-[0.5px]" />
+                <span className="font-display-tac text-[12px] font-bold uppercase tracking-[0.14em] text-white/80 leading-none">
+                  STASH
+                </span>
+                <span className="font-mono-tac text-[9.5px] text-white/45">
+                  ({sortedStashEntries.length})
+                </span>
+              </div>
+              <span className="font-mono-tac text-[9px] uppercase tracking-wider text-white/40">
+                TAP TO INSPECT
+              </span>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto tac-scroll px-2.5 pb-3">
+              <div className="grid grid-cols-5 gap-1.5">
+                {sortedStashEntries.map(({ index, item }) => {
+                  const ref: SlotRef = { type: 'inventory', index };
+                  const isSelected = Boolean(
+                    inspectedSlot && slotKey(inspectedSlot) === slotKey(ref)
+                  );
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setInspectedSlot(ref)}
+                      className="aspect-square cursor-pointer active:scale-[0.95] transition-transform text-left"
+                    >
+                      <GearTile item={item} compact selected={isSelected} />
+                    </button>
+                  );
+                })}
+
+                {Array.from({ length: emptyStashCellCount }).map((_, idx) => (
+                  <div
+                    key={`empty_${idx}`}
+                    aria-hidden="true"
+                    className="aspect-square rounded-[4px] border border-white/[0.06] bg-white/[0.02]"
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* ==================== VIEW 2: 3-INTO-1 FUSE FORGE (ARCHERO SCREEN 4) ==================== */
+        <div className="relative z-10 flex-1 min-h-0 flex flex-col overflow-hidden">
+          {/* Fuse Forge Header */}
+          <div className="px-2.5 py-2 border-b border-white/10 bg-[#0d1113]/85 shrink-0 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setFuseSlots([null, null, null]);
+                setView('gear');
+              }}
+              className="vz-press inline-flex items-center gap-1 px-2 py-1 rounded-[3px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 font-mono-tac text-[10px] font-bold text-white cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              BACK
+            </button>
+
+            <h3 className="font-display-tac text-[16px] font-extrabold uppercase tracking-[0.12em] text-[#c9df42] leading-none">
+              FUSE FORGE (3 → 1)
+            </h3>
+
+            <span className="font-mono-tac text-[10px] font-bold text-white/55">
+              {availableMerges} READY
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5">
-            {EQUIP_SLOTS.map(({ slot, label }) => {
-              const ref: SlotRef = { type: 'equipped', slot };
-              const key = slotKey(ref)!;
-              const item = saveData.equipped[slot];
-              const isSelected = sameSlot(selectedSlot, ref);
-              const isDraggingThis = Boolean(
-                dragState?.isDragging && sameSlot(dragState.source, ref)
-              );
-              const isHovered = Boolean(
-                dragState?.isDragging && sameSlot(dragState.hoverTarget, ref)
-              );
-              const isMergeReady = Boolean(
-                activeFocusItem &&
-                  item &&
-                  !sameSlot(activeFocusSlot, ref) &&
-                  canMergeItems(activeFocusItem, item)
-              );
-              const isCompatibleTarget = Boolean(
-                activeFocusItem &&
-                  !sameSlot(activeFocusSlot, ref) &&
-                  canEquipInSlot(activeFocusItem, slot)
-              );
-              const isFlashing = flashSlotKey === key;
-              const isPopping = popSlotKey === `equipped:${slot}`;
-
-              return (
-                <div
-                  key={slot}
-                  data-slot-type="equipped"
-                  data-slot-index={slot}
-                  onPointerDown={(e) => startPointerOnSlot(ref, e)}
-                  onClick={() => {
-                    if (!item) handleSlotTap(ref);
-                  }}
-                  className={[
-                    'relative h-[80px] rounded-[2px] border touch-none select-none transition-all',
-                    item ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
-                    isPopping ? 'vz-merge-pop' : '',
-                    isFlashing
-                      ? 'ring-2 ring-[#c9df42] bg-[#c9df42]/20'
-                      : isHovered
-                        ? isMergeReady
-                          ? 'ring-2 ring-[#c9df42]'
-                          : isCompatibleTarget
-                            ? 'ring-2 ring-[#e3cc2e]'
-                            : 'ring-2 ring-[#d94c3d]'
-                        : '',
-                    !item
-                      ? isCompatibleTarget
-                        ? 'border-[#c9df42]/75 bg-[#c9df42]/12 border-dashed'
-                        : 'border-white/15 bg-black/35 border-dashed hover:border-white/25'
-                      : 'border-transparent',
-                  ].join(' ')}
-                >
-                  {item ? (
-                    <GearTile
-                      item={item}
-                      equipped
-                      selected={isSelected}
-                      mergeHighlight={isMergeReady}
-                      dragging={isDraggingThis}
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center gap-1">
-                      {renderSlotIcon(slot)}
-                      <span className="font-mono-tac text-[10px] font-bold tracking-wider text-white/40">
-                        {label}
-                      </span>
-                    </div>
-                  )}
+          {/* Top Fuse Altar */}
+          <div className="px-2.5 pt-2.5 pb-2 shrink-0 flex flex-col gap-2 bg-[#0d1113]/75 border-b border-white/10">
+            <div className="rounded-[6px] p-2 bg-black/40 border border-white/12">
+              <div className="flex items-center justify-between gap-1.5">
+                {/* RESULT PREVIEW (MK+1) */}
+                <div className="flex flex-col items-center gap-1 w-[68px] shrink-0">
+                  <span className="font-mono-tac text-[8px] font-extrabold tracking-wider text-[#c9df42]">
+                    {fusePreviewItem
+                      ? TIER_STYLES[fusePreviewItem.tier].mkLabel
+                      : 'RESULT'}
+                  </span>
+                  <div
+                    className={[
+                      'w-[64px] h-[64px] rounded-[4px] flex items-center justify-center',
+                      fusePreviewItem
+                        ? 'ring-1 ring-[#c9df42]/70 shadow-[0_0_16px_rgba(201,223,66,0.28)]'
+                        : 'border border-dashed border-[#c9df42]/40 bg-[#c9df42]/[0.04]',
+                    ].join(' ')}
+                  >
+                    {fusePreviewItem ? (
+                      <GearTile item={fusePreviewItem} compact />
+                    ) : (
+                      <Sparkles className="w-5 h-5 text-[#c9df42]/40" />
+                    )}
+                  </div>
                 </div>
-              );
-            })}
-          </div>
-        </section>
 
-        {/* Clean Selected Item Inspector */}
-        <section className="cod-glass rounded-[3px] p-2.5">
-          {selectedItem && selectedSlot ? (
-            (() => {
-              const lvl = getGearLevel(selectedItem);
-              const maxLvl = getGearMaxLevel(selectedItem.tier);
+                {/* Arrow */}
+                <span className="font-mono-tac text-[16px] font-extrabold text-[#c9df42] shrink-0">
+                  ←
+                </span>
+
+                {/* 3 Input Slots: BASE + MAT 1 + MAT 2 */}
+                <div className="flex-1 grid grid-cols-3 gap-1.5">
+                  {([0, 1, 2] as const).map((idx) => {
+                    const slotItem = fuseItems[idx];
+                    const label = idx === 0 ? 'BASE' : idx === 1 ? 'MAT 1' : 'MAT 2';
+                    return (
+                      <div key={idx} className="flex flex-col items-center gap-1">
+                        <span className="font-mono-tac text-[8px] font-bold tracking-wider text-white/55">
+                          {label}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleClearFuseSlot(idx)}
+                          disabled={!slotItem}
+                          className={[
+                            'w-full aspect-square max-w-[64px] rounded-[4px] flex items-center justify-center transition-all',
+                            slotItem
+                              ? 'cursor-pointer active:scale-[0.95]'
+                              : 'cursor-default border border-dashed border-white/20 bg-white/[0.03]',
+                          ].join(' ')}
+                        >
+                          {slotItem ? (
+                            <GearTile item={slotItem} compact selected={idx === 0} />
+                          ) : (
+                            <span className="font-mono-tac text-[14px] text-white/20">+</span>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Optional Upgrade Refund Notice */}
+              {(fuseRefundPreview.credits > 0 || fuseRefundPreview.parts > 0) && (
+                <div className="mt-2 pt-1.5 border-t border-white/10 text-center font-mono-tac text-[9.5px] font-bold text-[#c9df42]">
+                  FODDER LV REFUND: +{fuseRefundPreview.credits} CR · +{fuseRefundPreview.parts} PT
+                </div>
+              )}
+            </div>
+
+            {/* FUSE + FUSE ALL Buttons */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleExecuteFuse}
+                disabled={!canExecuteFuse}
+                className={[
+                  'vz-press py-2 px-3 rounded-[4px] border font-display-tac text-[15px] font-extrabold uppercase tracking-wider transition-all',
+                  canExecuteFuse
+                    ? 'bg-[#c9df42] hover:bg-[#d6eb54] border-[#c9df42] text-[#0c0f0a] cursor-pointer shadow-[0_0_18px_rgba(201,223,66,0.35)]'
+                    : 'bg-white/[0.04] border-white/12 text-white/30 cursor-not-allowed',
+                ].join(' ')}
+              >
+                FUSE
+              </button>
+
+              <button
+                type="button"
+                onClick={handleFuseAll}
+                disabled={availableMerges === 0}
+                className={[
+                  'vz-press py-2 px-3 rounded-[4px] border font-display-tac text-[15px] font-extrabold uppercase tracking-wider transition-all',
+                  availableMerges > 0
+                    ? 'bg-[#c9df42]/16 hover:bg-[#c9df42]/26 border-[#c9df42]/75 text-[#c9df42] cursor-pointer'
+                    : 'bg-white/[0.04] border-white/12 text-white/30 cursor-not-allowed',
+                ].join(' ')}
+              >
+                FUSE ALL {availableMerges > 0 ? `(${availableMerges})` : ''}
+              </button>
+            </div>
+          </div>
+
+          {/* Selectable Owned Gear Grid (Equipped + Stash, tier < 5) */}
+          <div className="flex-1 min-h-0 flex flex-col bg-[#0d1113]/50">
+            <div className="px-2.5 py-1.5 flex items-center justify-between shrink-0">
+              <span className="font-mono-tac text-[9.5px] font-bold uppercase tracking-wider text-white/60">
+                {fuseBaseItem
+                  ? `PICK 2 MATCHING ${GEAR_META[fuseBaseItem.kind].shortName} (${TIER_STYLES[fuseBaseItem.tier].mkLabel})`
+                  : 'PICK BASE GEAR TO FUSE (3 IDENTICAL → MK+1)'}
+              </span>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto tac-scroll px-2.5 pb-3">
+              {fuseableOwnedEntries.length === 0 ? (
+                <div className="py-10 text-center font-mono-tac text-[11px] text-white/40">
+                  NO FUSEABLE GEAR (ALL ITEMS MK-V OR EMPTY)
+                </div>
+              ) : (
+                <div className="grid grid-cols-5 gap-1.5">
+                  {fuseableOwnedEntries.map((entry) => {
+                    const pickedIdx = fuseSlots.findIndex(
+                      (s) => s && slotKey(s) === entry.key
+                    );
+                    const isPicked = pickedIdx !== -1;
+                    const isCompatible =
+                      !fuseBaseItem ||
+                      (entry.item.kind === fuseBaseItem.kind &&
+                        entry.item.tier === fuseBaseItem.tier);
+                    const highlightMatch = Boolean(fuseBaseItem && isCompatible && !isPicked);
+
+                    return (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        disabled={!isCompatible && !isPicked}
+                        onClick={() => handleToggleFuseEntry(entry)}
+                        className={[
+                          'relative aspect-square transition-all text-left',
+                          isCompatible || isPicked
+                            ? 'cursor-pointer active:scale-[0.95]'
+                            : 'opacity-25 cursor-not-allowed',
+                        ].join(' ')}
+                      >
+                        <GearTile
+                          item={entry.item}
+                          compact
+                          equipped={entry.ref.type === 'equipped'}
+                          selected={isPicked}
+                          mergeHighlight={highlightMatch}
+                        />
+                        {isPicked && (
+                          <span className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#0d1113]/55 rounded-[4px] border border-[#c9df42]">
+                            <span className="px-1.5 py-0.5 rounded-[2px] bg-[#c9df42] text-[#0c0f0a] font-mono-tac text-[8.5px] font-extrabold leading-none">
+                              {pickedIdx === 0 ? 'BASE' : `M${pickedIdx}`}
+                            </span>
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== ITEM INSPECTOR SHEET ==================== */}
+      {inspectedSlot && inspectedItem && (
+        <div
+          className="absolute inset-0 z-30 flex items-end justify-center bg-black/65 backdrop-blur-[3px]"
+          onClick={() => setInspectedSlot(null)}
+        >
+          <div
+            className="w-full bg-[#0d1113] border-t border-white/18 rounded-t-[10px] p-3 flex flex-col gap-2.5 shadow-[0_-16px_40px_rgba(0,0,0,0.85)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {(() => {
+              const meta = GEAR_META[inspectedItem.kind];
+              const style = TIER_STYLES[inspectedItem.tier];
+              const lvl = getGearLevel(inspectedItem);
+              const maxLvl = getGearMaxLevel(inspectedItem.tier);
               const isMaxLevel = lvl >= maxLvl;
-              const upgCost = getGearUpgradeCost(selectedItem);
+              const upgCost = getGearUpgradeCost(inspectedItem);
               const canAffordUpgrade =
                 !isMaxLevel &&
-                saveData.credits >= upgCost.credits &&
-                saveData.parts >= upgCost.parts;
-              const salvage = getSalvageYield(selectedItem);
+                save.credits >= upgCost.credits &&
+                save.parts >= upgCost.parts;
+              const isStash = inspectedSlot.type === 'inventory';
+              const isWeaponEquipped =
+                inspectedSlot.type === 'equipped' && inspectedSlot.slot === 'weapon';
+              const salvage = getSalvageYield(inspectedItem);
 
               return (
-                <div className="flex flex-col gap-2">
-                  {/* Top Row: Dicut Preview + Title + MK/LV + 1-line Stat */}
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-[58px] h-[58px] shrink-0">
-                      <GearTile item={selectedItem} compact />
+                <>
+                  {/* Top Info Row */}
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-[68px] h-[68px] shrink-0">
+                      <GearTile
+                        item={inspectedItem}
+                        compact
+                        equipped={inspectedSlot.type === 'equipped'}
+                      />
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="font-mono-tac text-[10px] font-extrabold px-1.5 py-[2px] rounded-[1px] bg-black/50 border border-white/12 leading-none"
-                          style={{ color: TIER_STYLES[selectedItem.tier].textColor }}
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className="font-mono-tac text-[9.5px] font-extrabold px-1.5 py-[2px] rounded-[2px] border leading-none"
+                            style={{
+                              backgroundColor: style.badgeBg,
+                              borderColor: `${style.borderColor}99`,
+                              color: style.textColor,
+                            }}
+                          >
+                            {style.mkLabel} · {style.rarityName}
+                          </span>
+                          <span className="font-mono-tac text-[9.5px] font-bold px-1.5 py-[2px] rounded-[2px] bg-[#c9df42]/14 border border-[#c9df42]/45 text-[#c9df42] leading-none">
+                            LV.{lvl}/{maxLvl}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setInspectedSlot(null)}
+                          aria-label="Close Inspector"
+                          className="w-6 h-6 flex items-center justify-center rounded-full bg-white/8 text-white/65 hover:text-white cursor-pointer shrink-0"
                         >
-                          {TIER_STYLES[selectedItem.tier].mkLabel}
-                        </span>
-                        <span className="font-mono-tac text-[10px] font-bold px-1.5 py-[2px] rounded-[1px] bg-[#c9df42]/14 border border-[#c9df42]/45 text-[#c9df42] leading-none">
-                          LV.{lvl}/{maxLvl}
-                        </span>
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       </div>
 
                       <h3 className="font-display-tac text-[19px] font-extrabold uppercase leading-tight text-white tracking-wide mt-1 truncate">
-                        {GEAR_META[selectedItem.kind].name}
+                        {meta.name}
                       </h3>
 
-                      <p className="font-mono-tac text-[11px] font-bold text-[#c9df42] truncate">
-                        {getGearStatSummary(selectedItem)}
+                      <p className="font-mono-tac text-[11px] font-bold text-[#c9df42] leading-snug">
+                        {getGearStatSummary(inspectedItem)}
+                      </p>
+                      <p className="text-[11px] text-white/55 leading-snug mt-0.5 line-clamp-2">
+                        {meta.description}
                       </p>
                     </div>
                   </div>
 
-                  {/* 3 Tactile Action Buttons: LV+1 | EQUIP/UNEQUIP | SALVAGE */}
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {/* LV+1 Button */}
+                  {/* UPGRADE LV+1 Button */}
+                  <button
+                    type="button"
+                    onClick={handleUpgradeInspected}
+                    disabled={isMaxLevel || !canAffordUpgrade}
+                    className={[
+                      'vz-press w-full py-2 px-3 rounded-[4px] border flex items-center justify-between transition-all',
+                      isMaxLevel
+                        ? 'bg-[#e3cc2e]/10 border-[#e3cc2e]/35 text-[#e3cc2e] cursor-default'
+                        : canAffordUpgrade
+                          ? 'bg-[#c9df42] hover:bg-[#d6eb54] border-[#c9df42] text-[#0c0f0a] cursor-pointer shadow-[0_0_14px_rgba(201,223,66,0.28)]'
+                          : 'bg-white/[0.04] border-white/12 text-white/35 cursor-not-allowed',
+                    ].join(' ')}
+                  >
+                    <span className="inline-flex items-center gap-1.5 font-display-tac text-[14px] font-extrabold uppercase tracking-wider">
+                      <ArrowUpCircle className="w-4 h-4" />
+                      {isMaxLevel
+                        ? inspectedItem.tier < 5
+                          ? 'MAX LEVEL — FUSE TO RAISE CAP'
+                          : 'MAX MK-V LEVEL'
+                        : 'UPGRADE LV+1'}
+                    </span>
+
+                    {!isMaxLevel && (
+                      <span className="inline-flex items-center gap-2 font-mono-tac text-[10.5px] font-extrabold">
+                        <span className="inline-flex items-center gap-0.5">
+                          <Coins className="w-3 h-3" />
+                          {upgCost.credits} CR
+                        </span>
+                        <span className="inline-flex items-center gap-0.5">
+                          <Cpu className="w-3 h-3" />
+                          {upgCost.parts} PT
+                        </span>
+                      </span>
+                    )}
+                  </button>
+
+                  {/* EQUIP/UNEQUIP + SALVAGE Row */}
+                  <div className={isStash ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1'}>
                     <button
                       type="button"
-                      onClick={handleUpgradeSelectedLevel}
-                      disabled={isMaxLevel || !canAffordUpgrade}
+                      onClick={handleEquipOrUnequipInspected}
+                      disabled={isWeaponEquipped}
                       className={[
-                        'vz-press flex flex-col items-center justify-center py-1.5 px-1.5 rounded-[2px] border transition-all',
-                        isMaxLevel
-                          ? 'bg-[#e3cc2e]/12 border-[#e3cc2e]/40 text-[#e3cc2e] cursor-default'
-                          : canAffordUpgrade
-                            ? 'bg-gradient-to-b from-[#5d7728] to-[#7c9b2e] hover:from-[#6d8b30] hover:to-[#8eb334] border-[#c9df42]/80 text-white cursor-pointer shadow-[0_0_12px_rgba(201,223,66,0.22)]'
-                            : 'bg-white/[0.04] border-white/12 text-white/35 cursor-not-allowed',
+                        'vz-press py-2 px-3 rounded-[4px] border font-display-tac text-[14px] font-extrabold uppercase tracking-wider transition-colors',
+                        isWeaponEquipped
+                          ? 'bg-white/[0.04] border-white/10 text-white/35 cursor-not-allowed'
+                          : isStash
+                            ? 'bg-white/[0.1] hover:bg-white/[0.16] border-white/25 text-white cursor-pointer'
+                            : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/18 text-white/85 cursor-pointer',
                       ].join(' ')}
                     >
-                      <span className="inline-flex items-center gap-0.5 font-display-tac text-[13px] font-extrabold tracking-wider uppercase leading-none">
-                        {!isMaxLevel && <ArrowUp className="w-3.5 h-3.5 text-[#c9df42]" />}
-                        {isMaxLevel ? 'MAX' : 'LV+1'}
-                      </span>
-                      {!isMaxLevel && (
-                        <span className="font-mono-tac text-[9.5px] font-bold opacity-90 leading-none mt-1">
-                          {upgCost.credits}CR · {upgCost.parts}PT
-                        </span>
-                      )}
+                      {isStash ? 'EQUIP' : isWeaponEquipped ? 'EQUIPPED (SWAP)' : 'UNEQUIP'}
                     </button>
 
-                    {/* EQUIP / UNEQUIP Button */}
-                    {selectedSlot.type === 'inventory' ? (
+                    {isStash && (
                       <button
                         type="button"
-                        onClick={handleEquipSelected}
-                        className="vz-press flex flex-col items-center justify-center py-1.5 px-1.5 bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[13px] font-extrabold tracking-wider uppercase rounded-[2px] cursor-pointer transition-colors"
+                        onClick={handleSalvageInspected}
+                        className="vz-press py-2 px-3 rounded-[4px] bg-[#d94c3d]/14 hover:bg-[#d94c3d]/24 border border-[#d94c3d]/55 text-[#f0877a] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                       >
-                        <ArrowUpCircle className="w-4 h-4 mb-0.5" />
-                        <span className="leading-none">EQUIP</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleUnequipSelected}
-                        className="vz-press flex flex-col items-center justify-center py-1.5 px-1.5 bg-white/10 hover:bg-white/16 border border-white/18 text-white font-display-tac text-[13px] font-bold tracking-wider uppercase rounded-[2px] cursor-pointer transition-colors"
-                      >
-                        <span className="leading-none">UNEQUIP</span>
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span className="font-display-tac text-[13px] font-extrabold uppercase tracking-wider">
+                          SALVAGE
+                        </span>
+                        <span className="font-mono-tac text-[9px] font-bold opacity-90">
+                          +{salvage.credits}CR +{salvage.parts}PT
+                        </span>
                       </button>
                     )}
-
-                    {/* SALVAGE Button */}
-                    <button
-                      type="button"
-                      onClick={handleSalvageSelected}
-                      disabled={!canSalvageSelected}
-                      title={
-                        canSalvageSelected
-                          ? 'Salvage gear'
-                          : 'Keep at least one weapon'
-                      }
-                      className="vz-press flex flex-col items-center justify-center py-1.5 px-1.5 bg-[#3a1916]/80 hover:bg-[#4e211d] disabled:opacity-35 border border-[#d94c3d]/45 text-[#f29589] rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors"
-                    >
-                      <span className="inline-flex items-center gap-1 font-display-tac text-[13px] font-extrabold tracking-wider uppercase leading-none">
-                        <Trash2 className="w-3.5 h-3.5" />
-                        SALVAGE
-                      </span>
-                      <span className="font-mono-tac text-[9.5px] font-bold opacity-90 leading-none mt-1">
-                        +{salvage.credits}CR · +{salvage.parts}PT
-                      </span>
-                    </button>
                   </div>
-                </div>
+                </>
               );
-            })()
-          ) : (
-            <div className="py-1.5 text-center font-mono-tac text-[11px] text-white/55">
-              Tap or drag gear to merge
-            </div>
-          )}
-        </section>
-
-        {/* Unlimited Scrollable Stash Grid (4 columns, dynamically growing) */}
-        <section>
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="font-display-tac text-[13px] font-bold uppercase tracking-[0.12em] text-white/85">
-              STASH
-            </span>
-            <span className="font-mono-tac text-[10.5px] font-bold text-white/55">
-              {usedStashCount} ITEMS
-            </span>
+            })()}
           </div>
-
-          <div className="grid grid-cols-4 gap-1.5 p-1.5 rounded-[3px] bg-black/30 backdrop-blur-[6px] border border-white/10">
-            {Array.from({ length: totalStashSlots }, (_, idx) => {
-              const ref: SlotRef = { type: 'inventory', index: idx };
-              const key = slotKey(ref)!;
-              const item = saveData.inventory[idx] ?? null;
-              const isSelected = sameSlot(selectedSlot, ref);
-              const isDraggingThis = Boolean(
-                dragState?.isDragging && sameSlot(dragState.source, ref)
-              );
-              const isHovered = Boolean(
-                dragState?.isDragging && sameSlot(dragState.hoverTarget, ref)
-              );
-              const isMergeReady = Boolean(
-                activeFocusItem &&
-                  item &&
-                  !sameSlot(activeFocusSlot, ref) &&
-                  canMergeItems(activeFocusItem, item)
-              );
-              const isFlashing = flashSlotKey === key;
-              const isPopping = popSlotKey === `inventory:${idx}`;
-
-              return (
-                <div
-                  key={idx}
-                  data-slot-type="inventory"
-                  data-slot-index={idx}
-                  onPointerDown={(e) => startPointerOnSlot(ref, e)}
-                  onClick={() => {
-                    if (!item) handleSlotTap(ref);
-                  }}
-                  className={[
-                    'relative h-[74px] rounded-[2px] border touch-none select-none transition-all',
-                    item ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
-                    isPopping ? 'vz-merge-pop' : '',
-                    isFlashing
-                      ? 'ring-2 ring-[#c9df42] bg-[#c9df42]/20'
-                      : isHovered
-                        ? isMergeReady
-                          ? 'ring-2 ring-[#c9df42]'
-                          : 'ring-2 ring-[#e3cc2e]'
-                        : '',
-                    !item
-                      ? 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/20'
-                      : 'border-transparent',
-                  ].join(' ')}
-                >
-                  {item ? (
-                    <GearTile
-                      item={item}
-                      compact
-                      selected={isSelected}
-                      mergeHighlight={isMergeReady}
-                      dragging={isDraggingThis}
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center">
-                      <span className="font-mono-tac text-[10px] text-white/20">
-                        {String(idx + 1).padStart(2, '0')}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      </div>
-
-      {/* Clean Footer: Crates + Auto-Merge */}
-      <div className="relative z-10 px-2.5 pt-2 safe-pb-lg cod-glass-dark border-t border-white/12 flex flex-col gap-1.5 shrink-0">
-        <div className="grid grid-cols-2 gap-1.5">
-          {/* Field Crate */}
-          <button
-            type="button"
-            onClick={handleRequisition}
-            disabled={saveData.credits < REQUISITION_COST}
-            className="vz-press flex flex-col items-center justify-center py-2 px-2 bg-[#e3cc2e]/14 hover:bg-[#e3cc2e]/24 disabled:opacity-40 border border-[#e3cc2e]/55 text-[#f4e063] rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors"
-          >
-            <div className="flex items-center gap-1.5 font-display-tac text-[14px] font-extrabold tracking-[0.1em] uppercase leading-none">
-              <PackagePlus className="w-4 h-4 shrink-0" />
-              <span>FIELD · {REQUISITION_COST} CR</span>
-            </div>
-          </button>
-
-          {/* Spec-Ops Crate */}
-          <button
-            type="button"
-            onClick={handleObsidianCrate}
-            disabled={saveData.credits < OBSIDIAN_CRATE_COST}
-            className="vz-press flex flex-col items-center justify-center py-1.5 px-2 bg-gradient-to-b from-[#234452]/75 to-[#14252e]/85 hover:from-[#2c5566]/85 hover:to-[#1a313d]/90 disabled:opacity-40 border border-[#6cb8d4]/65 text-[#b5e8fa] rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-all shadow-[0_0_14px_rgba(74,122,140,0.22)]"
-          >
-            <div className="flex items-center gap-1 font-display-tac text-[13.5px] font-extrabold tracking-[0.08em] uppercase leading-none">
-              <Crown className="w-3.5 h-3.5 text-[#e3cc2e] shrink-0" />
-              <span>SPEC-OPS · {OBSIDIAN_CRATE_COST} CR</span>
-            </div>
-            <span className="font-mono-tac text-[9.5px] font-bold tracking-wider mt-0.5 text-[#e3cc2e] leading-none">
-              PITY {saveData.obsidianPity}/{OBSIDIAN_PITY_LIMIT}
-            </span>
-          </button>
         </div>
+      )}
 
-        {/* Auto-Merge CTA when pairs ready */}
-        {availableMerges > 0 && (
-          <button
-            type="button"
-            onClick={handleAutoMerge}
-            className="vz-btn-sheen vz-press w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-[#c9df42] hover:bg-[#d8ee52] border border-[#e2f56e] text-[#0c100a] font-display-tac text-[15px] font-extrabold tracking-[0.14em] uppercase rounded-[2px] shadow-[0_0_16px_rgba(201,223,66,0.3)] cursor-pointer transition-all"
-          >
-            <Sparkles className="w-4 h-4 shrink-0" />
-            <span>AUTO-MERGE ({availableMerges})</span>
-          </button>
-        )}
-
-        {mode === 'modal' && onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            className="vz-press w-full flex items-center justify-center gap-2 py-2.5 px-3 bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[16px] font-extrabold tracking-[0.16em] uppercase rounded-[2px] shadow-[0_0_20px_rgba(201,223,66,0.28)] cursor-pointer transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            RETURN
-          </button>
-        )}
-      </div>
-
-      {/* Floating Fixed-Position Drag Ghost */}
-      {dragState?.isDragging && (
+      {/* ==================== OPERATOR ROSTER MODAL ==================== */}
+      {showOperators && (
         <div
-          className="fixed pointer-events-none z-50 w-[80px] h-[78px] shadow-[0_14px_34px_rgba(0,0,0,0.8)] ring-1 ring-[#c9df42] rounded-[2px]"
-          style={{
-            left: dragState.x - 40,
-            top: dragState.y - 39,
-            transform: 'scale(1.06)',
-          }}
+          className="absolute inset-0 z-40 flex items-center justify-center p-2.5 bg-black/75 backdrop-blur-sm"
+          onClick={() => setShowOperators(false)}
         >
-          <GearTile item={dragState.item} selected />
+          <div
+            className="w-full max-w-[380px] max-h-[90%] flex flex-col rounded-[6px] bg-[#0d1113] border border-white/18 shadow-[0_24px_60px_rgba(0,0,0,0.9)] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-3 py-2.5 border-b border-white/10 flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="font-display-tac text-[18px] font-extrabold uppercase tracking-wider text-white leading-none">
+                  OPERATOR ROSTER
+                </h3>
+                <div className="flex items-center gap-2.5 mt-1 font-mono-tac text-[10px] font-bold">
+                  <span className="inline-flex items-center gap-0.5 text-[#e3cc2e]">
+                    <Coins className="w-3 h-3" />
+                    {save.credits} CR
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 text-[#7ec8ff]">
+                    <Gem className="w-3 h-3" />
+                    {save.gems} GEMS
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOperators(false)}
+                aria-label="Close Operator Roster"
+                className="w-7 h-7 flex items-center justify-center rounded-full bg-white/8 text-white/70 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Operator Cards */}
+            <div className="flex-1 min-h-0 overflow-y-auto tac-scroll p-2.5 flex flex-col gap-2">
+              {OPERATORS.map((op) => {
+                const isUnlocked = save.unlockedOperators.includes(op.id);
+                const isSelected = save.selectedOperator === op.id;
+
+                return (
+                  <div
+                    key={op.id}
+                    className="rounded-[5px] p-2.5 bg-white/[0.03] border flex flex-col gap-2"
+                    style={{
+                      borderColor: isSelected ? op.accentColor : 'rgba(255,255,255,0.12)',
+                      boxShadow: isSelected ? `0 0 14px ${op.accentColor}28` : undefined,
+                    }}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div
+                        className="relative w-12 h-12 rounded-[4px] overflow-hidden border shrink-0 bg-[#090c0e]"
+                        style={{ borderColor: `${op.accentColor}88` }}
+                      >
+                        <img
+                          src="/assets/lobby-operator-snow.jpg"
+                          alt={op.callsign}
+                          draggable={false}
+                          className={[
+                            'w-full h-full object-cover object-top',
+                            !isUnlocked ? 'grayscale opacity-55' : '',
+                          ].join(' ')}
+                        />
+                        {!isUnlocked && (
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/45">
+                            <Lock className="w-4 h-4 text-white/80" />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-display-tac text-[16px] font-extrabold uppercase tracking-wider text-white leading-none">
+                            {op.callsign}
+                          </span>
+                          <span
+                            className="font-mono-tac text-[8.5px] font-extrabold uppercase px-1.5 py-[2px] rounded-[2px] bg-black/50 border leading-none"
+                            style={{
+                              color: op.accentColor,
+                              borderColor: `${op.accentColor}55`,
+                            }}
+                          >
+                            {op.role}
+                          </span>
+                        </div>
+                        <div className="font-mono-tac text-[10px] font-bold text-white/80 mt-1">
+                          {op.traitName}
+                        </div>
+                        <div className="font-mono-tac text-[9.5px] text-[#c9df42] truncate">
+                          {op.traitSummary}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Action Row */}
+                    {isUnlocked ? (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectOperator(op)}
+                        disabled={isSelected}
+                        className={[
+                          'vz-press w-full py-1.5 rounded-[4px] border font-display-tac text-[13px] font-extrabold uppercase tracking-wider flex items-center justify-center gap-1 transition-colors',
+                          isSelected
+                            ? 'bg-[#c9df42]/18 border-[#c9df42] text-[#c9df42] cursor-default'
+                            : 'bg-white/[0.08] hover:bg-white/[0.15] border-white/20 text-white cursor-pointer',
+                        ].join(' ')}
+                      >
+                        {isSelected ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            ACTIVE OPERATOR
+                          </>
+                        ) : (
+                          'SELECT'
+                        )}
+                      </button>
+                    ) : (
+                      <div className="flex gap-1.5">
+                        {op.costCredits !== undefined && (
+                          <button
+                            type="button"
+                            onClick={() => handleUnlockOperator(op, 'credits')}
+                            disabled={save.credits < op.costCredits}
+                            className={[
+                              'vz-press flex-1 py-1.5 px-2 rounded-[4px] border font-mono-tac text-[10.5px] font-extrabold flex items-center justify-center gap-1 transition-colors',
+                              save.credits >= op.costCredits
+                                ? 'bg-[#e3cc2e]/18 hover:bg-[#e3cc2e]/28 border-[#e3cc2e]/75 text-[#e3cc2e] cursor-pointer'
+                                : 'bg-white/[0.03] border-white/10 text-white/30 cursor-not-allowed',
+                            ].join(' ')}
+                          >
+                            <Coins className="w-3 h-3" />
+                            UNLOCK {op.costCredits} CR
+                          </button>
+                        )}
+                        {op.costGems !== undefined && (
+                          <button
+                            type="button"
+                            onClick={() => handleUnlockOperator(op, 'gems')}
+                            disabled={save.gems < op.costGems}
+                            className={[
+                              'vz-press flex-1 py-1.5 px-2 rounded-[4px] border font-mono-tac text-[10.5px] font-extrabold flex items-center justify-center gap-1 transition-colors',
+                              save.gems >= op.costGems
+                                ? 'bg-[#7ec8ff]/18 hover:bg-[#7ec8ff]/28 border-[#7ec8ff]/75 text-[#7ec8ff] cursor-pointer'
+                                : 'bg-white/[0.03] border-white/10 text-white/30 cursor-not-allowed',
+                            ].join(' ')}
+                          >
+                            <Gem className="w-3 h-3" />
+                            UNLOCK {op.costGems} GEMS
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
     </div>
   );
 
-  if (mode === 'modal') {
-    return (
-      <div className="vz-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[#060807]/86 backdrop-blur-md p-2">
-        {content}
-      </div>
-    );
+  if (embedded) {
+    return mainBody;
   }
 
-  return content;
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 bg-black/75 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div className="w-full h-full flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+        {mainBody}
+      </div>
+    </div>
+  );
 };
