@@ -32,6 +32,24 @@ const PERK_VISUAL_TAG: Record<PerkId, string> = {
   laser_targeter: 'CRIT OPTICS',
 };
 
+const PERK_SHORT_EFFECT: Record<PerkId, string> = {
+  front_arrow: '+1 parallel round per shot',
+  diagonal_arrows: '+2 side tracers (±22°)',
+  piercing_sabot: 'Rounds pierce +2 enemies',
+  multishot_burst: '+1 extra follow-up shot',
+  emp_shockwave: '360° EMP stun pulse (2.4s)',
+  vampiric_siphon: '28% on kill → +4 HP',
+  ap_rounds: '+35% Armor Pen · +12% DMG',
+  cryo_grenade: 'Freeze AoE blast (4.2s)',
+  orbital_drone: 'Auto-firing orbiting drone',
+  adrenaline_stim: '+22% ROF · +10% Speed · Heal 25%',
+  hp_ricochet: 'Shots bounce to +1 nearby bug',
+  extended_mag: '+40% Mag · +22% Reload',
+  flak_vest: '+30% HP · +4 Armor · Heal 30%',
+  incendiary_tracers: 'Ignites targets (3s burn)',
+  laser_targeter: '+14% Crit · +35% Crit DMG',
+};
+
 const STAGGER_CLASS = ['vz-stagger-1', 'vz-stagger-2', 'vz-stagger-3', 'vz-stagger-4'] as const;
 
 export const PerkModal: React.FC<PerkModalProps> = ({
@@ -44,50 +62,37 @@ export const PerkModal: React.FC<PerkModalProps> = ({
 
   return (
     <div
-      className="vz-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[#070a09]/78 backdrop-blur-md p-3 overflow-y-auto"
+      className="vz-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[#070a09]/80 backdrop-blur-md p-3 overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label="Field Promotion Tactical Upgrade"
+      aria-label="Choose Field Upgrade"
     >
-      <div className="vz-modal-pop w-full max-w-[430px] cod-glass-dark rounded-[2px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.78)] relative">
+      <div className="vz-modal-pop w-full max-w-[420px] cod-glass-dark rounded-[3px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.82)] relative">
         {/* Top chartreuse hairline */}
-        <div className="h-[2px] w-full bg-gradient-to-r from-[#c9df42] via-[#c9df42]/45 to-transparent" />
+        <div className="h-[2.5px] w-full bg-gradient-to-r from-[#c9df42] via-[#c9df42]/45 to-transparent" />
 
-        {/* COD Editorial Header */}
-        <div className="px-4 pt-3.5 pb-3 border-b border-white/12 relative overflow-hidden">
-          <div className="pointer-events-none absolute inset-0 cod-olive-wash opacity-85" />
-          <div className="relative">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono-tac text-[9.5px] font-semibold tracking-[0.2em] text-white/60 uppercase">
-                COMBAT LEVEL {levelCode} // FIELD PROMOTION /
+        {/* Clean Header */}
+        <div className="px-4 pt-3.5 pb-3 border-b border-white/10 relative overflow-hidden">
+          <div className="pointer-events-none absolute inset-0 cod-olive-wash opacity-80" />
+          <div className="relative flex items-center justify-between gap-2">
+            <div>
+              <span className="inline-block font-mono-tac text-[11px] font-extrabold tracking-[0.14em] text-[#c9df42] uppercase leading-none">
+                LEVEL {levelCode}
               </span>
-              <span className="font-mono-tac text-[9px] text-[#c9df42] tracking-widest uppercase">
-                PAUSED
-              </span>
-            </div>
-
-            <div className="mt-1.5 flex items-center gap-2.5 flex-wrap">
-              <h2 className="font-display-tac text-[26px] font-extrabold tracking-wider text-white leading-none uppercase">
-                SELECT FIELD UPGRADE
+              <h2 className="font-display-tac text-[26px] font-extrabold tracking-wider text-white leading-none uppercase mt-1">
+                CHOOSE UPGRADE
               </h2>
-              <span className="cod-tag-yellow px-1.5 py-[2px] text-[10px] rounded-[2px] leading-none uppercase">
-                LIVE
-              </span>
             </div>
-
-            <p className="font-sans-tac italic text-[11px] text-white/55 mt-1 leading-snug">
-              Choose one tactical combat modification for immediate field deployment.
-            </p>
           </div>
         </div>
 
-        {/* 3 Selectable Smoked-Glass Perk Cards */}
+        {/* 3 Clean Scannable Skill Cards */}
         <div className="p-3 flex flex-col gap-2.5">
           {choices.map((perk, idx) => {
             const currentStacks = activePerks.stacks[perk.id] ?? 0;
-            const nextStack = Math.min(perk.maxStacks, currentStacks + 1);
             const accent = getPerkAccent(perk.id);
             const visualTag = PERK_VISUAL_TAG[perk.id] ?? perk.subtitle;
+            const shortEffect = PERK_SHORT_EFFECT[perk.id] ?? perk.description;
             const staggerClass = STAGGER_CLASS[Math.min(idx, STAGGER_CLASS.length - 1)];
 
             return (
@@ -95,7 +100,7 @@ export const PerkModal: React.FC<PerkModalProps> = ({
                 key={perk.id}
                 type="button"
                 onClick={() => onSelect(perk.id)}
-                className={`${staggerClass} vz-press group relative w-full text-left cod-tile hover:border-[#c9df42]/80 hover:bg-[#5e7330]/22 active:bg-[#5e7330]/34 rounded-[2px] pl-3.5 pr-3 py-3 overflow-hidden cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#c9df42]`}
+                className={`${staggerClass} vz-press group relative w-full text-left cod-tile hover:border-[#c9df42]/80 hover:bg-[#5e7330]/22 active:bg-[#5e7330]/34 rounded-[3px] pl-3.5 pr-3 py-3 overflow-hidden cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#c9df42]`}
               >
                 {/* Left skill-tinted accent strip */}
                 <span
@@ -104,10 +109,10 @@ export const PerkModal: React.FC<PerkModalProps> = ({
                   style={{ backgroundColor: accent.color }}
                 />
 
-                <div className="flex items-start gap-3">
-                  {/* Glowing Smoked-Glass Tactical Skill Icon Badge */}
+                <div className="flex items-center gap-3">
+                  {/* Big Clear Skill Icon Badge */}
                   <div
-                    className="w-12 h-12 mt-0.5 rounded-[3px] flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105"
+                    className="w-[52px] h-[52px] rounded-[3px] flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105"
                     style={{
                       backgroundColor: accent.bg,
                       border: `1px solid ${accent.border}`,
@@ -115,92 +120,61 @@ export const PerkModal: React.FC<PerkModalProps> = ({
                       boxShadow: `0 0 18px ${accent.bg}, inset 0 1px 0 rgba(255,255,255,0.14)`,
                     }}
                   >
-                    <PerkIcon perkId={perk.id} className="w-8 h-8" />
+                    <PerkIcon perkId={perk.id} className="w-9 h-9" />
                   </div>
 
                   {/* Main Body */}
                   <div className="min-w-0 flex-1">
-                    {/* Top Meta Row: Instant Visual Tag Badge + Category + Stack Pips */}
+                    {/* Top Row: 2-Word Action Pill + Stack Dots */}
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                        <span
-                          className="font-mono-tac text-[9px] font-extrabold px-1.5 py-[1.5px] rounded-[1px] border tracking-[0.12em] uppercase leading-none"
-                          style={{
-                            borderColor: accent.border,
-                            backgroundColor: accent.bg,
-                            color: accent.color,
-                          }}
-                        >
-                          {visualTag}
-                        </span>
-                        <span className="font-mono-tac text-[8.5px] font-semibold px-1.5 py-[1px] bg-black/45 border border-white/12 text-white/55 rounded-[1px] tracking-wider uppercase leading-none">
-                          {perk.category}
-                        </span>
-                      </div>
+                      <span
+                        className="font-mono-tac text-[10px] font-extrabold px-1.5 py-[2px] rounded-[2px] border tracking-[0.1em] uppercase leading-none"
+                        style={{
+                          borderColor: accent.border,
+                          backgroundColor: accent.bg,
+                          color: accent.color,
+                        }}
+                      >
+                        {visualTag}
+                      </span>
 
-                      {/* Stack Indicator */}
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="font-mono-tac text-[9px] font-semibold tracking-wider text-white/60">
-                          LVL {currentStacks}/{perk.maxStacks}
-                        </span>
-                        <div className="flex items-center gap-[2px]">
-                          {Array.from({ length: perk.maxStacks }, (_, pipIdx) => {
-                            const isOwned = pipIdx < currentStacks;
-                            const isNext = pipIdx === currentStacks;
-                            return (
-                              <span
-                                key={pipIdx}
-                                className="w-2.5 h-1.5 rounded-[1px]"
-                                style={{
-                                  backgroundColor: isOwned
-                                    ? accent.color
-                                    : isNext
-                                      ? '#e3cc2e'
-                                      : 'rgba(255,255,255,0.14)',
-                                }}
-                              />
-                            );
-                          })}
-                        </div>
+                      {/* Stack Dots (●●○) */}
+                      <div className="flex items-center gap-1 shrink-0" aria-label={`Stack ${currentStacks} of ${perk.maxStacks}`}>
+                        {Array.from({ length: perk.maxStacks }, (_, pipIdx) => {
+                          const isOwned = pipIdx < currentStacks;
+                          const isNext = pipIdx === currentStacks;
+                          return (
+                            <span
+                              key={pipIdx}
+                              className="w-2 h-2 rounded-full"
+                              style={{
+                                backgroundColor: isOwned
+                                  ? accent.color
+                                  : isNext
+                                    ? '#e3cc2e'
+                                    : 'rgba(255,255,255,0.18)',
+                                boxShadow: isNext ? '0 0 6px rgba(227,204,46,0.7)' : undefined,
+                              }}
+                            />
+                          );
+                        })}
                       </div>
                     </div>
 
-                    {/* Title + Description */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="font-display-tac text-[18px] font-extrabold tracking-wide text-white group-hover:text-[#e6f779] leading-tight uppercase transition-colors">
-                          {perk.name}
-                        </h3>
-                        <p className="font-sans-tac italic text-[11.5px] text-white/65 leading-snug mt-0.5">
-                          {perk.description}
-                        </p>
-                      </div>
-
-                      <div className="shrink-0 flex flex-col items-center justify-center pl-1 text-white/45 group-hover:text-[#c9df42] transition-colors">
-                        <ChevronRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
-                        <span className="font-mono-tac text-[8px] font-bold tracking-wider">
-                          MK+{nextStack}
-                        </span>
-                      </div>
-                    </div>
+                    {/* Bold Skill Name + Crisp 1-Line Effect */}
+                    <h3 className="font-display-tac text-[19px] font-extrabold tracking-wide text-white group-hover:text-[#e6f779] leading-tight uppercase truncate transition-colors">
+                      {perk.name}
+                    </h3>
+                    <p className="font-sans-tac text-[12px] font-medium text-white/78 leading-snug mt-0.5 truncate">
+                      {shortEffect}
+                    </p>
                   </div>
+
+                  <ChevronRight className="w-5 h-5 shrink-0 text-white/40 group-hover:text-[#c9df42] transition-all duration-150 group-hover:translate-x-0.5" />
                 </div>
               </button>
             );
           })}
-        </div>
-
-        {/* Footer Telemetry */}
-        <div className="px-4 py-2 bg-black/30 border-t border-white/10 flex items-center justify-between gap-2">
-          <span className="font-mono-tac text-[8.5px] tracking-[0.16em] text-white/45 uppercase">
-            SELECT UPGRADE TO RESUME
-          </span>
-          <div className="flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#c9df42]" />
-            <span className="font-mono-tac text-[8.5px] tracking-[0.16em] text-[#c9df42] uppercase">
-              TAC-NET NOMINAL
-            </span>
-          </div>
         </div>
       </div>
     </div>

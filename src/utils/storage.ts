@@ -23,7 +23,8 @@ export const LOCAL_SAVE_KEY = 'vanguard_zero_save_v1';
 export const REQUISITION_COST = 75;
 export const OBSIDIAN_CRATE_COST = 220;
 export const OBSIDIAN_PITY_LIMIT = 5;
-export const INVENTORY_SIZE = 12;
+export const MIN_INVENTORY_SLOTS = 12;
+export const INVENTORY_SIZE = MIN_INVENTORY_SLOTS;
 
 const VALID_GEAR_KINDS: GearKind[] = [
   'pistol',
@@ -62,6 +63,69 @@ function rollWeightedKind(pool: { kind: GearKind; weight: number }[]): GearKind 
     if (r <= 0) return entry.kind;
   }
   return pool[pool.length - 1].kind;
+}
+
+function buildSmartWeightedPool(
+  pool: { kind: GearKind; weight: number }[],
+  tier: GearTier,
+  save?: PlayerSaveData
+): { kind: GearKind; weight: number }[] {
+  if (!save) return pool;
+
+  const counts = new Map<string, number>();
+  const hasHighTier = new Set<GearKind>();
+
+  const recordItem = (item: GearItem | null) => {
+    if (!item) return;
+    const key = `${item.kind}:${item.tier}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    if (item.tier >= 2) {
+      hasHighTier.add(item.kind);
+    }
+  };
+
+  recordItem(save.equipped.weapon);
+  recordItem(save.equipped.armor);
+  recordItem(save.equipped.support);
+  for (const item of save.inventory) {
+    recordItem(item);
+  }
+
+  return pool.map((entry) => {
+    const sameTierCount = counts.get(`${entry.kind}:${tier}`) ?? 0;
+    const isNearHighTierMerge =
+      (tier >= 2 && sameTierCount >= 1) ||
+      (tier === 1 && sameTierCount >= 1 && hasHighTier.has(entry.kind));
+
+    return {
+      kind: entry.kind,
+      weight: isNearHighTierMerge ? entry.weight * 0.42 : entry.weight,
+    };
+  });
+}
+
+export function ensureSpareStashRow(inventory: (GearItem | null)[]): (GearItem | null)[] {
+  let lastOccupiedIdx = -1;
+  for (let i = inventory.length - 1; i >= 0; i--) {
+    if (inventory[i] !== null) {
+      lastOccupiedIdx = i;
+      break;
+    }
+  }
+
+  const occupiedRowsLen = Math.ceil((lastOccupiedIdx + 1) / 4) * 4;
+  let targetLen = Math.max(MIN_INVENTORY_SLOTS, occupiedRowsLen);
+
+  const next: (GearItem | null)[] = Array(targetLen).fill(null);
+  for (let i = 0; i <= lastOccupiedIdx; i++) {
+    next[i] = inventory[i] ?? null;
+  }
+
+  if (!next.includes(null)) {
+    next.push(null, null, null, null);
+  }
+
+  return next;
 }
 
 function isValidGearKind(value: unknown): value is GearKind {
@@ -127,16 +191,10 @@ export function normalizeSaveData(raw: unknown): PlayerSaveData {
     support: eqSupport && canEquipInSlot(eqSupport, 'support') ? eqSupport : null,
   };
 
-  const inventory: (GearItem | null)[] = Array(INVENTORY_SIZE).fill(null);
-  if (Array.isArray(data.inventory)) {
-    for (let i = 0; i < INVENTORY_SIZE; i++) {
-      inventory[i] = sanitizeGearItem(data.inventory[i]);
-    }
-  } else {
-    for (let i = 0; i < INVENTORY_SIZE; i++) {
-      inventory[i] = fallback.inventory[i];
-    }
-  }
+  const rawInventory: (GearItem | null)[] = Array.isArray(data.inventory)
+    ? data.inventory.map((slot) => sanitizeGearItem(slot))
+    : fallback.inventory.slice();
+  const inventory = ensureSpareStashRow(rawInventory);
 
   const claimedMilestones = Array.isArray(data.claimedMilestones)
     ? Array.from(
@@ -305,21 +363,24 @@ export function canEquipInSlot(item: GearItem, slot: GearCategory): boolean {
   return GEAR_META[item.kind].category === slot;
 }
 
-export function rollRequisitionCrate(): GearItem {
-  const kind = rollWeightedKind(FIELD_CRATE_POOL);
+export function rollRequisitionCrate(save?: PlayerSaveData): GearItem {
   const tier: GearTier = Math.random() < 0.14 ? 2 : 1;
+  const kind = rollWeightedKind(buildSmartWeightedPool(FIELD_CRATE_POOL, tier, save));
   return createGearItem(kind, tier, 1);
 }
 
-export function rollObsidianCrate(currentPity: number): {
+export function rollObsidianCrate(
+  currentPity: number,
+  save?: PlayerSaveData
+): {
   item: GearItem;
   nextPity: number;
   hitPity: boolean;
 } {
   const safePity = Math.max(0, Math.floor(currentPity));
-  const kind = rollWeightedKind(OBSIDIAN_CRATE_POOL);
 
   if (safePity + 1 >= OBSIDIAN_PITY_LIMIT) {
+    const kind = rollWeightedKind(buildSmartWeightedPool(OBSIDIAN_CRATE_POOL, 3, save));
     return {
       item: createGearItem(kind, 3, 1),
       nextPity: 0,
@@ -327,8 +388,9 @@ export function rollObsidianCrate(currentPity: number): {
     };
   }
 
-  const isTier3 = Math.random() < 0.24;
+  const isTier3 = Math.random() < 0.18;
   const tier: GearTier = isTier3 ? 3 : 2;
+  const kind = rollWeightedKind(buildSmartWeightedPool(OBSIDIAN_CRATE_POOL, tier, save));
   return {
     item: createGearItem(kind, tier, 1),
     nextPity: isTier3 ? 0 : safePity + 1,
@@ -340,35 +402,25 @@ export function addLootToInventory(
   save: PlayerSaveData,
   items: GearItem[]
 ): { save: PlayerSaveData; overflowCredits: number; overflowParts: number } {
-  const nextInv = save.inventory.slice(0, INVENTORY_SIZE);
-  while (nextInv.length < INVENTORY_SIZE) {
-    nextInv.push(null);
-  }
-
-  let overflowCredits = 0;
-  let overflowParts = 0;
+  const nextInv = ensureSpareStashRow(save.inventory);
 
   for (const item of items) {
-    const emptyIdx = nextInv.findIndex((slot) => slot === null);
-    if (emptyIdx !== -1) {
-      nextInv[emptyIdx] = item;
-    } else {
-      const salvaged = getSalvageYield(item);
-      overflowCredits += salvaged.credits;
-      overflowParts += salvaged.parts;
+    let emptyIdx = nextInv.findIndex((slot) => slot === null);
+    if (emptyIdx === -1) {
+      emptyIdx = nextInv.length;
+      nextInv.push(null, null, null, null);
     }
+    nextInv[emptyIdx] = item;
   }
 
   return {
     save: {
       ...save,
-      credits: save.credits + overflowCredits,
-      parts: save.parts + overflowParts,
-      inventory: nextInv,
+      inventory: ensureSpareStashRow(nextInv),
       updatedAt: new Date().toISOString(),
     },
-    overflowCredits,
-    overflowParts,
+    overflowCredits: 0,
+    overflowParts: 0,
   };
 }
 
@@ -419,8 +471,7 @@ export function autoMergeAllGear(save: PlayerSaveData): {
   mergedItems: GearItem[];
 } {
   const equipped: EquippedLoadout = { ...save.equipped };
-  const inventory: (GearItem | null)[] = save.inventory.slice(0, INVENTORY_SIZE);
-  while (inventory.length < INVENTORY_SIZE) inventory.push(null);
+  const inventory: (GearItem | null)[] = ensureSpareStashRow(save.inventory);
 
   const mergedItems: GearItem[] = [];
   let changed = true;
@@ -469,7 +520,7 @@ export function autoMergeAllGear(save: PlayerSaveData): {
     save: {
       ...save,
       equipped,
-      inventory,
+      inventory: ensureSpareStashRow(inventory),
       updatedAt: new Date().toISOString(),
     },
     mergedItems,

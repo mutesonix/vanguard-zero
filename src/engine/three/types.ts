@@ -2,7 +2,7 @@ import type { GearTier } from '../../types/game';
 
 export type RenderWeaponKind = 'pistol' | 'rifle' | 'shotgun' | 'railgun';
 export type RenderObstacleKind = 'sandbag' | 'barrier' | 'crater';
-export type RenderEnemyKind = 'swarmer' | 'spitter' | 'charger' | 'boss';
+export type RenderEnemyKind = 'swarmer' | 'spitter' | 'charger' | 'boss' | 'stalker' | 'flanker';
 
 export interface RenderPlayerState {
   x: number;

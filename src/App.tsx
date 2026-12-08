@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArmoryModal } from './components/ArmoryModal';
 import { BaseCamp } from './components/BaseCamp';
 import { CombatCanvas } from './components/CombatCanvas';
 import { PerkModal } from './components/PerkModal';
@@ -57,7 +56,6 @@ export default function App() {
   const [pendingPerkToApply, setPendingPerkToApply] = useState<PerkId | null>(null);
   const [perkChoices, setPerkChoices] = useState<FieldPerkDefinition[] | null>(null);
   const [waveSummary, setWaveSummary] = useState<WaveClearSummary | null>(null);
-  const [betweenWaveArmoryOpen, setBetweenWaveArmoryOpen] = useState(false);
   const [waveRouletteClaimed, setWaveRouletteClaimed] = useState<RouletteRewardOption | null>(null);
   const [waveBargainStatus, setWaveBargainStatus] = useState<'pending' | 'accepted' | 'declined'>('pending');
   const [runOverSummary, setRunOverSummary] = useState<RunOverSummary | null>(null);
@@ -277,7 +275,6 @@ export default function App() {
     setWaveSummary(null);
     setWaveRouletteClaimed(null);
     setWaveBargainStatus('pending');
-    setBetweenWaveArmoryOpen(false);
     setRunOverSummary(null);
     setWaveTrigger(0);
     setRunKey((k) => k + 1);
@@ -404,7 +401,6 @@ export default function App() {
 
   const handleDeployNextWave = useCallback(() => {
     soundEngine.playUiClick();
-    setBetweenWaveArmoryOpen(false);
     setWaveSummary(null);
     setWaveTrigger((n) => n + 1);
   }, []);
@@ -436,7 +432,6 @@ export default function App() {
       }, true);
 
       setWaveSummary(null);
-      setBetweenWaveArmoryOpen(false);
       setPerkChoices(null);
       setRunOverSummary({ ...summary, isNewRecord });
       void refreshLeaderboard();
@@ -450,7 +445,6 @@ export default function App() {
     setWaveSummary(null);
     setWaveRouletteClaimed(null);
     setWaveBargainStatus('pending');
-    setBetweenWaveArmoryOpen(false);
     setRunOverSummary(null);
     setScreen('base');
     void refreshLeaderboard();
@@ -460,9 +454,7 @@ export default function App() {
     commitSave((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }), false);
   }, [commitSave]);
 
-  const combatPaused = Boolean(
-    perkChoices || waveSummary || betweenWaveArmoryOpen || runOverSummary
-  );
+  const combatPaused = Boolean(perkChoices || waveSummary || runOverSummary);
 
   return (
     <div className="w-full h-[100dvh] bg-[#07090a] flex items-center justify-center overflow-hidden select-none">
@@ -523,29 +515,15 @@ export default function App() {
               />
             )}
 
-            {waveSummary && !betweenWaveArmoryOpen && (
+            {waveSummary && (
               <WaveClearModal
                 summary={waveSummary}
                 claimedRoulette={waveRouletteClaimed}
                 bargainStatus={waveBargainStatus}
-                onOpenArmory={() => {
-                  soundEngine.playUiClick();
-                  setBetweenWaveArmoryOpen(true);
-                }}
                 onNextWave={handleDeployNextWave}
                 onClaimRoulette={handleClaimRoulette}
                 onAcceptBargain={handleAcceptBargain}
                 onDeclineBargain={handleDeclineBargain}
-              />
-            )}
-
-            {betweenWaveArmoryOpen && (
-              <ArmoryModal
-                saveData={saveData}
-                onUpdateSave={handleUpdateSave}
-                mode="modal"
-                onClose={() => setBetweenWaveArmoryOpen(false)}
-                onActionSound={() => soundEngine.playUiClick()}
               />
             )}
 

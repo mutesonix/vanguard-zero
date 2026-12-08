@@ -71,7 +71,7 @@ interface Obstacle {
   hitFlash: number;
 }
 
-type EnemyKind = 'swarmer' | 'spitter' | 'charger' | 'boss';
+type EnemyKind = 'swarmer' | 'spitter' | 'charger' | 'boss' | 'stalker' | 'flanker';
 
 interface Enemy {
   id: number;
@@ -91,7 +91,7 @@ interface Enemy {
   legPhase: number;
   hitFlash: number;
   attackCooldown: number;
-  state: 'advance' | 'lunge' | 'spit_windup' | 'charge_telegraph' | 'charging' | 'stunned' | 'boss_barrage' | 'boss_spawn';
+  state: 'advance' | 'windup' | 'lunge' | 'spit_windup' | 'charge_telegraph' | 'charging' | 'stunned' | 'boss_barrage' | 'boss_spawn';
   stateTimer: number;
   chargeDirX: number;
   chargeDirY: number;
@@ -1166,26 +1166,33 @@ export class CombatEngine {
         let kind: EnemyKind = 'swarmer';
         if (waveNum >= 10 && i % 5 === 4) {
           kind = 'charger';
+        } else if (i % 4 === 3) {
+          kind = 'stalker';
         } else if (i % 3 === 2) {
           kind = 'spitter';
+        } else if (i % 3 === 0 && i > 0) {
+          kind = 'flanker';
         }
         const delay = i === 0 ? 1.5 : Math.max(0.65, baseInterval * 1.85) + Math.random() * 0.3;
         queue.push({ kind, delay, lane });
         i += 1;
       }
     } else if (waveNum === 1) {
-      // Wave 1: 14 enemies (13 Swarmers + 1 Spitter) — brisk Vampire Survivors swarm, fair for M9-S Pistol
+      // Wave 1: 14 enemies (10 Swarmers + 2 Flankers + 1 Spitter + 1 Swarmer = 14)
       const wave1Layout: EnemyKind[] = [
         'swarmer', 'swarmer',
+        'flanker',
         'swarmer', 'swarmer',
         'swarmer', 'swarmer',
         'spitter',
         'swarmer', 'swarmer',
+        'flanker',
         'swarmer', 'swarmer',
-        'swarmer', 'swarmer', 'swarmer',
+        'swarmer',
       ];
       let idx = 0;
       let packNum = 0;
+      let flankerSide = 0;
       while (idx < wave1Layout.length) {
         const kind = wave1Layout[idx];
         const lane = packNum < 2 ? 'top' : lanes[packNum % 3];
@@ -1203,6 +1210,13 @@ export class CombatEngine {
             idx += 1;
             spawnedInPack += 1;
           }
+        } else if (kind === 'flanker') {
+          queue.push({
+            kind: 'flanker',
+            delay: baseInterval + 0.25,
+            lane: flankerSide++ % 2 === 0 ? 'left' : 'right',
+          });
+          idx += 1;
         } else {
           queue.push({
             kind,
@@ -1213,22 +1227,80 @@ export class CombatEngine {
         }
         packNum += 1;
       }
+    } else if (waveNum === 2) {
+      // Wave 2: introduces Shadow Leaper (stalker) alongside flanker, spitter & swarmer packs
+      const wave2Layout: EnemyKind[] = [
+        'swarmer', 'swarmer',
+        'flanker',
+        'stalker',
+        'swarmer', 'swarmer',
+        'spitter',
+        'flanker',
+        'swarmer', 'swarmer',
+        'stalker',
+        'swarmer', 'swarmer',
+        'spitter',
+        'flanker',
+        'stalker',
+        'swarmer', 'swarmer', 'swarmer',
+      ];
+      let idx = 0;
+      let packIdx = 0;
+      while (idx < wave2Layout.length) {
+        const kind = wave2Layout[idx];
+        const lane =
+          kind === 'flanker'
+            ? (packIdx % 2 === 0 ? 'left' : 'right')
+            : kind === 'spitter'
+              ? 'top'
+              : pickFlankLane();
+        if (kind === 'swarmer') {
+          let spawnedInPack = 0;
+          while (idx < wave2Layout.length && wave2Layout[idx] === 'swarmer' && spawnedInPack < 2) {
+            const delay =
+              idx === 0
+                ? 0.5
+                : spawnedInPack === 0
+                  ? baseInterval + 0.18 + Math.random() * 0.22
+                  : 0.14 + Math.random() * 0.08;
+            queue.push({ kind: 'swarmer', delay, lane });
+            idx += 1;
+            spawnedInPack += 1;
+          }
+        } else {
+          queue.push({
+            kind,
+            delay: baseInterval + 0.2 + Math.random() * 0.2,
+            lane,
+          });
+          idx += 1;
+        }
+        packIdx += 1;
+      }
     } else {
-      // Escalating Vampire Survivors horde density (balanced pacing)
+      // Wave 3+: Escalating horde mixing all 5 regular alien archetypes
       const total = Math.min(56, 10 + waveNum * 4 + Math.floor(waveNum * waveNum * 0.28));
       let i = 0;
       let packIdx = 0;
       while (i < total) {
         let kind: EnemyKind = 'swarmer';
-        if (waveNum >= 3 && i > 2 && (i % 7 === 6 || (waveNum >= 5 && i % 6 === 5))) {
+        if (i > 2 && (i % 7 === 6 || (waveNum >= 5 && i % 6 === 5))) {
           kind = 'charger';
+        } else if (i % 6 === 4 || (waveNum >= 5 && i % 9 === 7)) {
+          kind = 'stalker';
         } else if (i % 5 === 3 || (waveNum >= 4 && i % 8 === 4)) {
           kind = 'spitter';
-        } else if (waveNum >= 7 && Math.random() < 0.18) {
-          kind = Math.random() < 0.5 ? 'charger' : 'spitter';
+        } else if (i % 4 === 2) {
+          kind = 'flanker';
+        } else if (waveNum >= 7 && Math.random() < 0.22) {
+          const r = Math.random();
+          kind = r < 0.3 ? 'charger' : r < 0.55 ? 'stalker' : r < 0.8 ? 'flanker' : 'spitter';
         }
 
-        const lane = pickFlankLane();
+        const lane =
+          kind === 'flanker'
+            ? (packIdx % 2 === 0 ? 'left' : 'right')
+            : pickFlankLane();
 
         if (kind === 'swarmer' && i + 1 < total && (packIdx % 2 === 0 || Math.random() < 0.35)) {
           const packSize = Math.min(total - i, waveNum >= 4 && Math.random() < 0.45 ? 3 : 2);
@@ -1298,7 +1370,21 @@ export class CombatEngine {
     let xpValue = 13;
     let creditValue = 6;
 
-    if (kind === 'spitter') {
+    if (kind === 'flanker') {
+      radius = 12;
+      maxHp = Math.round(28 * hpScale);
+      speed = 68 + Math.min(26, (w - 1) * 2.2);
+      damage = Math.round(12 * dmgScale);
+      xpValue = 16;
+      creditValue = 8;
+    } else if (kind === 'stalker') {
+      radius = 13;
+      maxHp = Math.round(38 * hpScale);
+      speed = 58 + Math.min(22, (w - 1) * 2.0);
+      damage = Math.round(16 * dmgScale);
+      xpValue = 22;
+      creditValue = 11;
+    } else if (kind === 'spitter') {
       radius = 14.5;
       maxHp = Math.round(50 * hpScale);
       speed = 44 + Math.min(16, (w - 1) * 1.3);
@@ -1461,6 +1547,7 @@ export class CombatEngine {
       if (e.state === 'charging' || e.state === 'lunge') {
         renderState = 'charging';
       } else if (
+        e.state === 'windup' ||
         e.state === 'spit_windup' ||
         e.state === 'charge_telegraph' ||
         e.state === 'boss_barrage' ||
@@ -2582,14 +2669,82 @@ export class CombatEngine {
             e.attackCooldown = 0.85;
           }
         } else {
-          e.angle = lerpAngle(e.angle, Math.atan2(dy, dx), dt * 9);
-          e.vx = dirX * effSpeed;
-          e.vy = dirY * effSpeed;
+          // Subtle organic perpendicular weave when > 50px away so packs spread naturally
+          const weave = dist > 50 ? Math.sin(this.runTime * 3.2 + e.id * 1.7) * 0.28 : 0;
+          const steerX = dirX - dirY * weave;
+          const steerY = dirY + dirX * weave;
+          const steerLen = Math.max(0.001, Math.hypot(steerX, steerY));
+          e.vx = (steerX / steerLen) * effSpeed;
+          e.vy = (steerY / steerLen) * effSpeed;
+          e.angle = lerpAngle(e.angle, Math.atan2(e.vy, e.vx), dt * 9);
           if (dist < 48 && e.attackCooldown <= 0) {
             e.state = 'lunge';
             e.stateTimer = 0.22;
             e.chargeDirX = dirX;
             e.chargeDirY = dirY;
+          }
+        }
+      } else if (e.kind === 'flanker') {
+        // Skitter Strider: wide curved flanking arcs, periodically flipping strafe direction (~2.2s)
+        const baseStrafe = e.id % 2 === 0 ? 1 : -1;
+        const flipPeriod = Math.floor((this.runTime + (e.id % 7) * 0.31) / 2.2) % 2 === 0 ? 1 : -1;
+        const strafeSign = baseStrafe * flipPeriod;
+        const tanX = -dirY * strafeSign;
+        const tanY = dirX * strafeSign;
+        const radialWeight = dist > 34 ? 0.55 : 0.96;
+        const tangentWeight = dist > 34 ? 0.68 : 0.18;
+        const steerX = dirX * radialWeight + tanX * tangentWeight;
+        const steerY = dirY * radialWeight + tanY * tangentWeight;
+        const steerLen = Math.max(0.001, Math.hypot(steerX, steerY));
+        e.vx = (steerX / steerLen) * effSpeed;
+        e.vy = (steerY / steerLen) * effSpeed;
+        e.angle = lerpAngle(e.angle, Math.atan2(e.vy, e.vx), dt * 11);
+      } else if (e.kind === 'stalker') {
+        // Shadow Leaper: erratic lateral zig-zag, crouch windup, then fast bounding leap over cover
+        if (e.state === 'windup') {
+          e.vx = 0;
+          e.vy = 0;
+          e.stateTimer -= dt;
+          if (e.stateTimer > 0.15) {
+            // Lock onto operator's flank during crouch
+            const flankSign = e.id % 2 === 0 ? 1 : -1;
+            const aimX = p.x + p.vx * 0.2 - dirY * flankSign * 14;
+            const aimY = p.y + p.vy * 0.2 + dirX * flankSign * 14;
+            const ldx = aimX - e.x;
+            const ldy = aimY - e.y;
+            const lDist = Math.max(0.001, Math.hypot(ldx, ldy));
+            e.chargeDirX = ldx / lDist;
+            e.chargeDirY = ldy / lDist;
+            e.angle = lerpAngle(e.angle, Math.atan2(e.chargeDirY, e.chargeDirX), dt * 14);
+          }
+          if (e.stateTimer <= 0) {
+            e.state = 'charging';
+            e.stateTimer = 0.38;
+            e.angle = Math.atan2(e.chargeDirY, e.chargeDirX);
+          }
+        } else if (e.state === 'charging') {
+          const leapSpeed = 245 * e.slowFactor;
+          e.vx = e.chargeDirX * leapSpeed;
+          e.vy = e.chargeDirY * leapSpeed;
+          e.stateTimer -= dt;
+          if (e.stateTimer <= 0) {
+            e.state = 'advance';
+            e.attackCooldown = 2.6;
+          }
+        } else {
+          const zigzag = Math.sin(this.runTime * 5 + e.id) * 0.72;
+          const steerX = dirX - dirY * zigzag;
+          const steerY = dirY + dirX * zigzag;
+          const steerLen = Math.max(0.001, Math.hypot(steerX, steerY));
+          e.vx = (steerX / steerLen) * effSpeed;
+          e.vy = (steerY / steerLen) * effSpeed;
+          e.angle = lerpAngle(e.angle, Math.atan2(e.vy, e.vx), dt * 11);
+          if (dist >= 75 && dist <= 185 && e.attackCooldown <= 0) {
+            e.state = 'windup';
+            e.stateTimer = 0.55;
+            e.chargeDirX = dirX;
+            e.chargeDirY = dirY;
+            e.angle = Math.atan2(dirY, dirX);
           }
         }
       } else if (e.kind === 'spitter') {
@@ -2703,27 +2858,29 @@ export class CombatEngine {
         }
       }
 
-      // Obstacle collisions for enemies
-      for (const obs of this.obstacles) {
-        if (obs.destroyed || obs.kind === 'crater') continue;
-        const res = resolveCircleRect(e.x, e.y, e.radius, obs.x, obs.y, obs.w, obs.h);
-        if (res.hit) {
-          e.x = res.x;
-          e.y = res.y;
+      // Obstacle collisions for enemies (stalker bounds cleanly across cover mid-leap!)
+      if (!(e.kind === 'stalker' && e.state === 'charging')) {
+        for (const obs of this.obstacles) {
+          if (obs.destroyed || obs.kind === 'crater') continue;
+          const res = resolveCircleRect(e.x, e.y, e.radius, obs.x, obs.y, obs.w, obs.h);
+          if (res.hit) {
+            e.x = res.x;
+            e.y = res.y;
 
-          if (e.state === 'charging') {
-            // Heavy ram into cover!
-            this.damageObstacle(obs, e.kind === 'boss' ? 140 : 75);
-            this.addShake(4.8);
-            soundEngine.playEnemyHit(true);
-            if (e.kind === 'charger') {
-              e.state = 'stunned';
-              e.stateTimer = 0.85;
-              this.spawnFloatingText(e.x, e.y - e.radius - 6, 'STUNNED', '#cf9c3e', 10);
+            if (e.state === 'charging') {
+              // Heavy ram into cover!
+              this.damageObstacle(obs, e.kind === 'boss' ? 140 : 75);
+              this.addShake(4.8);
+              soundEngine.playEnemyHit(true);
+              if (e.kind === 'charger') {
+                e.state = 'stunned';
+                e.stateTimer = 0.85;
+                this.spawnFloatingText(e.x, e.y - e.radius - 6, 'STUNNED', '#cf9c3e', 10);
+              }
+            } else if (e.kind === 'swarmer' && obs.kind === 'sandbag') {
+              // Swarmers slowly gnaw sandbags if pressed against them
+              this.damageObstacle(obs, 14 * dt);
             }
-          } else if (e.kind === 'swarmer' && obs.kind === 'sandbag') {
-            // Swarmers slowly gnaw sandbags if pressed against them
-            this.damageObstacle(obs, 14 * dt);
           }
         }
       }
@@ -3270,9 +3427,11 @@ export class CombatEngine {
       ? 6
       : e.kind === 'charger'
         ? 2
-        : e.kind === 'spitter'
+        : e.kind === 'spitter' || e.kind === 'stalker'
           ? Math.random() < 0.6 ? 2 : 1
-          : Math.random() < 0.35 ? 2 : 1;
+          : e.kind === 'flanker'
+            ? Math.random() < 0.48 ? 2 : 1
+            : Math.random() < 0.35 ? 2 : 1;
     this.partsEarnedRun += partsDrop;
     this.partsInWave += partsDrop;
 
@@ -3337,7 +3496,17 @@ export class CombatEngine {
     }
 
     // Supply crate drop chance
-    const crateChance = isBoss ? 1.0 : e.kind === 'charger' ? 0.24 : e.kind === 'spitter' ? 0.16 : 0.07;
+    const crateChance = isBoss
+      ? 1.0
+      : e.kind === 'charger'
+        ? 0.24
+        : e.kind === 'spitter'
+          ? 0.16
+          : e.kind === 'stalker'
+            ? 0.14
+            : e.kind === 'flanker'
+              ? 0.10
+              : 0.07;
     const crateCount = isBoss ? 2 : Math.random() < crateChance ? 1 : 0;
     for (let c = 0; c < crateCount; c++) {
       const a = Math.random() * Math.PI * 2;
@@ -3789,19 +3958,22 @@ export class CombatEngine {
       return 1;
     };
 
-    // Loot generation: Boss waves guarantee 3 loot items (including at least 1 Tier-2+)
+    // Loot generation: Boss waves = 3 items (1+ Tier-2+), Wave 1 = 1 guaranteed drop,
+    // standard waves = ~48% chance for 1 drop + supply crate bonus.
     const lootDrops: GearItem[] = [];
     if (isBossWave) {
       const topBossTier: GearTier = this.wave >= 10 && Math.random() < 0.35 ? 3 : 2;
       lootDrops.push(createGearItem(pickWeightedGearKind(false), topBossTier));
       lootDrops.push(createGearItem(pickWeightedGearKind(true), rollDropTier()));
       lootDrops.push(createGearItem(pickWeightedGearKind(true), rollDropTier()));
+    } else if (this.wave === 1) {
+      lootDrops.push(createGearItem(pickWeightedGearKind(false), 1));
     } else {
-      const dropChance = Math.min(0.95, 0.52 + this.cratesInWave * 0.2);
+      const dropChance = Math.min(0.88, 0.48 + this.cratesInWave * 0.16);
       if (Math.random() < dropChance) {
         lootDrops.push(createGearItem(pickWeightedGearKind(true), rollDropTier()));
       }
-      if (this.cratesInWave >= 2 && Math.random() < 0.45) {
+      if (this.cratesInWave >= 2 && Math.random() < 0.35) {
         lootDrops.push(createGearItem(pickWeightedGearKind(true), 1));
       }
     }
@@ -5033,14 +5205,14 @@ export class CombatEngine {
       const chilled = e.slowTimer > 0;
       const flashed = e.hitFlash > 0;
 
-      if (e.kind === 'swarmer') {
-        this.drawSwarmer(ctx, e, flashed, chilled);
-      } else if (e.kind === 'spitter') {
+      if (e.kind === 'spitter') {
         this.drawSpitter(ctx, e, flashed, chilled);
       } else if (e.kind === 'charger') {
         this.drawCharger(ctx, e, flashed, chilled);
-      } else {
+      } else if (e.kind === 'boss') {
         this.drawBoss(ctx, e, flashed, chilled);
+      } else {
+        this.drawSwarmer(ctx, e, flashed, chilled);
       }
 
       ctx.restore();

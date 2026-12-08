@@ -71,6 +71,112 @@ function getSharedContactShadowTex(): THREE.CanvasTexture {
   return cachedContactShadowTex;
 }
 
+let cachedCraterTex: THREE.CanvasTexture | null = null;
+function getSharedCraterTexture(): THREE.CanvasTexture {
+  if (cachedCraterTex) return cachedCraterTex;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const maxR = size * 0.49;
+
+    ctx.clearRect(0, 0, size, size);
+
+    // 1. Base radial blast gradient: charred ash core -> churned wet mud -> snow-dusted outer ring -> feathered alpha 0
+    const baseGrad = ctx.createRadialGradient(cx, cy, maxR * 0.04, cx, cy, maxR);
+    baseGrad.addColorStop(0.0, 'rgba(17, 15, 14, 0.94)');
+    baseGrad.addColorStop(0.22, 'rgba(28, 24, 21, 0.88)');
+    baseGrad.addColorStop(0.44, 'rgba(54, 46, 38, 0.78)');
+    baseGrad.addColorStop(0.64, 'rgba(76, 69, 60, 0.54)');
+    baseGrad.addColorStop(0.80, 'rgba(146, 152, 158, 0.28)');
+    baseGrad.addColorStop(0.92, 'rgba(182, 190, 196, 0.09)');
+    baseGrad.addColorStop(1.0, 'rgba(182, 190, 196, 0.0)');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Deterministic pseudo-random helper so crater texture is crisp and consistent
+    let seed = 48271;
+    const rand = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // 2. Radial blast streaks radiating outward from impact center
+    ctx.save();
+    ctx.translate(cx, cy);
+    for (let i = 0; i < 34; i++) {
+      const ang = (i / 34) * Math.PI * 2 + (rand() - 0.5) * 0.14;
+      const inner = maxR * (0.12 + rand() * 0.14);
+      const outer = maxR * (0.58 + rand() * 0.30);
+      const width = 2.0 + rand() * 5.2;
+      const isDark = i % 3 !== 0;
+
+      ctx.save();
+      ctx.rotate(ang);
+      const streakGrad = ctx.createLinearGradient(inner, 0, outer, 0);
+      if (isDark) {
+        streakGrad.addColorStop(0.0, 'rgba(14, 12, 11, 0.42)');
+        streakGrad.addColorStop(0.55, 'rgba(42, 36, 30, 0.24)');
+        streakGrad.addColorStop(1.0, 'rgba(42, 36, 30, 0.0)');
+      } else {
+        streakGrad.addColorStop(0.0, 'rgba(92, 86, 78, 0.28)');
+        streakGrad.addColorStop(0.65, 'rgba(162, 170, 176, 0.18)');
+        streakGrad.addColorStop(1.0, 'rgba(162, 170, 176, 0.0)');
+      }
+      ctx.fillStyle = streakGrad;
+      ctx.beginPath();
+      ctx.moveTo(inner, -width * 0.25);
+      ctx.lineTo(outer, -width * 0.6);
+      ctx.lineTo(outer, width * 0.6);
+      ctx.lineTo(inner, width * 0.25);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // 3. Churned mud, soot & snow-dust speckle grain with radial falloff
+    for (let i = 0; i < 420; i++) {
+      const rNorm = Math.sqrt(rand()) * 0.88;
+      const ang = rand() * Math.PI * 2;
+      const px = cx + Math.cos(ang) * rNorm * maxR;
+      const py = cy + Math.sin(ang) * rNorm * maxR;
+      const rad = 1.0 + rand() * 3.4;
+      const edgeFade = Math.max(0, 1 - Math.max(0, (rNorm - 0.62) / 0.28));
+
+      if (rNorm < 0.34) {
+        ctx.fillStyle = `rgba(12, 10, 9, ${(0.28 * edgeFade).toFixed(3)})`;
+      } else if (rNorm < 0.66) {
+        const mudTone = 42 + Math.floor(rand() * 32);
+        ctx.fillStyle = `rgba(${mudTone + 8}, ${mudTone + 2}, ${mudTone - 6}, ${(0.32 * edgeFade).toFixed(3)})`;
+      } else {
+        ctx.fillStyle = `rgba(196, 204, 212, ${(0.28 * edgeFade).toFixed(3)})`;
+      }
+      ctx.beginPath();
+      ctx.arc(px, py, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 4. Subtle warm scorch glow at very center beneath the embers
+    const emberGlow = ctx.createRadialGradient(cx, cy, 1, cx, cy, maxR * 0.28);
+    emberGlow.addColorStop(0.0, 'rgba(120, 42, 14, 0.36)');
+    emberGlow.addColorStop(0.55, 'rgba(48, 22, 12, 0.14)');
+    emberGlow.addColorStop(1.0, 'rgba(20, 14, 12, 0.0)');
+    ctx.fillStyle = emberGlow;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedCraterTex = tex;
+  return tex;
+}
+
 function createContactShadowDisc(radius: number, opacity = 0.62): THREE.Mesh {
   const geo = new THREE.PlaneGeometry(radius * 2, radius * 2);
   geo.rotateX(-Math.PI * 0.5);
@@ -1271,7 +1377,11 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
         ? 0x252e23
         : kind === 'charger'
           ? 0x24262a
-          : 0x2c201e;
+          : kind === 'stalker'
+            ? 0x261d2b
+            : kind === 'flanker'
+              ? 0x1e2c2e
+              : 0x2c201e;
 
   const chitinMat = new THREE.MeshStandardMaterial({
     color: chitinBaseColor,
@@ -1282,23 +1392,32 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
   });
 
   const darkClawMat = new THREE.MeshStandardMaterial({
-    color: 0x151714,
+    color: kind === 'stalker' ? 0x18111c : 0x151714,
     roughness: 0.28,
     metalness: 0.34,
   });
 
   const armorPlateMat = new THREE.MeshStandardMaterial({
-    color: kind === 'charger' ? 0x424a54 : 0x3b3531,
+    color:
+      kind === 'charger'
+        ? 0x424a54
+        : kind === 'flanker'
+          ? 0x4b747a
+          : kind === 'stalker'
+            ? 0x3b2c44
+            : 0x3b3531,
     bumpMap: chitinBump,
     bumpScale: 0.025,
-    roughness: 0.30,
-    metalness: 0.58,
+    roughness: kind === 'flanker' ? 0.26 : 0.30,
+    metalness: kind === 'flanker' ? 0.64 : 0.58,
   });
 
   const eyeMat = new THREE.MeshStandardMaterial({
-    color: 0xf25822,
-    emissive: new THREE.Color(0xe64616),
-    emissiveIntensity: 1.35,
+    color: kind === 'stalker' ? 0xff5228 : kind === 'flanker' ? 0xffd27a : 0xf25822,
+    emissive: new THREE.Color(
+      kind === 'stalker' ? 0xff421c : kind === 'flanker' ? 0xf5b842 : 0xe64616
+    ),
+    emissiveIntensity: kind === 'stalker' ? 1.55 : 1.35,
     roughness: 0.16,
     metalness: 0.12,
   });
@@ -1621,6 +1740,206 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
         legs.push(leg);
       }
     }
+  } else if (kind === 'stalker') {
+    // 'stalker' (Shadow Leaper): sleek obsidian-violet mantis/leaper with huge folded hind legs & scythe claws
+    const s = worldR / 1.3;
+    bodyGroup.scale.setScalar(s);
+
+    // Elongated crouching predatory thorax
+    const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), chitinMat);
+    thorax.scale.set(1.58, 0.52, 0.62);
+    thorax.position.set(0.14, 0.54, 0);
+    thorax.rotation.z = -0.14;
+    bodyGroup.add(thorax);
+
+    // Tapered sleek predator spine ridges
+    for (let i = 0; i < 3; i++) {
+      const ridge = new THREE.Mesh(new THREE.ConeGeometry(0.16 - i * 0.025, 0.44, 5), armorPlateMat);
+      ridge.rotation.z = -Math.PI * 0.5 + 0.52;
+      ridge.scale.set(0.55, 1.0, 0.85);
+      ridge.position.set(0.32 - i * 0.30, 0.72 - i * 0.04, 0);
+      bodyGroup.add(ridge);
+    }
+
+    // Whip-thin counterbalance tail (-X)
+    tailGroup = new THREE.Group();
+    tailGroup.position.set(-0.48, 0.50, 0);
+    bodyGroup.add(tailGroup);
+
+    const tailMesh = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.92, 6), chitinMat);
+    tailMesh.rotation.z = Math.PI * 0.5 - 0.18;
+    tailMesh.position.set(-0.42, 0.08, 0);
+    tailGroup.add(tailMesh);
+
+    // Narrow triangular mantis head + flaring amber-crimson eyes
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.52, 6), chitinMat);
+    head.rotation.z = -Math.PI * 0.5;
+    head.scale.set(0.75, 1.0, 1.05);
+    head.position.set(0.84, 0.56, 0);
+    bodyGroup.add(head);
+
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.055, 0.10), eyeMat);
+      eye.position.set(0.96, 0.61, side * 0.11);
+      eye.rotation.y = side * 0.38;
+      bodyGroup.add(eye);
+
+      const sideEye = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, 0.07), eyeMat);
+      sideEye.position.set(0.84, 0.63, side * 0.16);
+      sideEye.rotation.y = side * 0.55;
+      bodyGroup.add(sideEye);
+    }
+
+    // Sharp front scythe claws (raptorial mantis forelimbs mounted on mandibles)
+    const buildScytheArm = (side: number): THREE.Group => {
+      const armPivot = new THREE.Group();
+      armPivot.position.set(0.66, 0.44, side * 0.22);
+
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.072, 0.44, 6), armorPlateMat);
+      upper.rotation.z = -Math.PI * 0.5 + 0.42;
+      upper.rotation.y = -side * 0.22;
+      upper.position.set(0.18, -0.06, side * 0.06);
+      armPivot.add(upper);
+
+      const scytheBlade = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.64, 5), darkClawMat);
+      scytheBlade.rotation.z = -Math.PI * 0.5 - 0.35;
+      scytheBlade.rotation.y = side * 0.32;
+      scytheBlade.position.set(0.50, -0.14, side * 0.02);
+      armPivot.add(scytheBlade);
+
+      return armPivot;
+    };
+    const leftScythe = buildScytheArm(-1);
+    const rightScythe = buildScytheArm(1);
+    bodyGroup.add(leftScythe, rightScythe);
+    mandibles = [leftScythe, rightScythe];
+
+    // 2 Oversized muscular folded mantis/leaper hind legs
+    for (const side of [-1, 1]) {
+      const hindLeg = buildInsectLeg(
+        armorPlateMat,
+        darkClawMat,
+        side,
+        -0.28,
+        0.52,
+        side * 0.22,
+        0.78,
+        1.04,
+        0.115,
+        -side * 0.54,
+        side > 0 ? 0 : Math.PI
+      );
+      // High-coiled spring posture on hind femurs
+      hindLeg.pivot.rotation.z = 0.28;
+      bodyGroup.add(hindLeg.pivot);
+      legs.push(hindLeg);
+    }
+
+    // 2 Sleek mid-body stabilizer legs
+    for (const side of [-1, 1]) {
+      const midLeg = buildInsectLeg(
+        chitinMat,
+        darkClawMat,
+        side,
+        0.22,
+        0.46,
+        side * 0.22,
+        0.48,
+        0.64,
+        0.068,
+        side * 0.26,
+        side > 0 ? Math.PI : 0
+      );
+      bodyGroup.add(midLeg.pivot);
+      legs.push(midLeg);
+    }
+  } else if (kind === 'flanker') {
+    // 'flanker' (Skitter Strider): wide low-slung armored crab/strider carapace with slate-teal chevrons & 6 splayed legs
+    const s = worldR / 1.25;
+    bodyGroup.scale.setScalar(s);
+
+    // Wide, low-slung flattened armored crab carapace
+    const carapace = new THREE.Mesh(new THREE.SphereGeometry(0.56, 12, 8), chitinMat);
+    carapace.scale.set(0.95, 0.38, 1.32);
+    carapace.position.set(0.0, 0.36, 0);
+    bodyGroup.add(carapace);
+
+    // Beveled front carapace brow rim
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 1.06), chitinMat);
+    brow.position.set(0.42, 0.34, 0);
+    brow.rotation.z = -0.18;
+    bodyGroup.add(brow);
+
+    // Subtle metallic slate-teal dorsal chevrons (V-shaped armor strips pointing +X)
+    for (let i = 0; i < 2; i++) {
+      const xOff = 0.14 - i * 0.30;
+      const wScale = 1.0 - i * 0.18;
+      for (const side of [-1, 1]) {
+        const chevron = new THREE.Mesh(
+          new THREE.BoxGeometry(0.34 * wScale, 0.065, 0.12),
+          armorPlateMat
+        );
+        chevron.position.set(xOff, 0.56 - i * 0.02, side * (0.24 * wScale));
+        chevron.rotation.y = side * 0.52;
+        bodyGroup.add(chevron);
+      }
+    }
+
+    // Dual glowing pale-amber side sensors + forward optic slits
+    for (const side of [-1, 1]) {
+      const sideSensor = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.08), eyeMat);
+      sideSensor.position.set(0.08, 0.41, side * 0.72);
+      sideSensor.rotation.y = side * 0.16;
+      bodyGroup.add(sideSensor);
+
+      const frontEye = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.04, 0.12), eyeMat);
+      frontEye.position.set(0.56, 0.38, side * 0.22);
+      bodyGroup.add(frontEye);
+    }
+
+    // Compact snapping crab pincers (+X)
+    const leftPinc = new THREE.Group();
+    leftPinc.position.set(0.54, 0.30, -0.26);
+    const lpMesh = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.36, 5), darkClawMat);
+    lpMesh.rotation.z = -Math.PI * 0.5;
+    lpMesh.rotation.y = -0.34;
+    lpMesh.position.set(0.16, 0, 0.06);
+    leftPinc.add(lpMesh);
+
+    const rightPinc = new THREE.Group();
+    rightPinc.position.set(0.54, 0.30, 0.26);
+    const rpMesh = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.36, 5), darkClawMat);
+    rpMesh.rotation.z = -Math.PI * 0.5;
+    rpMesh.rotation.y = 0.34;
+    rpMesh.position.set(0.16, 0, -0.06);
+    rightPinc.add(rpMesh);
+
+    bodyGroup.add(leftPinc, rightPinc);
+    mandibles = [leftPinc, rightPinc];
+
+    // 6 wide splayed rapid-skittering lateral legs
+    const xOffsets = [0.28, -0.02, -0.32];
+    const yawOffsets = [0.34, 0.0, -0.36];
+    for (let i = 0; i < 3; i++) {
+      for (const side of [-1, 1]) {
+        const phase = (i + (side > 0 ? 1 : 0)) % 2 === 0 ? 0 : Math.PI;
+        const leg = buildInsectLeg(
+          chitinMat,
+          darkClawMat,
+          side,
+          xOffsets[i],
+          0.32,
+          side * 0.56,
+          0.54,
+          0.54,
+          0.072,
+          side * yawOffsets[i],
+          phase
+        );
+        bodyGroup.add(leg.pivot);
+        legs.push(leg);
+      }
+    }
   } else {
     // 'boss' — Towering Brood Mother Matriarch with 8 2-joint legs & pulsing rear weak-point sac
     const s = worldR / 3.2;
@@ -1769,7 +2088,12 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
       currentYaw = targetYaw;
       initializedAngle = true;
     } else {
-      const turnLambda = kind === 'swarmer' ? 16 : kind === 'boss' ? 7 : 12;
+      const turnLambda =
+        kind === 'swarmer' || kind === 'flanker' || kind === 'stalker'
+          ? 16
+          : kind === 'boss'
+            ? 7
+            : 12;
       currentYaw = dampAngle(currentYaw, targetYaw, turnLambda, dt);
     }
     group.rotation.y = currentYaw;
@@ -1828,14 +2152,20 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
     if (state.state === 'windup') {
       const windPulse = Math.sin(animTime * 26.0) * 0.045 * worldR;
       bodyGroup.position.x = -0.16 * worldR + windPulse + flinchX;
-      bodyGroup.rotation.z = (kind === 'boss' ? 0.14 : 0.12) + flinchPitch;
+      bodyGroup.rotation.z = (kind === 'stalker' ? 0.24 : kind === 'boss' ? 0.14 : 0.12) + flinchPitch;
       bodyGroup.rotation.x = Math.sin(animTime * 30.0) * 0.05;
-      bodyGroup.position.y = emergeY - 0.05 * worldR;
+      bodyGroup.position.y = emergeY - (kind === 'stalker' ? 0.14 : 0.05) * worldR;
     } else if (state.state === 'charging') {
       bodyGroup.position.x = 0.12 * worldR + flinchX * 0.5;
-      bodyGroup.rotation.z = -0.14 + flinchPitch * 0.4;
+      bodyGroup.rotation.z = (kind === 'stalker' ? -0.22 : -0.14) + flinchPitch * 0.4;
       bodyGroup.rotation.x = Math.sin(state.legPhase * 2.0) * 0.06;
-      bodyGroup.position.y = emergeY - 0.06 * worldR;
+      if (kind === 'stalker') {
+        const leapFrac = Math.min(1, Math.max(0, state.stateTimer / 0.38));
+        const leapArc = Math.sin(leapFrac * Math.PI) * 0.92 * worldR;
+        bodyGroup.position.y = emergeY + leapArc;
+      } else {
+        bodyGroup.position.y = emergeY - 0.06 * worldR;
+      }
     } else if (state.state === 'stunned') {
       bodyGroup.position.x = Math.sin(animTime * 34.0) * 0.06 + flinchX;
       bodyGroup.rotation.z = 0.14 + flinchPitch;
@@ -1868,13 +2198,23 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
       }
     }
 
-    // 8. Charger frontal thermal crevices glow during windup / charging
+    // 8. Charger frontal thermal crevices & Stalker predatory eye flare during windup / leap
     if (creviceMat) {
       if (state.state === 'windup' || state.state === 'charging') {
         const p = 0.5 + 0.5 * Math.sin(animTime * 22.0);
         creviceMat.emissiveIntensity = 1.55 + p * 1.25;
       } else {
         creviceMat.emissiveIntensity = 0.24;
+      }
+    }
+    if (kind === 'stalker') {
+      if (state.state === 'windup') {
+        const p = 0.5 + 0.5 * Math.sin(animTime * 26.0);
+        eyeMat.emissiveIntensity = 2.8 + p * 1.5;
+      } else if (state.state === 'charging') {
+        eyeMat.emissiveIntensity = 2.5;
+      } else {
+        eyeMat.emissiveIntensity = 1.55;
       }
     }
 
@@ -2195,62 +2535,147 @@ export function createObstacleRig(
     return { group, update };
   }
 
-  // 'crater' — 3D recessed blast crater rim + charred interior disc
+  // 'crater' — Feathered procedural radial blast crater + 3D snow-dusted rim mounds, rebar & glowing embers
   const r = obs.radius > 0 ? obs.radius / 10 : Math.max(worldW, worldH) * 0.5;
 
-  const rimGeo = new THREE.TorusGeometry(r * 0.88, Math.max(0.14, r * 0.18), 6, 18);
-  rimGeo.rotateX(Math.PI * 0.5);
-  // Organic jagged crater rim displacement
-  const pos = rimGeo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const vx = pos.getX(i);
-    const vy = pos.getY(i);
-    const vz = pos.getZ(i);
-    const ang = Math.atan2(vz, vx);
-    const jagged = 1.0 + Math.sin(ang * 5 + obs.id) * 0.09 + Math.cos(ang * 9) * 0.05;
-    pos.setXYZ(i, vx * jagged, vy * 0.45 + 0.05, vz * jagged);
-  }
-  rimGeo.computeVertexNormals();
-
-  const rimMat = new THREE.MeshStandardMaterial({
-    color: 0x3b362e,
-    roughness: 0.96,
-    metalness: 0.0,
-  });
-  const rimMesh = new THREE.Mesh(rimGeo, rimMat);
-  rimMesh.castShadow = true;
-  rimMesh.receiveShadow = true;
-  bodyGroup.add(rimMesh);
-
-  // Charred dark interior blast disc
-  const pitGeo = new THREE.CircleGeometry(r * 0.86, 18);
-  pitGeo.rotateX(-Math.PI * 0.5);
-  const pitMat = new THREE.MeshStandardMaterial({
-    color: 0x161412,
-    roughness: 0.98,
-    metalness: 0.0,
+  // 1. Flat ground radial blast crater disc with feathered alpha edge (seamless snow-ash blend)
+  const craterDiscGeo = new THREE.CircleGeometry(r * 1.18, 28);
+  craterDiscGeo.rotateX(-Math.PI * 0.5);
+  const craterDiscMat = new THREE.MeshStandardMaterial({
+    map: getSharedCraterTexture(),
+    transparent: true,
+    depthWrite: false,
+    roughness: 0.92,
+    metalness: 0.02,
     polygonOffset: true,
     polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
-  const pitMesh = new THREE.Mesh(pitGeo, pitMat);
-  pitMesh.position.y = 0.025;
-  pitMesh.receiveShadow = true;
-  bodyGroup.add(pitMesh);
+  const craterDisc = new THREE.Mesh(craterDiscGeo, craterDiscMat);
+  craterDisc.position.y = 0.024;
+  craterDisc.rotation.y = obs.id * 1.37;
+  craterDisc.receiveShadow = true;
+  craterDisc.castShadow = false;
+  craterDisc.renderOrder = 2;
+  bodyGroup.add(craterDisc);
 
-  // Scattered debris rocks around the rim
-  const rockMat = new THREE.MeshStandardMaterial({
-    color: 0x4a453d,
-    roughness: 0.94,
+  // 2. 7 irregular 3D snow-dusted earthen/concrete rim mounds & jagged rubble chunks
+  const earthMoundMat = new THREE.MeshStandardMaterial({
+    color: 0x463d34,
+    roughness: 0.96,
     metalness: 0.02,
   });
+  const concreteChunkMat = new THREE.MeshStandardMaterial({
+    map: textures.concrete.map,
+    bumpMap: textures.concrete.bumpMap,
+    bumpScale: 0.035,
+    color: 0x72706b,
+    roughness: 0.88,
+    metalness: 0.06,
+  });
+  const snowCapMat = new THREE.MeshStandardMaterial({
+    color: 0xd8e1e8,
+    roughness: 0.92,
+    metalness: 0.0,
+  });
+
+  const rimCount = 7;
+  for (let i = 0; i < rimCount; i++) {
+    const jitter = Math.sin(obs.id * 3.1 + i * 2.3) * 0.24;
+    const ang = (i / rimCount) * Math.PI * 2 + obs.id * 0.61 + jitter;
+    const distR = r * (0.76 + ((i * 7 + obs.id) % 5) * 0.055);
+    const isConcrete = i % 3 === 1;
+    const baseSize = (0.17 + ((i * 3 + obs.id) % 4) * 0.045) * Math.min(1.25, Math.max(0.75, r / 2.2));
+
+    const chunk = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(baseSize, 0),
+      isConcrete ? concreteChunkMat : earthMoundMat
+    );
+    chunk.position.set(Math.cos(ang) * distR, baseSize * 0.34, Math.sin(ang) * distR);
+    chunk.scale.set(
+      isConcrete ? 1.35 : 1.75,
+      isConcrete ? 0.82 : 0.56,
+      isConcrete ? 0.95 : 1.28
+    );
+    chunk.rotation.set(
+      ((i * 11 + obs.id) % 7) * 0.14,
+      ang + 0.4,
+      ((i * 5 + obs.id) % 5) * 0.12
+    );
+    chunk.castShadow = true;
+    chunk.receiveShadow = true;
+    bodyGroup.add(chunk);
+
+    // Snow-dusted crest perched on earthen rim mounds
+    if (!isConcrete && i % 2 === 0) {
+      const snowCap = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(baseSize * 0.62, 0),
+        snowCapMat
+      );
+      snowCap.position.set(
+        Math.cos(ang) * (distR + baseSize * 0.15),
+        baseSize * 0.58,
+        Math.sin(ang) * (distR + baseSize * 0.15)
+      );
+      snowCap.scale.set(1.45, 0.28, 1.15);
+      snowCap.rotation.y = ang;
+      snowCap.castShadow = false;
+      snowCap.receiveShadow = true;
+      bodyGroup.add(snowCap);
+    }
+  }
+
+  // 3. Two angled rusted rebar sticks jutting from blasted concrete rubble
+  const rebarMat = new THREE.MeshStandardMaterial({
+    color: 0x5c3624,
+    roughness: 0.82,
+    metalness: 0.48,
+  });
+  for (let i = 0; i < 2; i++) {
+    const rAng = obs.id * 1.1 + i * 2.55 + 0.5;
+    const rLen = Math.max(0.45, r * (0.34 + i * 0.08));
+    const rebar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.026, rLen, 5),
+      rebarMat
+    );
+    rebar.position.set(
+      Math.cos(rAng) * r * 0.72,
+      0.16 + i * 0.04,
+      Math.sin(rAng) * r * 0.72
+    );
+    rebar.rotation.set(0.65 + i * 0.18, rAng, 0.42 - i * 0.25);
+    rebar.castShadow = true;
+    rebar.receiveShadow = true;
+    bodyGroup.add(rebar);
+  }
+
+  // 4. Subtle warm glowing ember coal cluster tucked in the scorched center
+  const emberMat = new THREE.MeshStandardMaterial({
+    color: 0x2b1710,
+    emissive: new THREE.Color(0xff5a18),
+    emissiveIntensity: 0.95,
+    roughness: 0.85,
+    metalness: 0.08,
+  });
+  const ashLumpMat = new THREE.MeshStandardMaterial({
+    color: 0x1d1a18,
+    roughness: 0.98,
+    metalness: 0.0,
+  });
   for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2 + obs.id * 0.7;
-    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.11 + (i % 2) * 0.05, 0), rockMat);
-    rock.position.set(Math.cos(a) * r * 0.95, 0.08, Math.sin(a) * r * 0.95);
-    rock.scale.set(1.2, 0.6, 1.0);
-    rock.castShadow = true;
-    rock.receiveShadow = true;
-    bodyGroup.add(rock);
+    const eAng = (i / 5) * Math.PI * 2 + obs.id * 0.85;
+    const eDist = r * (0.06 + (i % 3) * 0.065);
+    const coalSize = 0.055 + (i % 2) * 0.028;
+    const coal = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(coalSize, 0),
+      i === 4 ? ashLumpMat : emberMat
+    );
+    coal.position.set(Math.cos(eAng) * eDist, 0.036, Math.sin(eAng) * eDist);
+    coal.scale.set(1.25, 0.55, 1.05);
+    coal.rotation.set(i * 0.6, eAng, i * 0.4);
+    coal.castShadow = false;
+    coal.receiveShadow = true;
+    bodyGroup.add(coal);
   }
 
   const update = (_state: RenderObstacleState): void => {
