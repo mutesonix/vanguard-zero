@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PRELOADED_IMAGES } from '../../utils/preloader';
 import {
   createDroneMesh,
   createEnemyRig,
@@ -212,11 +213,13 @@ export class ThreeCombatRenderer {
   // Mobile performance profile
   private readonly isMobile: boolean;
   private readonly activeDustCount: number;
+  private readonly maxDynamicLights: number;
 
   // Viewport sizing
   private cssWidth = DEFAULT_ARENA_W;
   private cssHeight = DEFAULT_ARENA_H;
   private dpr = 1;
+  private overlayDpr = 1;
   private lastArenaW = DEFAULT_ARENA_W;
   private lastArenaH = DEFAULT_ARENA_H;
 
@@ -249,7 +252,7 @@ export class ThreeCombatRenderer {
   private scorchDecalTex: THREE.CanvasTexture;
 
   // Environment reflections & Lights
-  private envRT: THREE.WebGLRenderTarget;
+  private envRT: THREE.WebGLRenderTarget | null = null;
   private hemiLight: THREE.HemisphereLight;
   private dirLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
@@ -295,7 +298,7 @@ export class ThreeCombatRenderer {
   private wreckEmberVelocities!: Float32Array;
   private wreckSmokeSlots: WreckSmokeSlot[] = [];
   private brazierLights: Array<{
-    light: THREE.PointLight;
+    light: THREE.PointLight | null;
     baseX: number;
     baseZ: number;
     phase: number;
@@ -381,17 +384,18 @@ export class ThreeCombatRenderer {
       (typeof navigator !== 'undefined' &&
         /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) ||
       (typeof window !== 'undefined' && window.innerWidth <= 520);
-    this.activeDustCount = this.isMobile ? 110 : DUST_COUNT;
+    this.activeDustCount = this.isMobile ? 64 : DUST_COUNT;
+    this.maxDynamicLights = this.isMobile ? 1 : MAX_DYNAMIC_LIGHTS;
 
-    // 1. WebGL2 PBR Renderer (optimized for mobile 60fps)
+    // 1. WebGL2 PBR Renderer (optimized for cool, rock-steady 60fps on mobile)
     this.renderer = new THREE.WebGLRenderer({
       canvas: webglCanvas,
       antialias: !this.isMobile,
-      powerPreference: 'high-performance',
+      powerPreference: this.isMobile ? 'default' : 'high-performance',
       alpha: false,
     });
     this.renderer.setPixelRatio(
-      Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 2)
+      this.isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2)
     );
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
@@ -448,9 +452,11 @@ export class ThreeCombatRenderer {
     this.smokeTrailGeom.translate(0, 0, 0.5);
 
     // 6. Tactical PBR Environment Reflections + Deep Moonlit Night Ambient & High-Impact Local Lights
-    this.envRT = this.createCombatEnvMap();
-    this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.38;
+    if (!this.isMobile) {
+      this.envRT = this.createCombatEnvMap();
+      this.scene.environment = this.envRT.texture;
+      this.scene.environmentIntensity = 0.38;
+    }
 
     this.hemiLight = new THREE.HemisphereLight(0x3a5278, 0x141216, 0.34);
     this.scene.add(this.hemiLight);
@@ -459,7 +465,7 @@ export class ThreeCombatRenderer {
     this.dirLight = new THREE.DirectionalLight(0x7ca2d6, 0.58);
     this.dirLight.position.set(this.isMobile ? -22 : -28, this.isMobile ? 24 : 30, -24);
     this.dirLight.castShadow = true;
-    const dirShadowSize = this.isMobile ? 1024 : 2048;
+    const dirShadowSize = this.isMobile ? 512 : 2048;
     this.dirLight.shadow.mapSize.set(dirShadowSize, dirShadowSize);
     this.dirLight.shadow.camera.left = -30;
     this.dirLight.shadow.camera.right = 30;
@@ -481,11 +487,14 @@ export class ThreeCombatRenderer {
     this.scene.add(this.flashlightTarget);
 
     this.flashlight = new THREE.SpotLight(0xfff4df, 78, 42, 0.46, 0.48, 1.35);
-    this.flashlight.castShadow = true;
-    this.flashlight.shadow.mapSize.set(512, 512);
-    this.flashlight.shadow.camera.near = 1.0;
-    this.flashlight.shadow.camera.far = 44;
-    this.flashlight.shadow.bias = -0.0006;
+    // Single shadow pass on mobile (directional key only) while keeping full spotlight + volumetric cone
+    this.flashlight.castShadow = !this.isMobile;
+    if (!this.isMobile) {
+      this.flashlight.shadow.mapSize.set(512, 512);
+      this.flashlight.shadow.camera.near = 1.0;
+      this.flashlight.shadow.camera.far = 44;
+      this.flashlight.shadow.bias = -0.0006;
+    }
     this.flashlight.target = this.flashlightTarget;
     this.scene.add(this.flashlight);
 
@@ -521,8 +530,8 @@ export class ThreeCombatRenderer {
     this.muzzleFlashMesh.renderOrder = 5;
     this.scene.add(this.muzzleFlashMesh);
 
-    // Pooled dynamic event PointLights
-    for (let i = 0; i < MAX_DYNAMIC_LIGHTS; i++) {
+    // Pooled dynamic event PointLights (capped to 1 on mobile to reduce per-fragment lighting cost)
+    for (let i = 0; i < this.maxDynamicLights; i++) {
       const pl = new THREE.PointLight(0xffaa44, 0, 14, 1.6);
       this.scene.add(pl);
       this.dynamicLights.push(pl);
@@ -719,6 +728,13 @@ export class ThreeCombatRenderer {
     // Initial sizing
     const rect = webglCanvas.getBoundingClientRect();
     this.resize(rect.width || DEFAULT_ARENA_W, rect.height || DEFAULT_ARENA_H);
+
+    // Pre-compile WebGL2 shaders up front to eliminate first-frame / first-shot shader stutter
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } catch {
+      // Non-fatal on restricted WebGL contexts
+    }
   }
 
   private createCombatEnvMap(): THREE.WebGLRenderTarget {
@@ -1139,10 +1155,31 @@ export class ThreeCombatRenderer {
       return;
     }
 
+    const url = SECTOR_MAP_URLS[sectorIndex];
+    const maxAniso = Math.min(
+      this.isMobile ? 2 : 4,
+      this.renderer.capabilities.getMaxAnisotropy()
+    );
+
+    // Zero first-frame texture stutter: synchronously build texture if already decoded in preloader
+    const preloadedImg = PRELOADED_IMAGES.get(url);
+    if (preloadedImg && preloadedImg.naturalWidth > 0) {
+      const tex = new THREE.Texture(preloadedImg);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = maxAniso;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.needsUpdate = true;
+      this.sectorTextures[sectorIndex] = tex;
+      this.bakedFloorMat.map = tex;
+      this.bakedFloorMat.needsUpdate = true;
+      this.bakedFloorMesh.visible = true;
+      return;
+    }
+
     if (this.sectorLoading[sectorIndex]) return;
     this.sectorLoading[sectorIndex] = true;
 
-    const url = SECTOR_MAP_URLS[sectorIndex];
     this.sectorTextureLoader.load(
       url,
       (tex) => {
@@ -1152,7 +1189,7 @@ export class ThreeCombatRenderer {
           return;
         }
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+        tex.anisotropy = maxAniso;
         tex.wrapS = THREE.ClampToEdgeWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
         tex.needsUpdate = true;
@@ -1577,10 +1614,13 @@ export class ThreeCombatRenderer {
       bEmberPoints.frustumCulled = false;
       this.scene.add(bEmberPoints);
 
-      // Strong local warm firelight pool (intensity 36..48, distance 28, decay 1.55)
-      const bLight = new THREE.PointLight(0xff731c, 42, 28, 1.55);
-      bLight.position.set(bx, 2.25, bz);
-      this.scene.add(bLight);
+      // Strong local warm firelight pool (skip 2nd brazier PointLight on mobile to save GPU thermal budget)
+      let bLight: THREE.PointLight | null = null;
+      if (!this.isMobile || b === 0) {
+        bLight = new THREE.PointLight(0xff731c, 42, 28, 1.55);
+        bLight.position.set(bx, 2.25, bz);
+        this.scene.add(bLight);
+      }
 
       this.brazierLights.push({
         light: bLight,
@@ -1852,25 +1892,27 @@ export class ThreeCombatRenderer {
     if (this.destroyed) return;
     const cssW = Math.max(1, Math.round(width));
     const cssH = Math.max(1, Math.round(height));
-    const dpr = Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 2);
+    const dpr = this.isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    const overlayDpr = Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2);
 
     this.cssWidth = cssW;
     this.cssHeight = cssH;
     this.dpr = dpr;
+    this.overlayDpr = overlayDpr;
 
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(cssW, cssH, false);
 
-    const targetW = Math.round(cssW * dpr);
-    const targetH = Math.round(cssH * dpr);
-    if (this.overlayCanvas.width !== targetW || this.overlayCanvas.height !== targetH) {
-      this.overlayCanvas.width = targetW;
-      this.overlayCanvas.height = targetH;
+    const overlayTargetW = Math.round(cssW * overlayDpr);
+    const overlayTargetH = Math.round(cssH * overlayDpr);
+    if (this.overlayCanvas.width !== overlayTargetW || this.overlayCanvas.height !== overlayTargetH) {
+      this.overlayCanvas.width = overlayTargetW;
+      this.overlayCanvas.height = overlayTargetH;
     }
 
     if (this.postEnabled && this.postRT) {
-      const rtW = Math.max(2, targetW);
-      const rtH = Math.max(2, targetH);
+      const rtW = Math.max(2, Math.round(cssW * dpr));
+      const rtH = Math.max(2, Math.round(cssH * dpr));
       this.postRT.setSize(rtW, rtH);
       const u = this.postMaterial.uniforms;
       if (u.uResolution) (u.uResolution.value as THREE.Vector2).set(rtW, rtH);
@@ -2172,9 +2214,9 @@ export class ThreeCombatRenderer {
 
   private syncDynamicLights(state: CombatRenderState): void {
     const src = state.dynamicLights;
-    const count = Math.min(src.length, MAX_DYNAMIC_LIGHTS);
+    const count = Math.min(src.length, this.maxDynamicLights);
 
-    for (let i = 0; i < MAX_DYNAMIC_LIGHTS; i++) {
+    for (let i = 0; i < this.maxDynamicLights; i++) {
       const pl = this.dynamicLights[i];
       if (i < count) {
         const d = src[i];
@@ -2898,16 +2940,18 @@ export class ThreeCombatRenderer {
     // 2b. Mid-Field Tactical Fire Braziers: Flickering PointLights (36..48) & Rising Embers
     for (let b = 0; b < this.brazierLights.length; b++) {
       const br = this.brazierLights[b];
-      const bFlicker =
-        42.0 +
-        Math.sin(runTime * 12.6 + br.phase) * 3.4 +
-        Math.cos(runTime * 21.3 + br.phase * 1.7) * 2.2;
-      br.light.intensity = clamp(bFlicker, 36, 48);
-      br.light.position.set(
-        br.baseX + Math.sin(runTime * 15.1 + br.phase) * 0.08,
-        2.25 + Math.cos(runTime * 18.4 + br.phase) * 0.06,
-        br.baseZ + Math.cos(runTime * 13.7 + br.phase) * 0.08
-      );
+      if (br.light) {
+        const bFlicker =
+          42.0 +
+          Math.sin(runTime * 12.6 + br.phase) * 3.4 +
+          Math.cos(runTime * 21.3 + br.phase * 1.7) * 2.2;
+        br.light.intensity = clamp(bFlicker, 36, 48);
+        br.light.position.set(
+          br.baseX + Math.sin(runTime * 15.1 + br.phase) * 0.08,
+          2.25 + Math.cos(runTime * 18.4 + br.phase) * 0.06,
+          br.baseZ + Math.cos(runTime * 13.7 + br.phase) * 0.08
+        );
+      }
 
       const bp = br.emberPositions;
       const bv = br.emberVelocities;
@@ -2959,14 +3003,14 @@ export class ThreeCombatRenderer {
     const h = this.cssHeight;
 
     // Ensure canvas transform is exact even if CombatEngine.resize touched overlayCanvas
-    const targetW = Math.round(w * this.dpr);
-    const targetH = Math.round(h * this.dpr);
+    const targetW = Math.round(w * this.overlayDpr);
+    const targetH = Math.round(h * this.overlayDpr);
     if (this.overlayCanvas.width !== targetW || this.overlayCanvas.height !== targetH) {
       this.overlayCanvas.width = targetW;
       this.overlayCanvas.height = targetH;
     }
 
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.setTransform(this.overlayDpr, 0, 0, this.overlayDpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
     // 1. Subtle Combat Damage Vignette
@@ -3414,7 +3458,8 @@ export class ThreeCombatRenderer {
     this.softParticleTex.dispose();
     this.ichorDecalTex.dispose();
     this.scorchDecalTex.dispose();
-    this.envRT.dispose();
+    this.envRT?.dispose();
+    this.envRT = null;
 
     for (let i = 0; i < this.sectorTextures.length; i++) {
       this.sectorTextures[i]?.dispose();

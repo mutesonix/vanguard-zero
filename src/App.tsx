@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BaseCamp } from './components/BaseCamp';
 import { CombatCanvas } from './components/CombatCanvas';
+import { LoadingScreen } from './components/LoadingScreen';
 import { PerkModal } from './components/PerkModal';
 import { TacticalTerminalAuth } from './components/TacticalTerminalAuth';
 import { RunOverModal, WaveClearModal } from './components/WaveSummaryModal';
+import { preloadAllGameAssets } from './utils/preloader';
 import { soundEngine } from './engine/sound';
 import {
   apiGetLeaderboard,
@@ -39,6 +41,9 @@ import {
 type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
 
 export default function App() {
+  const [bootReady, setBootReady] = useState(false);
+  const [bootPercent, setBootPercent] = useState(0);
+  const [bootStage, setBootStage] = useState('INITIALIZING');
   const [screen, setScreen] = useState<AppScreen>('auth');
   const [saveData, setSaveData] = useState<PlayerSaveData>(() => loadLocalSave());
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -81,6 +86,24 @@ export default function App() {
   useEffect(() => {
     soundEngine.setEnabled(saveData.soundEnabled);
   }, [saveData.soundEnabled]);
+
+  // Preload & decode all maps, lobby art, gear PNGs, and fonts before entering game
+  useEffect(() => {
+    let cancelled = false;
+    void preloadAllGameAssets((pct, stage) => {
+      if (cancelled) return;
+      setBootPercent(pct);
+      setBootStage(stage);
+    }).then(() => {
+      if (cancelled) return;
+      window.setTimeout(() => {
+        if (!cancelled) setBootReady(true);
+      }, 140);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const refreshLeaderboard = useCallback(async () => {
     const res = await apiGetLeaderboard();
@@ -460,7 +483,9 @@ export default function App() {
     <div className="w-full h-[100dvh] bg-[#07090a] flex items-center justify-center overflow-hidden select-none">
       {/* Full-bleed edge-to-edge on mobile/iPhone; centered 9:16 bezel on desktop/tablet */}
       <div className="relative w-full md:max-w-[480px] h-full md:h-[min(100dvh,880px)] md:border-x md:border-y md:border-[#2a3134] bg-[#111415] md:shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col">
-        {screen === 'auth' && (
+        {!bootReady && <LoadingScreen percent={bootPercent} stage={bootStage} />}
+
+        {bootReady && screen === 'auth' && (
           <TacticalTerminalAuth
             mode="fullscreen"
             loading={authLoading}
@@ -471,7 +496,7 @@ export default function App() {
           />
         )}
 
-        {screen === 'base' && (
+        {bootReady && screen === 'base' && (
           <BaseCamp
             saveData={saveData}
             user={user}

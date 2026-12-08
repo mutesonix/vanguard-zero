@@ -468,6 +468,8 @@ export class CombatEngine {
 
   private rafId: number | null = null;
   private lastTimestamp = 0;
+  private lastRenderTimestamp = 0;
+  private readonly isMobile: boolean;
   private destroyed = false;
 
   // Viewport transform (CSS pixels -> logical 390x690)
@@ -613,6 +615,10 @@ export class CombatEngine {
     this.canvas = canvas;
     this.callbacks = callbacks;
     this.externalRenderer = Boolean(options?.externalRenderer || callbacks.onRenderFrame);
+    this.isMobile =
+      (typeof navigator !== 'undefined' &&
+        /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) ||
+      (typeof window !== 'undefined' && window.innerWidth <= 520);
 
     if (!this.externalRenderer) {
       if (!(canvas instanceof HTMLCanvasElement)) {
@@ -765,6 +771,7 @@ export class CombatEngine {
 
     if (this.rafId === null) {
       this.lastTimestamp = performance.now();
+      this.lastRenderTimestamp = 0;
       this.rafId = requestAnimationFrame(this.loop);
     }
   }
@@ -1468,6 +1475,23 @@ export class CombatEngine {
 
   private loop = (timestamp: number): void => {
     if (this.destroyed) return;
+
+    // Pause simulation & rendering while tab is hidden (0% background CPU/GPU)
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.lastTimestamp = timestamp;
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
+
+    // Cap mobile frame rate to 60 FPS (prevents 120Hz ProMotion overheating on iPhone 16 Pro)
+    if (this.isMobile && this.lastRenderTimestamp > 0) {
+      const elapsedMs = timestamp - this.lastRenderTimestamp;
+      if (elapsedMs < 15.5) {
+        this.rafId = requestAnimationFrame(this.loop);
+        return;
+      }
+    }
+    this.lastRenderTimestamp = timestamp;
 
     const rawDt = (timestamp - this.lastTimestamp) / 1000;
     this.lastTimestamp = timestamp;

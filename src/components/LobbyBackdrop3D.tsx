@@ -63,15 +63,20 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const isMobile =
+      (typeof navigator !== 'undefined' &&
+        /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) ||
+      (typeof window !== 'undefined' && window.innerWidth <= 520);
+
     let width = Math.max(1, container.clientWidth);
     let height = Math.max(1, container.clientHeight);
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2);
 
     const resizeCanvas = () => {
       if (!container || !canvas) return;
       width = Math.max(1, container.clientWidth);
       height = Math.max(1, container.clientHeight);
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2);
       const targetW = Math.round(width * dpr);
       const targetH = Math.round(height * dpr);
       if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -108,11 +113,12 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerleave', handlePointerLeave, { passive: true });
 
-    // Initialize 2-layer drifting snow & windblown ash particles
-    const snowCount = 115;
+    // Initialize 2-layer drifting snow & windblown ash particles (reduced on mobile for cool 30fps)
+    const snowCount = isMobile ? 36 : 115;
+    const farCount = Math.round(snowCount * 0.64);
     const snow: SnowParticle[] = [];
     for (let i = 0; i < snowCount; i++) {
-      const layer: 0 | 1 = i < 74 ? 0 : 1;
+      const layer: 0 | 1 = i < farCount ? 0 : 1;
       const isAsh = i % 7 === 0;
       snow.push({
         x: Math.random() * width,
@@ -130,7 +136,7 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
     }
 
     // Initialize rising warm orange embers from lower-left flank (burning tank glow)
-    const emberCount = 26;
+    const emberCount = isMobile ? 14 : 26;
     const embers: EmberParticle[] = [];
     const spawnEmber = (prewarm: boolean): EmberParticle => {
       const maxLife = 2.6 + Math.random() * 3.2;
@@ -153,10 +159,25 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
 
     let rafId = 0;
     let lastTs = performance.now();
+    let lastDrawTs = 0;
     let elapsed = 0;
 
     const frame = (ts: number) => {
-      const dt = clamp((ts - lastTs) / 1000, 0.001, 0.05);
+      // Pause completely while tab is backgrounded
+      if (typeof document !== 'undefined' && document.hidden) {
+        lastTs = ts;
+        rafId = window.requestAnimationFrame(frame);
+        return;
+      }
+
+      // Throttle mobile lobby snow canvas to 30 FPS (prevents 120Hz ProMotion overheating)
+      if (isMobile && lastDrawTs > 0 && ts - lastDrawTs < 32) {
+        rafId = window.requestAnimationFrame(frame);
+        return;
+      }
+      lastDrawTs = ts;
+
+      const dt = clamp((ts - lastTs) / 1000, 0.001, 0.066);
       lastTs = ts;
       elapsed += dt;
 
