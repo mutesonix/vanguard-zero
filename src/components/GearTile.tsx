@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { GEAR_META, TIER_STYLES, getGearLevel } from '../data/gameData';
 import type { GearItem, GearKind } from '../types/game';
+
+const failedGearPngs = new Set<GearKind>();
 
 export interface GearTileProps {
   item: GearItem;
@@ -436,6 +438,8 @@ export const GearTile: React.FC<GearTileProps> = ({
   const style = TIER_STYLES[item.tier];
   const level = getGearLevel(item);
   const showLevelTag = (!compact || level > 1) && !mergeHighlight;
+  const [imgFailed, setImgFailed] = useState<boolean>(() => failedGearPngs.has(item.kind));
+  const useDicutImg = !imgFailed && !failedGearPngs.has(item.kind);
 
   return (
     <div
@@ -488,9 +492,25 @@ export const GearTile: React.FC<GearTileProps> = ({
         </span>
       </div>
 
-      {/* Center Minimalist Off-White Silhouette */}
-      <div className="relative z-10 flex-1 flex items-center justify-center my-0.5">
-        <GearSilhouette kind={item.kind} color="#eef2ec" compact={compact} />
+      {/* Center Dicut Tactical Render (falls back cleanly to SVG silhouette) */}
+      <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center my-0.5 px-0.5">
+        {useDicutImg ? (
+          <img
+            src={`/assets/gear/${item.kind}.png`}
+            alt={meta.name}
+            draggable={false}
+            onError={() => {
+              failedGearPngs.add(item.kind);
+              setImgFailed(true);
+            }}
+            className={[
+              'object-contain select-none pointer-events-none drop-shadow-[0_4px_8px_rgba(0,0,0,0.82)]',
+              compact ? 'max-h-[30px] max-w-[92%]' : 'max-h-[42px] max-w-[94%]',
+            ].join(' ')}
+          />
+        ) : (
+          <GearSilhouette kind={item.kind} color="#eef2ec" compact={compact} />
+        )}
       </div>
 
       {/* Subtle Bottom-Right LV.X Micro-Tag */}
