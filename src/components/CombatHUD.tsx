@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Camera,
   Crosshair,
   LogOut,
   Radio,
@@ -9,14 +10,22 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { FIELD_PERKS, TIER_STYLES } from '../data/gameData';
-import type { ActiveRunPerkState, CombatHudSnapshot, PerkId } from '../types/game';
+import type {
+  ActiveRunPerkState,
+  CameraMode,
+  CombatHudSnapshot,
+  PerkId,
+} from '../types/game';
 import { getPerkAccent, PerkIcon } from './PerkIcon';
 
 export interface CombatHUDProps {
   snapshot: CombatHudSnapshot;
   activePerks: ActiveRunPerkState;
   soundEnabled: boolean;
+  cameraMode?: CameraMode;
+  selectedSector?: number;
   onToggleSound: () => void;
+  onToggleCameraMode?: () => void;
   onRetreatToBase: () => void;
 }
 
@@ -26,7 +35,10 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
   snapshot,
   activePerks,
   soundEnabled,
+  cameraMode = 'tactical',
+  selectedSector = 0,
   onToggleSound,
+  onToggleCameraMode,
   onRetreatToBase,
 }) => {
   const hpPct = Math.max(0, Math.min(100, (snapshot.hp / Math.max(1, snapshot.maxHp)) * 100));
@@ -41,6 +53,8 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
 
   const tierStyle = TIER_STYLES[snapshot.weaponTier];
   const waveFormatted = String(snapshot.wave).padStart(2, '0');
+  const sectorNum = selectedSector + Math.floor((Math.max(1, snapshot.wave) - 1) / 10) + 1;
+  const sectorCode = `SEC-${String(sectorNum).padStart(2, '0')}`;
 
   const hpBarColor =
     hpPct <= 30
@@ -85,7 +99,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
                 WAVE {waveFormatted}
               </span>
               <span className="cod-tag-yellow px-1.5 py-[1px] text-[9px] rounded-[1px] leading-none uppercase">
-                SEC-04
+                {sectorCode}
               </span>
             </div>
 
@@ -109,6 +123,27 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
 
           {/* Right: Sleek Frosted Pill Controls */}
           <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+            {onToggleCameraMode && (
+              <button
+                type="button"
+                onClick={onToggleCameraMode}
+                aria-label={
+                  cameraMode === 'archero'
+                    ? 'Switch to Tactical 3D Camera'
+                    : 'Switch to Archero Top Camera'
+                }
+                title={
+                  cameraMode === 'archero'
+                    ? 'Archero Top Camera (tap for Tactical 3D)'
+                    : 'Tactical 3D Camera (tap for Archero Top)'
+                }
+                className="cod-pill vz-press font-mono-tac flex h-8 items-center gap-1 rounded-full px-2 text-[10px] font-extrabold tracking-wider text-white/90 uppercase hover:bg-white/12 hover:text-white active:bg-white/20 cursor-pointer"
+              >
+                <Camera className="h-3 w-3 text-[#c9df42] shrink-0" />
+                <span>{cameraMode === 'archero' ? 'TOP' : '3D'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onToggleSound}

@@ -21,7 +21,19 @@ DEFAULT_SRC_DIRS = [
 OUT_DIR = os.path.join(REPO_ROOT, "public", "assets", "gear")
 os.makedirs(OUT_DIR, exist_ok=True)
 
-ITEMS = ["pistol", "rifle", "shotgun", "railgun", "exo_plate", "drone", "medkit"]
+ITEMS = [
+    "pistol",
+    "rifle",
+    "shotgun",
+    "railgun",
+    "smg",
+    "sniper",
+    "vibro_blade",
+    "breach_axe",
+    "exo_plate",
+    "drone",
+    "medkit",
+]
 
 
 def dicut_chroma_green(src_path: str, dst_path: str, max_size: int = 512) -> None:

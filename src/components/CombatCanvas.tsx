@@ -5,6 +5,7 @@ import { soundEngine } from '../engine/sound';
 import { ThreeCombatRenderer } from '../engine/three/ThreeCombatRenderer';
 import type {
   ActiveRunPerkState,
+  CameraMode,
   CombatHudSnapshot,
   FieldPerkDefinition,
   PerkId,
@@ -32,6 +33,8 @@ export interface CombatCanvasProps {
   onRunOver: (summary: RunOverSummary) => void;
   onRetreatToBase: () => void;
   onToggleSound: () => void;
+  cameraMode: CameraMode;
+  onToggleCameraMode: () => void;
 }
 
 const JOYSTICK_MAX_RADIUS = 44;
@@ -81,6 +84,8 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
   onRunOver,
   onRetreatToBase,
   onToggleSound,
+  cameraMode,
+  onToggleCameraMode,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -236,6 +241,14 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
   useEffect(() => {
     engineRef.current?.setSoundEnabled(saveData.soundEnabled);
   }, [saveData.soundEnabled]);
+
+  // Sync live camera mode & graphics quality changes mid-run without restarting wave
+  useEffect(() => {
+    const engine = engineRef.current as
+      | (CombatEngine & { updateSaveData?: (save: PlayerSaveData) => void })
+      | null;
+    engine?.updateSaveData?.(saveDataRef.current);
+  }, [saveData.cameraMode, saveData.graphicsQuality]);
 
   // Apply selected field perk from parent modal
   useEffect(() => {
@@ -406,7 +419,10 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
         snapshot={hudSnapshot}
         activePerks={activePerks}
         soundEnabled={saveData.soundEnabled}
+        cameraMode={cameraMode}
+        selectedSector={saveData.selectedSector}
         onToggleSound={onToggleSound}
+        onToggleCameraMode={onToggleCameraMode}
         onRetreatToBase={onRetreatToBase}
       />
     </div>

@@ -1,4 +1,4 @@
-import type { GearTier } from '../../types/game';
+import type { CameraMode, GearTier, GraphicsQuality } from '../../types/game';
 
 export type RenderWeaponKind =
   | 'pistol'
@@ -9,8 +9,17 @@ export type RenderWeaponKind =
   | 'sniper'
   | 'vibro_blade'
   | 'breach_axe';
-export type RenderObstacleKind = 'sandbag' | 'barrier' | 'crater';
-export type RenderEnemyKind = 'swarmer' | 'spitter' | 'charger' | 'boss' | 'stalker' | 'flanker';
+export type RenderObstacleKind = 'sandbag' | 'barrier' | 'crater' | 'hedgehog';
+export type RenderEnemyKind =
+  | 'swarmer'
+  | 'spitter'
+  | 'charger'
+  | 'boss'
+  | 'stalker'
+  | 'flanker'
+  | 'bomber'
+  | 'shielder'
+  | 'wraith';
 
 export interface RenderPlayerState {
   x: number;
@@ -65,6 +74,7 @@ export interface RenderEnemyState {
   chargeDirY: number;
   slowed: boolean;
   burning: boolean;
+  bossVariant?: 0 | 1 | 2;
 }
 
 export interface RenderTracerStreak {
@@ -227,5 +237,7 @@ export interface CombatRenderState {
   dynamicLights: RenderDynamicLight[];
   empPulses?: RenderEmpPulse[];
   meleeSlashes?: RenderMeleeSlash[];
+  cameraMode?: CameraMode;
+  graphicsQuality?: GraphicsQuality;
   joystick: RenderJoystickState;
 }

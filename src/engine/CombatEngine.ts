@@ -57,7 +57,7 @@ export interface CombatEngineCallbacks {
   onRenderFrame?: (state: CombatRenderState, dt: number) => void;
 }
 
-type ObstacleKind = 'sandbag' | 'barrier' | 'crater';
+type ObstacleKind = 'sandbag' | 'barrier' | 'crater' | 'hedgehog';
 
 interface Obstacle {
   id: number;
@@ -73,7 +73,16 @@ interface Obstacle {
   hitFlash: number;
 }
 
-type EnemyKind = 'swarmer' | 'spitter' | 'charger' | 'boss' | 'stalker' | 'flanker';
+type EnemyKind =
+  | 'swarmer'
+  | 'spitter'
+  | 'charger'
+  | 'boss'
+  | 'stalker'
+  | 'flanker'
+  | 'bomber'
+  | 'shielder'
+  | 'wraith';
 
 interface Enemy {
   id: number;
@@ -86,6 +95,7 @@ interface Enemy {
   angle: number;
   hp: number;
   maxHp: number;
+  armor: number;
   speed: number;
   damage: number;
   xpValue: number;
@@ -93,6 +103,7 @@ interface Enemy {
   legPhase: number;
   hitFlash: number;
   attackCooldown: number;
+  blinkCooldown: number;
   state: 'advance' | 'windup' | 'lunge' | 'spit_windup' | 'charge_telegraph' | 'charging' | 'stunned' | 'boss_barrage' | 'boss_spawn';
   stateTimer: number;
   chargeDirX: number;
@@ -102,8 +113,10 @@ interface Enemy {
   burnTimer: number;
   burnTickTimer: number;
   burnDps: number;
+  bossVariant?: 0 | 1 | 2;
   bossPatternIdx: number;
   bossShotsLeft: number;
+  bossChargesLeft: number;
 }
 
 interface Projectile {
@@ -617,6 +630,9 @@ export class CombatEngine {
   private chatterExpiry = 0;
   private announcedSpitter = false;
   private announcedCharger = false;
+  private announcedBomber = false;
+  private announcedShielder = false;
+  private announcedWraith = false;
   private lastLowHpChatterAt = -99;
   private lastReloadChatterAt = -99;
 
@@ -696,6 +712,11 @@ export class CombatEngine {
 
   public setSoundEnabled(enabled: boolean): void {
     soundEngine.setEnabled(enabled);
+  }
+
+  public updateSaveData(nextSave: PlayerSaveData): void {
+    this.saveData = nextSave;
+    soundEngine.setEnabled(nextSave.soundEnabled);
   }
 
   public setPaused(paused: boolean): void {
@@ -785,6 +806,9 @@ export class CombatEngine {
     this.waveClearDelayTimer = 0;
     this.announcedSpitter = false;
     this.announcedCharger = false;
+    this.announcedBomber = false;
+    this.announcedShielder = false;
+    this.announcedWraith = false;
     this.lastLowHpChatterAt = -99;
     this.lastReloadChatterAt = -99;
 
@@ -905,6 +929,18 @@ export class CombatEngine {
     }
   }
 
+  private getBossVariant(waveNum: number): 0 | 1 | 2 {
+    const sector = this.saveData?.selectedSector ?? 0;
+    const raw = Math.floor(waveNum / 5) - 1 + sector;
+    return (((raw % 3) + 3) % 3) as 0 | 1 | 2;
+  }
+
+  private getBossName(variant: 0 | 1 | 2): string {
+    if (variant === 1) return 'APEX JUGGERNAUT';
+    if (variant === 2) return 'PHASE OVERLORD';
+    return 'HIVE MATRIARCH';
+  }
+
   private setupWave(waveNum: number): void {
     this.killsInWave = 0;
     this.creditsInWave = 0;
@@ -946,17 +982,20 @@ export class CombatEngine {
     this.orbitalMuzzleFlashes = [0, 0, 0];
 
     this.generateTerrainTexture(waveNum);
-    this.generateObstacles(waveNum);
+    this.generateWaveObstacles(waveNum, this.saveData?.selectedSector ?? 0);
     this.buildWaveSpawnQueue(waveNum);
 
     const isBossWave = waveNum % 5 === 0;
     if (isBossWave) {
-      this.triggerChatter(
-        'OVERLORD',
-        'PRIORITY ALERT: Brood Mother detected in sector!',
-        'critical',
-        5.0
-      );
+      const bossVariant = this.getBossVariant(waveNum);
+      const bossName = this.getBossName(bossVariant);
+      const alertLine =
+        bossVariant === 1
+          ? `PRIORITY ALERT: ${bossName} inbound — evade chained charges!`
+          : bossVariant === 2
+            ? `PRIORITY ALERT: ${bossName} warping in — track phase blinks!`
+            : `PRIORITY ALERT: ${bossName} detected in sector!`;
+      this.triggerChatter('OVERLORD', alertLine, 'critical', 5.0);
     } else if (waveNum === 1) {
       this.triggerChatter(
         'VANGUARD-1',
@@ -1112,54 +1151,86 @@ export class CombatEngine {
     tctx.restore();
   }
 
-  private generateObstacles(waveNum: number): void {
+  private generateWaveObstacles(waveNum: number, selectedSector = 0): void {
     this.obstacles = [];
     const isBoss = waveNum % 5 === 0;
-    const count = isBoss ? 4 : 5 + (waveNum % 2);
+
+    // Deterministic seeded PRNG per wave + sector for fresh replayable procedural offsets
+    let seed = (waveNum * 7919 + selectedSector * 104729 + 31337) >>> 0;
+    const rand = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const jitter = (amt: number): number => (rand() - 0.5) * 2 * amt;
 
     const playerSafeX = ARENA_W * 0.5;
     const playerSafeY = ARENA_H - 135;
+    const playerSafeYLimit = ARENA_H * 0.72; // 496.8
 
-    const specs: ObstacleKind[] = isBoss
-      ? ['barrier', 'sandbag', 'sandbag', 'crater']
-      : ['sandbag', 'barrier', 'sandbag', 'crater', 'barrier', 'crater'];
+    const tryPlace = (
+      kind: ObstacleKind,
+      rawX: number,
+      rawY: number,
+      w: number,
+      h: number,
+      jitterX = 8,
+      jitterY = 8
+    ): void => {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const jScale = attempt === 0 ? 1 : 0.6;
+        const x = clamp(
+          rawX + jitter(jitterX * jScale),
+          26 + w * 0.5,
+          ARENA_W - 26 - w * 0.5
+        );
+        const y = clamp(
+          rawY + jitter(jitterY * jScale),
+          94 + h * 0.5,
+          ARENA_H - 185 - h * 0.5
+        );
+        const radius =
+          kind === 'crater'
+            ? Math.max(26, Math.min(36, w * 0.5))
+            : Math.max(w, h) * 0.52;
 
-    for (let i = 0; i < count; i++) {
-      const kind = specs[i % specs.length];
-      let placed = false;
+        // Safety invariant 1: Keep top enemy spawn edge (y < 90) clear
+        if (y - h * 0.5 < 92) continue;
 
-      for (let attempt = 0; attempt < 36 && !placed; attempt++) {
-        const vertical = kind !== 'crater' && Math.random() < 0.25;
-        const w = kind === 'crater' ? 60 : vertical ? 20 : kind === 'barrier' ? 66 : 58;
-        const h = kind === 'crater' ? 60 : vertical ? 56 : kind === 'barrier' ? 22 : 20;
-        const radius = kind === 'crater' ? 28 + Math.random() * 9 : Math.max(w, h) * 0.55;
+        // Safety invariant 2: Keep player spawn zone (y > ARENA_H * 0.72 center) clear
+        if (y + h * 0.5 > playerSafeYLimit && Math.abs(x - playerSafeX) < 110) continue;
+        if (distSq(x, y, playerSafeX, playerSafeY) < (radius + 68) ** 2) continue;
 
-        const x = 52 + Math.random() * (ARENA_W - 104);
-        const y = 148 + Math.random() * (ARENA_H - 335);
+        // Boss entry lane clearance on boss waves
+        if (isBoss && y < 175 && Math.abs(x - ARENA_W * 0.5) < 82) continue;
 
-        // Keep clear of player spawn
-        if (distSq(x, y, playerSafeX, playerSafeY) < 88 * 88) continue;
-
-        // Keep clear of boss entry zone
-        if (y < 165 && Math.abs(x - ARENA_W * 0.5) < 75) continue;
-
-        // Keep spacing from existing obstacles
-        let overlap = false;
+        // Safety invariant 3: Guarantee >= 56px walkable clearance between solid cover
+        let blocked = false;
         for (const other of this.obstacles) {
-          const minDist = radius + other.radius + 34;
-          if (distSq(x, y, other.x, other.y) < minDist * minDist) {
-            overlap = true;
-            break;
+          if (kind !== 'crater' && other.kind !== 'crater') {
+            const gapX = Math.max(0, Math.abs(x - other.x) - (w + other.w) * 0.5);
+            const gapY = Math.max(0, Math.abs(y - other.y) - (h + other.h) * 0.5);
+            if (Math.hypot(gapX, gapY) < 56) {
+              blocked = true;
+              break;
+            }
+          } else {
+            const minD = radius + other.radius + 14;
+            if (distSq(x, y, other.x, other.y) < minD * minD) {
+              blocked = true;
+              break;
+            }
           }
         }
-        if (overlap) continue;
+        if (blocked) continue;
 
         const maxHp =
           kind === 'sandbag'
-            ? 140 + waveNum * 14
-            : kind === 'barrier'
-              ? 320 + waveNum * 28
-              : 99999;
+            ? 145 + waveNum * 14
+            : kind === 'hedgehog'
+              ? 220 + waveNum * 22
+              : kind === 'barrier'
+                ? 320 + waveNum * 28
+                : 99999;
 
         this.obstacles.push({
           id: this.nextEntityId++,
@@ -1174,8 +1245,74 @@ export class CombatEngine {
           destroyed: false,
           hitFlash: 0,
         });
-        placed = true;
+        return;
       }
+    };
+
+    // Pattern selection: Boss waves always use BOSS COLISEUM (7); normal waves cycle 0..6
+    const patternIdx = isBoss ? 7 : ((waveNum - 1 + selectedSector * 3) % 7 + 7) % 7;
+
+    if (patternIdx === 0) {
+      // 1. BUNKER CROSSFIRE: Twin staggered sandbag bunkers mid-field + side concrete barriers
+      tryPlace('sandbag', 124, 315, 62, 20, 10, 10);
+      tryPlace('sandbag', 266, 355, 62, 20, 10, 10);
+      tryPlace('barrier', 74, 195, 22, 58, 8, 10);
+      tryPlace('barrier', 316, 205, 22, 58, 8, 10);
+      tryPlace('hedgehog', 195, 220, 32, 32, 12, 10);
+      tryPlace('crater', 195, 425, 58, 58, 12, 8);
+    } else if (patternIdx === 1) {
+      // 2. TWIN PILLARS: Symmetrical heavy barrier pillars flanking a central blast crater
+      tryPlace('crater', 195, 310, 66, 66, 8, 10);
+      tryPlace('barrier', 102, 265, 24, 62, 8, 8);
+      tryPlace('barrier', 288, 265, 24, 62, 8, 8);
+      tryPlace('sandbag', 102, 415, 58, 20, 10, 8);
+      tryPlace('sandbag', 288, 415, 58, 20, 10, 8);
+      tryPlace('hedgehog', 195, 168, 32, 32, 10, 8);
+    } else if (patternIdx === 2) {
+      // 3. CHOKE CORRIDOR: Central tactical lane flanked by staggered barriers & hedgehogs
+      tryPlace('barrier', 112, 205, 64, 22, 8, 8);
+      tryPlace('barrier', 278, 205, 64, 22, 8, 8);
+      tryPlace('hedgehog', 116, 325, 34, 34, 8, 10);
+      tryPlace('hedgehog', 274, 325, 34, 34, 8, 10);
+      tryPlace('sandbag', 108, 440, 56, 20, 8, 8);
+      tryPlace('sandbag', 282, 440, 56, 20, 8, 8);
+    } else if (patternIdx === 3) {
+      // 4. CRATER FIELD: 2-3 Snow-Ash blast craters + diagonal anti-tank hedgehogs & sandbags
+      tryPlace('crater', 135, 225, 62, 62, 10, 10);
+      tryPlace('crater', 260, 330, 64, 64, 10, 10);
+      tryPlace('crater', 142, 425, 54, 54, 10, 8);
+      tryPlace('hedgehog', 272, 195, 34, 34, 10, 10);
+      tryPlace('hedgehog', 110, 325, 34, 34, 10, 10);
+      tryPlace('sandbag', 268, 438, 60, 20, 10, 8);
+    } else if (patternIdx === 4) {
+      // 5. FORTRESS DIAMOND: Central diamond sandbag/hedgehog cluster with wide outer kiting ring
+      tryPlace('hedgehog', 195, 185, 34, 34, 8, 8);
+      tryPlace('sandbag', 122, 295, 20, 56, 8, 8);
+      tryPlace('sandbag', 268, 295, 20, 56, 8, 8);
+      tryPlace('barrier', 195, 405, 64, 22, 8, 8);
+      tryPlace('crater', 195, 295, 56, 56, 6, 6);
+    } else if (patternIdx === 5) {
+      // 6. ZIG-ZAG TRENCH: Alternating left/right cover walls forcing dynamic Archero weaving
+      tryPlace('barrier', 114, 185, 68, 22, 10, 8);
+      tryPlace('sandbag', 274, 275, 66, 20, 10, 8);
+      tryPlace('hedgehog', 112, 365, 34, 34, 10, 8);
+      tryPlace('sandbag', 268, 445, 62, 20, 10, 6);
+      tryPlace('crater', 276, 180, 54, 54, 8, 8);
+    } else if (patternIdx === 6) {
+      // 7. AMBUSH POCKETS: 4 corner/flank cover alcoves + wide open central killbox
+      tryPlace('barrier', 86, 185, 58, 22, 8, 8);
+      tryPlace('barrier', 304, 185, 58, 22, 8, 8);
+      tryPlace('sandbag', 86, 420, 58, 20, 8, 8);
+      tryPlace('sandbag', 304, 420, 58, 20, 8, 8);
+      tryPlace('hedgehog', 78, 305, 32, 32, 8, 10);
+      tryPlace('hedgehog', 312, 305, 32, 32, 8, 10);
+    } else {
+      // 8. BOSS COLISEUM: Open central arena for dodging boss attacks + 4 outer tactical cover pillars/hedgehogs
+      tryPlace('barrier', 80, 220, 22, 56, 6, 8);
+      tryPlace('barrier', 310, 220, 22, 56, 6, 8);
+      tryPlace('hedgehog', 84, 395, 34, 34, 6, 8);
+      tryPlace('hedgehog', 306, 395, 34, 34, 6, 8);
+      tryPlace('crater', 195, 310, 58, 58, 8, 8);
     }
   }
 
@@ -1192,6 +1329,7 @@ export class CombatEngine {
     };
 
     if (isBoss) {
+      const bossVariant = this.getBossVariant(waveNum);
       queue.push({ kind: 'boss', delay: 0.75, lane: 'top' });
       const escortCount = 7 + Math.min(10, Math.floor(waveNum * 0.6));
       let i = 0;
@@ -1204,21 +1342,31 @@ export class CombatEngine {
           continue;
         }
         let kind: EnemyKind = 'swarmer';
-        if (waveNum >= 10 && i % 5 === 4) {
-          kind = 'charger';
-        } else if (i % 4 === 3) {
-          kind = 'stalker';
-        } else if (i % 3 === 2) {
-          kind = 'spitter';
-        } else if (i % 3 === 0 && i > 0) {
-          kind = 'flanker';
+        if (bossVariant === 1) {
+          // APEX JUGGERNAUT escorts: shielders, bombers, chargers
+          if (i % 4 === 3) kind = 'shielder';
+          else if (i % 3 === 2) kind = 'bomber';
+          else if (waveNum >= 10 && i % 5 === 4) kind = 'charger';
+          else if (i % 3 === 0 && i > 0) kind = 'flanker';
+        } else if (bossVariant === 2) {
+          // PHASE OVERLORD escorts: wraiths, stalkers, spitters
+          if (i % 4 === 3) kind = 'wraith';
+          else if (i % 3 === 2) kind = 'spitter';
+          else if (i % 4 === 0 && i > 0) kind = 'stalker';
+          else if (i % 5 === 1) kind = 'bomber';
+        } else {
+          // HIVE MATRIARCH escorts: swarmers, spitters, bombers, shielders
+          if (waveNum >= 10 && i % 5 === 4) kind = 'charger';
+          else if (i % 4 === 3) kind = 'bomber';
+          else if (i % 3 === 2) kind = 'spitter';
+          else if (i % 4 === 0 && i > 0) kind = 'shielder';
         }
         const delay = i === 0 ? 1.5 : Math.max(0.65, baseInterval * 1.85) + Math.random() * 0.3;
         queue.push({ kind, delay, lane });
         i += 1;
       }
     } else if (waveNum === 1) {
-      // Wave 1: 14 enemies (10 Swarmers + 2 Flankers + 1 Spitter + 1 Swarmer = 14)
+      // Wave 1: 14 enemies (Swarmers, Flankers, Spitter)
       const wave1Layout: EnemyKind[] = [
         'swarmer', 'swarmer',
         'flanker',
@@ -1268,21 +1416,22 @@ export class CombatEngine {
         packNum += 1;
       }
     } else if (waveNum === 2) {
-      // Wave 2: introduces Shadow Leaper (stalker) alongside flanker, spitter & swarmer packs
+      // Wave 2: introduces Bile Volatile (bomber) + Shadow Leaper (stalker)
       const wave2Layout: EnemyKind[] = [
         'swarmer', 'swarmer',
         'flanker',
-        'stalker',
+        'bomber',
         'swarmer', 'swarmer',
         'spitter',
-        'flanker',
-        'swarmer', 'swarmer',
         'stalker',
+        'swarmer', 'swarmer',
+        'bomber',
+        'flanker',
         'swarmer', 'swarmer',
         'spitter',
-        'flanker',
         'stalker',
-        'swarmer', 'swarmer', 'swarmer',
+        'bomber',
+        'swarmer', 'swarmer',
       ];
       let idx = 0;
       let packIdx = 0;
@@ -1318,29 +1467,49 @@ export class CombatEngine {
         packIdx += 1;
       }
     } else {
-      // Wave 3+: Escalating horde mixing all 5 regular alien archetypes
+      // Wave 3+: Escalating horde mixing all 8 regular alien archetypes
+      // Progressive unlocks: bomber (Wave 2+), shielder (Wave 3+), wraith (Wave 4+)
       const total = Math.min(56, 10 + waveNum * 4 + Math.floor(waveNum * waveNum * 0.28));
       let i = 0;
       let packIdx = 0;
       while (i < total) {
         let kind: EnemyKind = 'swarmer';
-        if (i > 2 && (i % 7 === 6 || (waveNum >= 5 && i % 6 === 5))) {
+        if (waveNum >= 4 && (i % 9 === 5 || (waveNum >= 6 && i % 11 === 8))) {
+          kind = 'wraith';
+        } else if (i > 1 && (i % 8 === 3 || (waveNum >= 5 && i % 10 === 7))) {
+          kind = 'shielder';
+        } else if (i > 2 && (i % 7 === 6 || (waveNum >= 5 && i % 6 === 5))) {
           kind = 'charger';
-        } else if (i % 6 === 4 || (waveNum >= 5 && i % 9 === 7)) {
+        } else if (i % 6 === 2) {
+          kind = 'bomber';
+        } else if (i % 6 === 4) {
           kind = 'stalker';
-        } else if (i % 5 === 3 || (waveNum >= 4 && i % 8 === 4)) {
+        } else if (i % 5 === 3) {
           kind = 'spitter';
-        } else if (i % 4 === 2) {
+        } else if (i % 4 === 1 && i > 1) {
           kind = 'flanker';
-        } else if (waveNum >= 7 && Math.random() < 0.22) {
+        } else if (waveNum >= 6 && Math.random() < 0.26) {
           const r = Math.random();
-          kind = r < 0.3 ? 'charger' : r < 0.55 ? 'stalker' : r < 0.8 ? 'flanker' : 'spitter';
+          kind =
+            r < 0.18
+              ? 'wraith'
+              : r < 0.36
+                ? 'shielder'
+                : r < 0.54
+                  ? 'bomber'
+                  : r < 0.72
+                    ? 'charger'
+                    : r < 0.86
+                      ? 'stalker'
+                      : 'spitter';
         }
 
         const lane =
-          kind === 'flanker'
+          kind === 'flanker' || kind === 'wraith'
             ? (packIdx % 2 === 0 ? 'left' : 'right')
-            : pickFlankLane();
+            : kind === 'shielder'
+              ? 'top'
+              : pickFlankLane();
 
         if (kind === 'swarmer' && i + 1 < total && (packIdx % 2 === 0 || Math.random() < 0.35)) {
           const packSize = Math.min(total - i, waveNum >= 4 && Math.random() < 0.45 ? 3 : 2);
@@ -1405,10 +1574,13 @@ export class CombatEngine {
 
     let radius = 11;
     let maxHp = Math.round(26 * hpScale);
+    let armor = 0;
     let speed = 56 + Math.min(26, (w - 1) * 2.4);
     let damage = Math.round(11 * dmgScale);
     let xpValue = 13;
     let creditValue = 6;
+    let bossVariant: 0 | 1 | 2 | undefined = undefined;
+    let blinkCooldown = 0;
 
     if (kind === 'flanker') {
       radius = 12;
@@ -1424,6 +1596,56 @@ export class CombatEngine {
       damage = Math.round(16 * dmgScale);
       xpValue = 22;
       creditValue = 11;
+    } else if (kind === 'bomber') {
+      radius = 12.5;
+      maxHp = Math.round(24 * hpScale);
+      speed = 74 + Math.min(24, (w - 1) * 1.8);
+      damage = Math.round(24 * dmgScale);
+      xpValue = 20;
+      creditValue = 10;
+      if (!this.announcedBomber) {
+        this.announcedBomber = true;
+        this.triggerChatter(
+          'OVERLORD',
+          'Bile Volatile inbound — detonate it at range for chain blasts!',
+          'warning',
+          4.2
+        );
+      }
+    } else if (kind === 'shielder') {
+      radius = 17;
+      maxHp = Math.round(115 * hpScale);
+      armor = 10 + Math.floor(w * 1.1);
+      speed = 38 + Math.min(12, (w - 1) * 0.9);
+      damage = Math.round(18 * dmgScale);
+      xpValue = 26;
+      creditValue = 13;
+      if (!this.announcedShielder) {
+        this.announcedShielder = true;
+        this.triggerChatter(
+          'VANGUARD-1',
+          'Carapace Bulwark — frontal shield halves fire! Flank or use AP!',
+          'warning',
+          4.4
+        );
+      }
+    } else if (kind === 'wraith') {
+      radius = 13;
+      maxHp = Math.round(44 * hpScale);
+      speed = 64 + Math.min(20, (w - 1) * 1.8);
+      damage = Math.round(17 * dmgScale);
+      xpValue = 25;
+      creditValue = 13;
+      blinkCooldown = 2.2 + Math.random() * 1.0;
+      if (!this.announcedWraith) {
+        this.announcedWraith = true;
+        this.triggerChatter(
+          'OVERLORD',
+          'Phase Ravager detected — watch flanks for psionic blinks!',
+          'warning',
+          4.2
+        );
+      }
     } else if (kind === 'spitter') {
       radius = 14.5;
       maxHp = Math.round(50 * hpScale);
@@ -1457,12 +1679,16 @@ export class CombatEngine {
         );
       }
     } else if (kind === 'boss') {
-      radius = 34;
-      maxHp = Math.round(680 * hpScale);
-      speed = 38 + Math.min(12, (w - 1) * 0.8);
+      bossVariant = this.getBossVariant(w);
+      radius = bossVariant === 1 ? 36 : 34;
+      const bossHpMult = bossVariant === 1 ? 1.12 : bossVariant === 2 ? 0.96 : 1.0;
+      maxHp = Math.round(680 * hpScale * bossHpMult);
+      armor = bossVariant === 1 ? 8 : 0;
+      speed = (bossVariant === 2 ? 44 : 38) + Math.min(12, (w - 1) * 0.8);
       damage = Math.round(28 * dmgScale);
       xpValue = 100;
       creditValue = 75;
+      blinkCooldown = bossVariant === 2 ? 4.8 : 0;
     }
 
     const angle = Math.atan2(this.player.y - y, this.player.x - x);
@@ -1478,6 +1704,7 @@ export class CombatEngine {
       angle,
       hp: maxHp,
       maxHp,
+      armor,
       speed,
       damage,
       xpValue,
@@ -1485,6 +1712,7 @@ export class CombatEngine {
       legPhase: Math.random() * Math.PI * 2,
       hitFlash: 0,
       attackCooldown: kind === 'boss' ? 1.8 : 0.9 + Math.random() * 0.7,
+      blinkCooldown,
       state: 'advance',
       stateTimer: 0,
       chargeDirX: 0,
@@ -1494,8 +1722,10 @@ export class CombatEngine {
       burnTimer: 0,
       burnTickTimer: 0,
       burnDps: 0,
+      bossVariant,
       bossPatternIdx: 0,
       bossShotsLeft: 0,
+      bossChargesLeft: 0,
     });
 
     this.spawnCues.push({
@@ -1631,6 +1861,7 @@ export class CombatEngine {
         chargeDirY: e.chargeDirY,
         slowed: e.slowTimer > 0,
         burning: e.burnTimer > 0,
+        bossVariant: e.bossVariant,
       };
     });
 
@@ -1789,7 +2020,7 @@ export class CombatEngine {
       heavy: sl.heavy,
     }));
 
-    const visualWave = this.wave + (this.saveData?.selectedSector ?? 0) * 5;
+    const visualWave = this.wave + (this.saveData?.selectedSector ?? 0) * 10;
 
     return {
       arenaW: ARENA_W,
@@ -1799,6 +2030,8 @@ export class CombatEngine {
       shakeX: this.currentShakeX,
       shakeY: this.currentShakeY,
       damageVignette: this.damageVignette,
+      cameraMode: this.saveData?.cameraMode ?? 'tactical',
+      graphicsQuality: this.saveData?.graphicsQuality ?? 'high',
       player: {
         x: p.x,
         y: p.y,
@@ -2106,9 +2339,10 @@ export class CombatEngine {
       }
 
       if (this.hasBarrierLineOfSight(p.x, p.y, e.x, e.y)) {
-        // Slight priority weighting to immediate threats (charging chargers / close swarmers)
+        // Slight priority weighting to immediate threats (charging chargers / close bombers)
         let weight = d;
         if (e.state === 'charging') weight *= 0.78;
+        else if (e.kind === 'bomber') weight *= 0.85;
         else if (e.kind === 'spitter') weight *= 0.92;
 
         if (weight < bestVisibleScore) {
@@ -2339,6 +2573,17 @@ export class CombatEngine {
         if (this.stats.armorPen < 0.5) {
           isArmoredDeflect = true;
         }
+      } else if (e.kind === 'shielder' && frontDot > 0.4226) {
+        // Carapace Bulwark frontal tower shield (±65° => cos(65°) ≈ 0.4226)
+        if (this.stats.armorPen < 0.45) {
+          finalDamage = Math.max(2, Math.round(finalDamage * 0.5));
+          isArmoredDeflect = true;
+        }
+      }
+
+      if (e.armor > 0 && !isArmoredDeflect) {
+        const flatMit = Math.round(e.armor * (1 - this.stats.armorPen) * 0.5);
+        finalDamage = Math.max(2, finalDamage - flatMit);
       }
 
       if (e.kind === 'boss' && frontDot < -0.25) {
@@ -2356,7 +2601,11 @@ export class CombatEngine {
 
       // Strong knockback along aim vector
       const push =
-        e.kind === 'boss' ? basePush * 0.18 : e.kind === 'charger' ? basePush * 0.55 : basePush;
+        e.kind === 'boss'
+          ? basePush * 0.18
+          : e.kind === 'charger' || e.kind === 'shielder'
+            ? basePush * 0.48
+            : basePush;
       e.x = clamp(e.x + cos * push, e.radius + 8, ARENA_W - e.radius - 8);
       e.y = clamp(e.y + sin * push, 52 + e.radius * 0.5, ARENA_H - e.radius - 10);
 
@@ -2376,15 +2625,22 @@ export class CombatEngine {
         e.slowFactor = Math.min(e.slowFactor, 0.55);
       }
 
-      this.spawnSparks(e.x, e.y, heavy ? '#ff9d3b' : '#c9df42', heavy ? 7 : 5, cos, sin);
-      this.spawnIchorBurst(e.x, e.y, heavy ? 7 : 5, cos, sin);
-      this.spawnFloatingText(
-        e.x,
-        e.y - e.radius - 5,
-        isCrit ? `${finalDamage}!` : `${finalDamage}`,
-        isCrit ? '#ffd966' : heavy ? '#ff9d3b' : '#d6f06e',
-        isCrit ? 12.5 : 11
-      );
+      if (isArmoredDeflect && e.kind === 'shielder') {
+        soundEngine.playEnemyHit(true);
+        this.spawnSparks(e.x, e.y, '#66d8ff', 7, -cos, -sin);
+        this.spawnDynamicLight(e.x, e.y, 12, 0x55ccff, 20, 14, 0.07);
+        this.spawnFloatingText(e.x, e.y - e.radius - 5, `ARMOR ${finalDamage}`, '#66d8ff', 10.5);
+      } else {
+        this.spawnSparks(e.x, e.y, heavy ? '#ff9d3b' : '#c9df42', heavy ? 7 : 5, cos, sin);
+        this.spawnIchorBurst(e.x, e.y, heavy ? 7 : 5, cos, sin);
+        this.spawnFloatingText(
+          e.x,
+          e.y - e.radius - 5,
+          isCrit ? `${finalDamage}!` : `${finalDamage}`,
+          isCrit ? '#ffd966' : heavy ? '#ff9d3b' : '#d6f06e',
+          isCrit ? 12.5 : 11
+        );
+      }
 
       if (e.hp <= 0) {
         this.killEnemy(i, isCrit || isWeakpoint);
@@ -2798,25 +3054,27 @@ export class CombatEngine {
         soundEngine.playEmpPulse();
         this.addShake(2.2);
 
-        for (let k = 0; k < 12; k++) {
-          const a = (k / 12) * Math.PI * 2 + Math.random() * 0.25;
-          const spd = 95 + Math.random() * 75;
+        const empSparkCount = this.saveData?.graphicsQuality === 'low' ? 10 : 24;
+        for (let k = 0; k < empSparkCount; k++) {
+          const a = (k / empSparkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+          const spd = 125 + Math.random() * 115;
+          const isHotCore = k % 3 === 0;
           this.pushParticle({
-            x: p.x + Math.cos(a) * 14,
-            y: p.y + Math.sin(a) * 14,
-            z: 10,
+            x: p.x + Math.cos(a) * (10 + Math.random() * 8),
+            y: p.y + Math.sin(a) * (10 + Math.random() * 8),
+            z: 8 + Math.random() * 10,
             vx: Math.cos(a) * spd,
             vy: Math.sin(a) * spd,
-            vz: 28 + Math.random() * 35,
-            gravity: 160,
-            bounce: 0.2,
-            size: 2.2,
-            color: k % 2 === 0 ? '#5ce1ff' : '#c9f6ff',
-            alpha: 0.92,
-            life: 0.26,
-            maxLife: 0.26,
-            drag: 3.5,
-            kind: 'cryo',
+            vz: 32 + Math.random() * 52,
+            gravity: 145,
+            bounce: 0.25,
+            size: isHotCore ? 2.8 : 2.2,
+            color: isHotCore ? '#ffffff' : '#78f2ff',
+            alpha: 0.96,
+            life: 0.22 + Math.random() * 0.14,
+            maxLife: 0.36,
+            drag: 3.2,
+            kind: k % 2 === 0 ? 'spark' : 'cryo',
           });
         }
 
@@ -3165,6 +3423,61 @@ export class CombatEngine {
             e.angle = Math.atan2(dirY, dirX);
           }
         }
+      } else if (e.kind === 'bomber') {
+        // Bile Volatile: sprints aggressively toward player; detonates within 34px!
+        const weave = dist > 90 ? Math.sin(this.runTime * 4.0 + e.id * 1.9) * 0.16 : 0;
+        const steerX = dirX - dirY * weave;
+        const steerY = dirY + dirX * weave;
+        const steerLen = Math.max(0.001, Math.hypot(steerX, steerY));
+        e.vx = (steerX / steerLen) * effSpeed;
+        e.vy = (steerY / steerLen) * effSpeed;
+        e.angle = lerpAngle(e.angle, Math.atan2(e.vy, e.vx), dt * 11);
+
+        if (dist <= 34) {
+          this.enemies.splice(i, 1);
+          this.detonateBomber(e, false);
+          this.emitHudSnapshot();
+          continue;
+        }
+      } else if (e.kind === 'shielder') {
+        // Carapace Bulwark: steady deliberate armored advance with slow turn rate so player can flank
+        e.angle = lerpAngle(e.angle, Math.atan2(dy, dx), dt * 3.5);
+        e.vx = dirX * effSpeed;
+        e.vy = dirY * effSpeed;
+      } else if (e.kind === 'wraith') {
+        // Phase Ravager: medium-fast flanker that phase-blinks 75-95px diagonally every ~3.2s
+        const strafeSign = e.id % 2 === 0 ? 1 : -1;
+        const tanX = -dirY * strafeSign;
+        const tanY = dirX * strafeSign;
+        const steerX = dirX * 0.72 + tanX * 0.48;
+        const steerY = dirY * 0.72 + tanY * 0.48;
+        const steerLen = Math.max(0.001, Math.hypot(steerX, steerY));
+        e.vx = (steerX / steerLen) * effSpeed;
+        e.vy = (steerY / steerLen) * effSpeed;
+        e.angle = lerpAngle(e.angle, Math.atan2(dy, dx), dt * 12);
+
+        e.blinkCooldown -= dt;
+        if (e.blinkCooldown <= 0 && dist > 62) {
+          e.blinkCooldown = 3.0 + Math.random() * 0.5;
+          const blinkDist = 75 + Math.random() * 20;
+          const sideSign = Math.random() < 0.5 ? 1 : -1;
+          const diagAng = Math.atan2(dy, dx) + sideSign * (0.58 + Math.random() * 0.42);
+          let nx = clamp(e.x + Math.cos(diagAng) * blinkDist, e.radius + 14, ARENA_W - e.radius - 14);
+          let ny = clamp(e.y + Math.sin(diagAng) * blinkDist, 62 + e.radius, ARENA_H - e.radius - 18);
+
+          // Ensure destination doesn't land directly on top of player
+          if (distSq(nx, ny, p.x, p.y) < 52 * 52) {
+            const awayAng = Math.atan2(ny - p.y, nx - p.x);
+            nx = clamp(p.x + Math.cos(awayAng) * 58, e.radius + 14, ARENA_W - e.radius - 14);
+            ny = clamp(p.y + Math.sin(awayAng) * 58, 62 + e.radius, ARENA_H - e.radius - 18);
+          }
+
+          this.spawnPhaseBlinkFx(e.x, e.y, false);
+          e.x = nx;
+          e.y = ny;
+          e.angle = Math.atan2(p.y - e.y, p.x - e.x);
+          this.spawnPhaseBlinkFx(e.x, e.y, false);
+        }
       } else if (e.kind === 'boss') {
         this.updateBossAI(e, dt, dx, dy, dist, dirX, dirY, effSpeed);
       }
@@ -3244,6 +3557,128 @@ export class CombatEngine {
     }
   }
 
+  private spawnPhaseBlinkFx(x: number, y: number, isBoss: boolean): void {
+    const count = isBoss ? 18 : 11;
+    for (let k = 0; k < count; k++) {
+      const a = (k / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const spd = (isBoss ? 85 : 58) + Math.random() * 95;
+      const maxLife = 0.24 + Math.random() * 0.16;
+      this.pushParticle({
+        x: x + (Math.random() - 0.5) * (isBoss ? 18 : 8),
+        y: y + (Math.random() - 0.5) * (isBoss ? 18 : 8),
+        z: 10 + Math.random() * 8,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: 40 + Math.random() * 65,
+        gravity: 120,
+        bounce: 0.15,
+        size: isBoss ? 2.8 + Math.random() * 1.8 : 2.1 + Math.random() * 1.3,
+        color: k % 2 === 0 ? '#b266ff' : '#55eeff',
+        alpha: 0.96,
+        life: maxLife,
+        maxLife,
+        drag: 3.4,
+        kind: k % 3 === 0 ? 'cryo' : 'spark',
+      });
+    }
+    this.spawnDynamicLight(x, y, 14, 0x9955ff, isBoss ? 38 : 24, isBoss ? 28 : 18, 0.22);
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 6,
+      maxRadius: isBoss ? 54 : 30,
+      color: '#b266ff',
+      life: 0.24,
+      maxLife: 0.24,
+      lineWidth: isBoss ? 2.6 : 1.8,
+    });
+  }
+
+  private detonateBomber(e: Enemy, fromKill: boolean): void {
+    const blastRadius = 72;
+    const p = this.player;
+
+    soundEngine.playEnemyDeath(true);
+    this.addShake(fromKill ? 5.2 : 6.8);
+    this.spawnDynamicLight(e.x, e.y, 14, 0xff6a1a, 42, 32, 0.36);
+
+    this.shockwaves.push({
+      x: e.x,
+      y: e.y,
+      radius: 8,
+      maxRadius: blastRadius,
+      color: '#ff7a22',
+      life: 0.32,
+      maxLife: 0.32,
+      lineWidth: 3.0,
+    });
+
+    // Fiery orange sparks & scorch decal
+    this.spawnSparks(e.x, e.y, '#ff6a1a', 18);
+    this.spawnSparks(e.x, e.y, '#ffaa22', 10);
+    this.spawnSmokePuffs(e.x, e.y, '#4a3022', 6, 12);
+
+    this.addDecal({
+      id: this.nextEntityId++,
+      kind: 'scorch',
+      x: e.x,
+      y: e.y,
+      radius: blastRadius * 0.58,
+      angle: Math.random() * Math.PI * 2,
+      alpha: 0.72,
+      life: 16,
+      maxLife: 16,
+      seed: Math.random() * 1000,
+    });
+
+    // Leave a brief small acid/scorch hazard pool
+    this.acidPools.push({
+      id: this.nextEntityId++,
+      x: e.x,
+      y: e.y,
+      radius: 26,
+      life: 2.6,
+      maxLife: 2.6,
+      tickTimer: 0.42,
+      damagePerTick: Math.max(4, Math.round(e.damage * 0.25)),
+    });
+
+    // Damage nearby destructible cover
+    for (const obs of this.obstacles) {
+      if (obs.destroyed || obs.kind === 'crater') continue;
+      const res = resolveCircleRect(e.x, e.y, blastRadius * 0.75, obs.x, obs.y, obs.w, obs.h);
+      if (res.hit) {
+        this.damageObstacle(obs, 38);
+      }
+    }
+
+    // Damage player if inside AoE blast
+    if (distSq(e.x, e.y, p.x, p.y) <= (blastRadius + p.radius * 0.5) ** 2 && p.invulnTimer <= 0) {
+      this.damagePlayer(e.damage);
+    }
+
+    // Chain-reaction AoE damage to nearby aliens!
+    const chainDmg = Math.round(e.damage * (fromKill ? 1.45 : 0.9));
+    for (let j = this.enemies.length - 1; j >= 0; j--) {
+      const other = this.enemies[j];
+      if (!other) continue;
+      if (distSq(e.x, e.y, other.x, other.y) <= (blastRadius + other.radius) ** 2) {
+        other.hp -= chainDmg;
+        other.hitFlash = 0.12;
+        this.spawnFloatingText(
+          other.x,
+          other.y - other.radius - 5,
+          `BLAST ${chainDmg}`,
+          '#ff8c2e',
+          11
+        );
+        if (other.hp <= 0) {
+          this.killEnemy(j, false);
+        }
+      }
+    }
+  }
+
   private updateBossAI(
     e: Enemy,
     dt: number,
@@ -3255,6 +3690,30 @@ export class CombatEngine {
     effSpeed: number
   ): void {
     const p = this.player;
+    const variant = e.bossVariant ?? 0;
+
+    // Variant 2 (PHASE OVERLORD): Periodic psionic phase-blink across upper/mid arena every ~5.5s
+    if (variant === 2 && e.state === 'advance') {
+      e.blinkCooldown -= dt;
+      if (e.blinkCooldown <= 0) {
+        e.blinkCooldown = 5.4 + Math.random() * 0.6;
+        let destX = 64 + Math.random() * (ARENA_W - 128);
+        let destY = 105 + Math.random() * 235;
+        // Prefer opposite horizontal half from current position for dramatic repositioning
+        if (Math.abs(destX - e.x) < 75) {
+          destX = e.x < ARENA_W * 0.5 ? ARENA_W - 82 - Math.random() * 45 : 82 + Math.random() * 45;
+        }
+        if (distSq(destX, destY, p.x, p.y) < 110 * 110) {
+          destY = Math.max(96, destY - 95);
+        }
+        this.spawnPhaseBlinkFx(e.x, e.y, true);
+        e.x = clamp(destX, e.radius + 14, ARENA_W - e.radius - 14);
+        e.y = clamp(destY, 82, ARENA_H * 0.56);
+        e.angle = Math.atan2(p.y - e.y, p.x - e.x);
+        this.spawnPhaseBlinkFx(e.x, e.y, true);
+        soundEngine.playEmpPulse();
+      }
+    }
 
     if (e.state === 'boss_barrage') {
       e.vx = 0;
@@ -3262,115 +3721,224 @@ export class CombatEngine {
       e.angle = lerpAngle(e.angle, Math.atan2(dy, dx), dt * 4);
       e.stateTimer -= dt;
       if (e.stateTimer <= 0) {
-        // Launch an acid mortar ring near player
-        const spreadAngle = Math.random() * Math.PI * 2;
-        const spreadRad = e.bossShotsLeft === 1 ? 14 : 28 + Math.random() * 44;
-        const tx = clamp(p.x + Math.cos(spreadAngle) * spreadRad, 32, ARENA_W - 32);
-        const ty = clamp(p.y + Math.sin(spreadAngle) * spreadRad, 75, ARENA_H - 34);
-        this.mortars.push({
-          id: this.nextEntityId++,
-          kind: 'acid',
-          startX: e.x,
-          startY: e.y,
-          targetX: tx,
-          targetY: ty,
-          elapsed: 0,
-          duration: 1.15,
-          blastRadius: 34,
-          damage: Math.round(e.damage * 0.85),
-          slowFactor: 1,
-        });
-        e.bossShotsLeft -= 1;
-        if (e.bossShotsLeft <= 0) {
-          e.state = 'advance';
-          e.attackCooldown = 2.4;
+        if (variant === 2) {
+          // PHASE OVERLORD: 3-way fan volley of acid/plasma mortars!
+          const baseAng = Math.atan2(p.y - e.y, p.x - e.x);
+          const aimDist = clamp(dist, 95, 290);
+          for (const fanOffset of [-0.46, 0, 0.46]) {
+            const a = baseAng + fanOffset;
+            const tx = clamp(e.x + Math.cos(a) * aimDist, 32, ARENA_W - 32);
+            const ty = clamp(e.y + Math.sin(a) * aimDist, 75, ARENA_H - 34);
+            this.mortars.push({
+              id: this.nextEntityId++,
+              kind: 'acid',
+              startX: e.x,
+              startY: e.y,
+              targetX: tx,
+              targetY: ty,
+              elapsed: 0,
+              duration: 1.05,
+              blastRadius: 34,
+              damage: Math.round(e.damage * 0.85),
+              slowFactor: 1,
+            });
+          }
+          e.bossShotsLeft -= 1;
+          if (e.bossShotsLeft <= 0) {
+            e.state = 'advance';
+            e.attackCooldown = 2.2;
+          } else {
+            e.stateTimer = 0.65;
+          }
         } else {
-          e.stateTimer = 0.28;
+          // HIVE MATRIARCH: Acid mortar ring barrage
+          const spreadAngle = Math.random() * Math.PI * 2;
+          const spreadRad = e.bossShotsLeft === 1 ? 14 : 28 + Math.random() * 44;
+          const tx = clamp(p.x + Math.cos(spreadAngle) * spreadRad, 32, ARENA_W - 32);
+          const ty = clamp(p.y + Math.sin(spreadAngle) * spreadRad, 75, ARENA_H - 34);
+          this.mortars.push({
+            id: this.nextEntityId++,
+            kind: 'acid',
+            startX: e.x,
+            startY: e.y,
+            targetX: tx,
+            targetY: ty,
+            elapsed: 0,
+            duration: 1.15,
+            blastRadius: 34,
+            damage: Math.round(e.damage * 0.85),
+            slowFactor: 1,
+          });
+          e.bossShotsLeft -= 1;
+          if (e.bossShotsLeft <= 0) {
+            e.state = 'advance';
+            e.attackCooldown = 2.4;
+          } else {
+            e.stateTimer = 0.28;
+          }
         }
       }
     } else if (e.state === 'charge_telegraph') {
       e.vx = 0;
       e.vy = 0;
       e.stateTimer -= dt;
-      if (e.stateTimer > 0.3) {
+      if (e.stateTimer > 0.26) {
         e.chargeDirX = dirX;
         e.chargeDirY = dirY;
         e.angle = Math.atan2(dirY, dirX);
       }
       if (e.stateTimer <= 0) {
         e.state = 'charging';
-        e.stateTimer = 0.68;
+        e.stateTimer = variant === 1 ? 0.62 : 0.68;
       }
     } else if (e.state === 'charging') {
-      const rush = 245 * e.slowFactor;
+      const rush = (variant === 1 ? 285 : 245) * e.slowFactor;
       e.vx = e.chargeDirX * rush;
       e.vy = e.chargeDirY * rush;
       e.stateTimer -= dt;
       if (e.stateTimer <= 0) {
         // Boss Ground Slam shockwave!
-        this.addShake(7.5);
+        const slamRadius = variant === 1 ? 106 : 96;
+        this.addShake(variant === 1 ? 8.8 : 7.5);
         soundEngine.playEnemyDeath(false);
-        this.spawnDynamicLight(e.x, e.y, 14, 0xff9b38, 34, 26, 0.28);
-        this.spawnDebrisBurst(e.x, e.y, '#6e6a5c', 10);
+        this.spawnDynamicLight(
+          e.x,
+          e.y,
+          14,
+          variant === 1 ? 0xff4422 : 0xff9b38,
+          variant === 1 ? 40 : 34,
+          28,
+          0.3
+        );
+        this.spawnDebrisBurst(e.x, e.y, variant === 1 ? '#8a3a2e' : '#6e6a5c', variant === 1 ? 14 : 10);
+        if (variant === 1) {
+          this.spawnSparks(e.x, e.y, '#ff5522', 12);
+        }
         this.shockwaves.push({
           x: e.x,
           y: e.y,
           radius: 16,
-          maxRadius: 96,
-          color: '#cf9c3e',
-          life: 0.36,
-          maxLife: 0.36,
-          lineWidth: 3,
+          maxRadius: slamRadius,
+          color: variant === 1 ? '#ff4a2e' : '#cf9c3e',
+          life: 0.38,
+          maxLife: 0.38,
+          lineWidth: variant === 1 ? 3.8 : 3.0,
         });
-        if (distSq(e.x, e.y, p.x, p.y) < 92 * 92 && p.invulnTimer <= 0) {
-          this.damagePlayer(Math.round(e.damage * 1.15));
+        if (distSq(e.x, e.y, p.x, p.y) < (slamRadius - 4) ** 2 && p.invulnTimer <= 0) {
+          this.damagePlayer(Math.round(e.damage * (variant === 1 ? 1.25 : 1.15)));
         }
-        e.state = 'advance';
-        e.attackCooldown = 2.6;
+
+        // APEX JUGGERNAUT: Chain into 2nd bull-charge if charges remain!
+        if (variant === 1 && e.bossChargesLeft > 1) {
+          e.bossChargesLeft -= 1;
+          e.state = 'charge_telegraph';
+          e.stateTimer = 0.54;
+          e.chargeDirX = dirX;
+          e.chargeDirY = dirY;
+          e.angle = Math.atan2(dirY, dirX);
+        } else {
+          e.bossChargesLeft = 0;
+          e.state = 'advance';
+          e.attackCooldown = variant === 1 ? 2.3 : 2.6;
+        }
       }
     } else if (e.state === 'boss_spawn') {
       e.vx = 0;
       e.vy = 0;
       e.stateTimer -= dt;
       if (e.stateTimer <= 0) {
-        const spawnCount = this.enemies.length < 16 ? 3 : 2;
-        for (let k = 0; k < spawnCount; k++) {
-          const a = e.angle + Math.PI + (k - 1) * 0.7;
-          const sx = clamp(e.x + Math.cos(a) * 38, 26, ARENA_W - 26);
-          const sy = clamp(e.y + Math.sin(a) * 38, 65, ARENA_H - 26);
-          this.spawnEnemy('swarmer', sx, sy);
-          this.waveEnemiesTotal += 1;
+        if (variant === 1) {
+          // APEX JUGGERNAUT summons shielder + bomber escorts
+          const escortKinds: EnemyKind[] =
+            this.enemies.length < 14 ? ['shielder', 'bomber'] : ['bomber'];
+          for (let k = 0; k < escortKinds.length; k++) {
+            const a = e.angle + (k === 0 ? -0.9 : 0.9);
+            const sx = clamp(e.x + Math.cos(a) * 44, 26, ARENA_W - 26);
+            const sy = clamp(e.y + Math.sin(a) * 44, 65, ARENA_H - 26);
+            this.spawnEnemy(escortKinds[k], sx, sy);
+            this.waveEnemiesTotal += 1;
+          }
+        } else if (variant === 2) {
+          // PHASE OVERLORD summons wraith escorts
+          const spawnCount = this.enemies.length < 15 ? 2 : 1;
+          for (let k = 0; k < spawnCount; k++) {
+            const a = e.angle + (k === 0 ? -1.1 : 1.1);
+            const sx = clamp(e.x + Math.cos(a) * 44, 26, ARENA_W - 26);
+            const sy = clamp(e.y + Math.sin(a) * 44, 65, ARENA_H - 26);
+            this.spawnEnemy('wraith', sx, sy);
+            this.spawnPhaseBlinkFx(sx, sy, false);
+            this.waveEnemiesTotal += 1;
+          }
+        } else {
+          // HIVE MATRIARCH summons swarmer brood
+          const spawnCount = this.enemies.length < 16 ? 3 : 2;
+          for (let k = 0; k < spawnCount; k++) {
+            const a = e.angle + Math.PI + (k - 1) * 0.7;
+            const sx = clamp(e.x + Math.cos(a) * 38, 26, ARENA_W - 26);
+            const sy = clamp(e.y + Math.sin(a) * 38, 65, ARENA_H - 26);
+            this.spawnEnemy('swarmer', sx, sy);
+            this.waveEnemiesTotal += 1;
+          }
         }
         soundEngine.playAcidSplash();
         e.state = 'advance';
         e.attackCooldown = 1.95;
       }
     } else {
-      e.angle = lerpAngle(e.angle, Math.atan2(dy, dx), dt * 3.0);
-      // Boss lumbers slowly toward player
-      e.vx = dirX * effSpeed;
-      e.vy = dirY * effSpeed;
+      e.angle = lerpAngle(e.angle, Math.atan2(dy, dx), dt * 3.2);
+      // Boss advances toward player (Phase Overlord maintains mid-range artillery spacing)
+      if (variant === 2 && dist < 175) {
+        e.vx = -dirY * effSpeed * 0.75;
+        e.vy = dirX * effSpeed * 0.75;
+      } else {
+        e.vx = dirX * effSpeed;
+        e.vy = dirY * effSpeed;
+      }
 
       if (e.attackCooldown <= 0) {
         const pattern = e.bossPatternIdx % 3;
         e.bossPatternIdx += 1;
 
-        if (pattern === 0) {
-          // Acid Barrage
-          e.state = 'boss_barrage';
-          e.bossShotsLeft = 3 + Math.min(3, Math.floor(this.wave / 5));
-          e.stateTimer = 0.22;
-        } else if (pattern === 1 && dist < 340) {
-          // Charge Slam
-          e.state = 'charge_telegraph';
-          e.stateTimer = 0.78;
-          e.chargeDirX = dirX;
-          e.chargeDirY = dirY;
-          e.angle = Math.atan2(dirY, dirX);
+        if (variant === 1) {
+          // APEX JUGGERNAUT: Chained double bull-charges + shielder/bomber summons
+          if (pattern === 0 || pattern === 1) {
+            e.state = 'charge_telegraph';
+            e.stateTimer = 0.72;
+            e.bossChargesLeft = 2;
+            e.chargeDirX = dirX;
+            e.chargeDirY = dirY;
+            e.angle = Math.atan2(dirY, dirX);
+          } else {
+            e.state = 'boss_spawn';
+            e.stateTimer = 0.55;
+          }
+        } else if (variant === 2) {
+          // PHASE OVERLORD: 3-way fan mortar volleys + wraith summons
+          if (pattern === 0 || pattern === 1) {
+            e.state = 'boss_barrage';
+            e.bossShotsLeft = this.wave >= 15 ? 2 : 1;
+            e.stateTimer = 0.28;
+          } else {
+            e.state = 'boss_spawn';
+            e.stateTimer = 0.52;
+          }
         } else {
-          // Swarmer Egg Spawn
-          e.state = 'boss_spawn';
-          e.stateTimer = 0.55;
+          // HIVE MATRIARCH: Acid Barrage -> Charge Slam -> Swarmer Spawn
+          if (pattern === 0) {
+            e.state = 'boss_barrage';
+            e.bossShotsLeft = 3 + Math.min(3, Math.floor(this.wave / 5));
+            e.stateTimer = 0.22;
+          } else if (pattern === 1 && dist < 340) {
+            e.state = 'charge_telegraph';
+            e.stateTimer = 0.78;
+            e.bossChargesLeft = 1;
+            e.chargeDirX = dirX;
+            e.chargeDirY = dirY;
+            e.angle = Math.atan2(dirY, dirX);
+          } else {
+            e.state = 'boss_spawn';
+            e.stateTimer = 0.55;
+          }
         }
       }
     }
@@ -3608,6 +4176,19 @@ export class CombatEngine {
       } else {
         isArmorPen = true;
       }
+    } else if (e.kind === 'shielder' && frontDot > 0.4226) {
+      // Carapace Bulwark frontal tower shield (±65° => cos(65°) ≈ 0.4226)
+      if (proj.armorPen < 0.45) {
+        finalDamage = Math.max(2, Math.round(finalDamage * 0.5));
+        isArmoredDeflect = true;
+      } else {
+        isArmorPen = true;
+      }
+    }
+
+    if (e.armor > 0 && !isArmoredDeflect) {
+      const flatMit = Math.round(e.armor * (1 - proj.armorPen) * 0.5);
+      finalDamage = Math.max(2, finalDamage - flatMit);
     }
 
     // Brood Mother dorsal/rear weak point check (1.75x damage)
@@ -3649,11 +4230,33 @@ export class CombatEngine {
 
     // Hit audio, 3D sparks/ichor particles, dynamic lights, decals & floating combat feedback
     if (isArmoredDeflect) {
+      const isShielderBlock = e.kind === 'shielder';
       soundEngine.playEnemyHit(true);
-      this.spawnSparks(proj.x, proj.y, '#ffcf88', 8, incomingX, incomingY);
-      this.spawnSmokePuffs(proj.x, proj.y, '#9ea5ab', 2, 11);
-      this.spawnDynamicLight(proj.x, proj.y, 12, 0xffc05c, 18, 13, 0.06);
-      this.spawnFloatingText(e.x, e.y - e.radius - 4, `ARMOR ${finalDamage}`, '#8b99a3', 10);
+      this.spawnSparks(
+        proj.x,
+        proj.y,
+        isShielderBlock ? '#66d8ff' : '#ffcf88',
+        8,
+        incomingX,
+        incomingY
+      );
+      this.spawnSmokePuffs(proj.x, proj.y, isShielderBlock ? '#7ab8cc' : '#9ea5ab', 2, 11);
+      this.spawnDynamicLight(
+        proj.x,
+        proj.y,
+        12,
+        isShielderBlock ? 0x55ccff : 0xffc05c,
+        isShielderBlock ? 22 : 18,
+        14,
+        0.065
+      );
+      this.spawnFloatingText(
+        e.x,
+        e.y - e.radius - 4,
+        `ARMOR ${finalDamage}`,
+        isShielderBlock ? '#66d8ff' : '#8b99a3',
+        10
+      );
     } else if (isArmorPen) {
       soundEngine.playEnemyHit(false);
       this.spawnSparks(
@@ -3765,9 +4368,9 @@ export class CombatEngine {
     // Tech Parts salvage on kill (+1-2 normal, +6 boss)
     const partsDrop = isBoss
       ? 6
-      : e.kind === 'charger'
+      : e.kind === 'charger' || e.kind === 'shielder'
         ? 2
-        : e.kind === 'spitter' || e.kind === 'stalker'
+        : e.kind === 'spitter' || e.kind === 'stalker' || e.kind === 'wraith' || e.kind === 'bomber'
           ? Math.random() < 0.6 ? 2 : 1
           : e.kind === 'flanker'
             ? Math.random() < 0.48 ? 2 : 1
@@ -3838,11 +4441,11 @@ export class CombatEngine {
     // Supply crate drop chance
     const crateChance = isBoss
       ? 1.0
-      : e.kind === 'charger'
+      : e.kind === 'charger' || e.kind === 'shielder'
         ? 0.24
-        : e.kind === 'spitter'
+        : e.kind === 'spitter' || e.kind === 'wraith'
           ? 0.16
-          : e.kind === 'stalker'
+          : e.kind === 'stalker' || e.kind === 'bomber'
             ? 0.14
             : e.kind === 'flanker'
               ? 0.10
@@ -3861,6 +4464,11 @@ export class CombatEngine {
         age: 0,
         magnetized: false,
       });
+    }
+
+    // Bile Volatile detonates on death (damages player & nearby aliens for chain reactions!)
+    if (e.kind === 'bomber') {
+      this.detonateBomber(e, true);
     }
 
     this.emitHudSnapshot();
@@ -4051,6 +4659,53 @@ export class CombatEngine {
           this.damagePlayer(pool.damagePerTick, true);
         }
       }
+
+      // Rising toxic green bubbles & corrosive vapor wisps (skipped in Low Graphics mode)
+      if (this.saveData?.graphicsQuality !== 'low' && Math.random() < dt * 7.5) {
+        const angle = Math.random() * Math.PI * 2;
+        const dist = Math.sqrt(Math.random()) * pool.radius * 0.78;
+        const bx = pool.x + Math.cos(angle) * dist;
+        const by = pool.y + Math.sin(angle) * dist;
+        if (Math.random() < 0.65) {
+          // Popping toxic bubble droplet
+          this.pushParticle({
+            x: bx,
+            y: by,
+            z: 2,
+            vx: (Math.random() - 0.5) * 18,
+            vy: (Math.random() - 0.5) * 18,
+            vz: 38 + Math.random() * 44,
+            gravity: 110,
+            bounce: 0.1,
+            size: 1.5 + Math.random() * 1.4,
+            color: Math.random() < 0.5 ? '#8cff1a' : '#c8ff52',
+            alpha: 0.9,
+            life: 0.34 + Math.random() * 0.22,
+            maxLife: 0.56,
+            drag: 1.8,
+            kind: 'ichor',
+          });
+        } else {
+          // Rising corrosive green vapor wisp
+          this.pushParticle({
+            x: bx,
+            y: by,
+            z: 3,
+            vx: (Math.random() - 0.5) * 14,
+            vy: (Math.random() - 0.5) * 14,
+            vz: 22 + Math.random() * 24,
+            gravity: -14,
+            bounce: 0,
+            size: 2.6 + Math.random() * 1.8,
+            color: '#6ce028',
+            alpha: 0.48,
+            life: 0.42 + Math.random() * 0.28,
+            maxLife: 0.7,
+            drag: 1.4,
+            kind: 'smoke',
+          });
+        }
+      }
     }
 
     for (let i = this.cryoZones.length - 1; i >= 0; i--) {
@@ -4164,9 +4819,20 @@ export class CombatEngine {
         maxLife: 30,
         seed: Math.random() * 1000,
       });
-      this.spawnDebrisBurst(obs.x, obs.y, obs.kind === 'barrier' ? '#8c908e' : '#9c8c62', 12);
-      this.spawnSmokePuffs(obs.x, obs.y, obs.kind === 'barrier' ? '#9e9c94' : '#b2a178', 6, 12);
-      this.spawnSparks(obs.x, obs.y, '#ffb85c', 6);
+      this.spawnDebrisBurst(
+        obs.x,
+        obs.y,
+        obs.kind === 'barrier' ? '#8c908e' : obs.kind === 'hedgehog' ? '#6e4730' : '#9c8c62',
+        12
+      );
+      this.spawnSmokePuffs(
+        obs.x,
+        obs.y,
+        obs.kind === 'barrier' ? '#9e9c94' : obs.kind === 'hedgehog' ? '#806a5c' : '#b2a178',
+        6,
+        12
+      );
+      this.spawnSparks(obs.x, obs.y, '#ffb85c', obs.kind === 'hedgehog' ? 10 : 6);
       this.addShake(3.2);
     }
   }
@@ -4857,17 +5523,23 @@ export class CombatEngine {
     const reboundY = -projVy * invSpd;
 
     // 7-10 high-velocity hot orange-white sparks with 3D arc & gravity bounce
-    const sparkCount = isRailgun ? 10 : kind === 'barrier' ? 8 : 6;
-    const primarySpark = isRailgun ? '#99ebff' : '#ffb84d';
+    const sparkCount = isRailgun ? 10 : kind === 'barrier' || kind === 'hedgehog' ? 9 : 6;
+    const primarySpark = isRailgun ? '#99ebff' : kind === 'hedgehog' ? '#ffd27a' : '#ffb84d';
     this.spawnSparks(x, y, primarySpark, sparkCount, reboundX, reboundY);
 
-    // Concrete / sandbag dust puffs
-    const dustColor = kind === 'barrier' ? '#b0aea4' : '#b5a176';
+    // Concrete / sandbag / rusted steel dust puffs
+    const dustColor =
+      kind === 'barrier' ? '#b0aea4' : kind === 'hedgehog' ? '#8c7260' : '#b5a176';
     this.spawnSmokePuffs(x, y, dustColor, 3, 10);
 
-    // Chipped concrete / burlap debris
-    if (kind === 'barrier' || isRailgun) {
-      this.spawnDebrisBurst(x, y, kind === 'barrier' ? '#7d8180' : '#8c7e58', 3);
+    // Chipped concrete / burlap / rusted steel debris
+    if (kind === 'barrier' || kind === 'hedgehog' || isRailgun) {
+      this.spawnDebrisBurst(
+        x,
+        y,
+        kind === 'barrier' ? '#7d8180' : kind === 'hedgehog' ? '#633d28' : '#8c7e58',
+        3
+      );
     }
 
     // Brief hot impact dynamic light
@@ -5013,7 +5685,7 @@ export class CombatEngine {
       creditsEarned: this.creditsEarnedRun,
       partsEarned: this.partsEarnedRun,
       cratesCollected: this.cratesCollectedRun,
-      bossName: boss ? 'BROOD MOTHER' : null,
+      bossName: boss ? this.getBossName(boss.bossVariant ?? 0) : null,
       bossHp: boss ? Math.max(0, Math.ceil(boss.hp)) : 0,
       bossMaxHp: boss ? boss.maxHp : 0,
       chatter: this.activeChatter,
@@ -5491,6 +6163,23 @@ export class CombatEngine {
           }
           ctx.stroke();
         }
+      } else if (obs.kind === 'hedgehog') {
+        // Crossed Rusted Steel Czech Hedgehog Barricade
+        const half = Math.min(obs.w, obs.h) * 0.45;
+        ctx.strokeStyle = obs.hitFlash > 0 ? '#a87d60' : '#5e3c29';
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.moveTo(-half, -half);
+        ctx.lineTo(half, half);
+        ctx.moveTo(half, -half);
+        ctx.lineTo(-half, half);
+        ctx.moveTo(0, -half * 1.1);
+        ctx.lineTo(0, half * 1.1);
+        ctx.stroke();
+        ctx.fillStyle = '#382a22';
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       // Subtle cover integrity bar when damaged

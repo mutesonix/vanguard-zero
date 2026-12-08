@@ -7,6 +7,10 @@ const DICUT_PNG_KINDS = new Set<GearKind>([
   'rifle',
   'shotgun',
   'railgun',
+  'smg',
+  'sniper',
+  'vibro_blade',
+  'breach_axe',
   'exo_plate',
   'drone',
   'medkit',
@@ -437,10 +441,8 @@ export const GearTile: React.FC<GearTileProps> = ({
   const style = TIER_STYLES[item.tier];
   const level = getGearLevel(item);
   const hasPng = DICUT_PNG_KINDS.has(item.kind);
-  const [imgFailed, setImgFailed] = useState<boolean>(
-    () => !hasPng || failedGearPngs.has(item.kind)
-  );
-  const useDicutImg = hasPng && !imgFailed && !failedGearPngs.has(item.kind);
+  const [failedKind, setFailedKind] = useState<GearKind | null>(null);
+  const useDicutImg = hasPng && failedKind !== item.kind && !failedGearPngs.has(item.kind);
 
   const borderColor = mergeHighlight
     ? '#c9df42'
@@ -516,7 +518,7 @@ export const GearTile: React.FC<GearTileProps> = ({
             draggable={false}
             onError={() => {
               failedGearPngs.add(item.kind);
-              setImgFailed(true);
+              setFailedKind(item.kind);
             }}
             className={[
               'object-contain select-none pointer-events-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.85)]',

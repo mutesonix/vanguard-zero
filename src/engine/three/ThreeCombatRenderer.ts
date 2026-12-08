@@ -11,6 +11,9 @@ import {
   type OperatorRig,
 } from './models';
 import {
+  createAcidPoolMaterial,
+  createCryoZoneMaterial,
+  createEmpPulseMaterial,
   createFlashlightConeMaterial,
   createReloadArcMaterial,
   createTelegraphRingMaterial,
@@ -55,6 +58,8 @@ const MAX_SMOKE_PUFFS = 120;
 const MAX_SMOKE_TRAILS = 36;
 const MAX_EMP_PULSES = 8;
 const MAX_MELEE_SLASHES = 6;
+const MAX_ACID_POOLS = 16;
+const MAX_CRYO_ZONES = 12;
 const DUST_COUNT = 260;
 
 const SECTOR_MAP_URLS = [
@@ -102,10 +107,10 @@ interface SmokeTrailSlot {
 }
 
 interface EmpPulseSlot {
-  outerMesh: THREE.Mesh;
-  outerMat: THREE.MeshBasicMaterial;
-  innerMesh: THREE.Mesh;
-  innerMat: THREE.MeshBasicMaterial;
+  mesh: THREE.Mesh;
+  material: THREE.ShaderMaterial;
+  wallMesh: THREE.Mesh;
+  wallMat: THREE.MeshBasicMaterial;
 }
 
 interface MeleeSlashSlot {
@@ -129,11 +134,9 @@ interface MortarVisual {
   projMaterial: THREE.MeshStandardMaterial;
 }
 
-interface HazardVisual {
-  kind: RenderHazardState['kind'];
-  group: THREE.Group;
-  poolMaterial: THREE.MeshStandardMaterial;
-  ringMaterial: THREE.MeshBasicMaterial;
+interface HazardPoolSlot {
+  mesh: THREE.Mesh;
+  material: THREE.ShaderMaterial;
 }
 
 interface DecalVisual {
@@ -260,10 +263,11 @@ export class ThreeCombatRenderer {
   private camera: THREE.PerspectiveCamera;
   private fog: THREE.FogExp2;
 
-  // Mobile performance profile
+  // Mobile & Graphics Quality performance profile
   private readonly isMobile: boolean;
   private readonly activeDustCount: number;
   private readonly maxDynamicLights: number;
+  private lowGraphics = false;
 
   // Viewport sizing
   private cssWidth = DEFAULT_ARENA_W;
@@ -273,9 +277,11 @@ export class ThreeCombatRenderer {
   private lastArenaW = DEFAULT_ARENA_W;
   private lastArenaH = DEFAULT_ARENA_H;
 
-  // Dynamic low-angle 3/4 action chase camera state
+  // Dynamic low-angle 3/4 action chase camera / Archero overhead camera state
   private baseCamY = 28;
   private camInitialized = false;
+  private camBlend = 0; // 0 = tactical, 1 = archero
+  private currentFov = 46;
   private camPosX = 0;
   private camPosY = 28;
   private camPosZ = 23.5;
@@ -375,12 +381,14 @@ export class ThreeCombatRenderer {
 
   // Pooled / Synced entity maps
   private obstacleMap = new Map<number, ObstacleRig>();
-  private enemyMap = new Map<number, { kind: RenderEnemyState['kind']; rig: EnemyRig }>();
+  private enemyMap = new Map<
+    number,
+    { kind: RenderEnemyState['kind']; bossVariant?: 0 | 1 | 2; rig: EnemyRig }
+  >();
   private droneMap = new Map<number, DroneVisual>();
   private pickupMap = new Map<number, { kind: RenderPickupState['kind']; group: THREE.Group }>();
   private decalMap = new Map<number, DecalVisual>();
   private mortarMap = new Map<number, MortarVisual>();
-  private hazardMap = new Map<number, HazardVisual>();
 
   // Reusable active-id sets to avoid per-frame allocations
   private activeIds = new Set<number>();
@@ -389,16 +397,17 @@ export class ThreeCombatRenderer {
   private unitPlaneXZ: THREE.PlaneGeometry;
   private unitCircleXZ: THREE.CircleGeometry;
   private unitRingXZ: THREE.RingGeometry;
-  private empOuterRingGeom: THREE.RingGeometry;
-  private empInnerRingGeom: THREE.RingGeometry;
+  private empWallGeom: THREE.CylinderGeometry;
   private meleeCrescentGeom: THREE.BufferGeometry;
   private mortarProjGeom: THREE.SphereGeometry;
   private tracerGeom: THREE.BufferGeometry;
   private smokeTrailGeom: THREE.PlaneGeometry;
 
-  // Tracer pools keyed by kind (each slot uses createTracerMaterial with kind's palette)
+  // Pre-allocated shader VFX & tracer pools (zero per-frame allocations)
   private tracerPools: Record<TracerKind, TracerPoolSlot[]>;
   private smokeTrailPool: SmokeTrailSlot[] = [];
+  private acidPoolPool: HazardPoolSlot[] = [];
+  private cryoZonePool: HazardPoolSlot[] = [];
   private empPulsePool: EmpPulseSlot[] = [];
   private meleeSlashPool: MeleeSlashSlot[] = [];
 
@@ -490,11 +499,7 @@ export class ThreeCombatRenderer {
     this.unitRingXZ = new THREE.RingGeometry(0.92, 1.0, 28);
     this.unitRingXZ.rotateX(-Math.PI * 0.5);
 
-    this.empOuterRingGeom = new THREE.RingGeometry(0.84, 1.0, 48);
-    this.empOuterRingGeom.rotateX(-Math.PI * 0.5);
-
-    this.empInnerRingGeom = new THREE.RingGeometry(0.62, 0.86, 48);
-    this.empInnerRingGeom.rotateX(-Math.PI * 0.5);
+    this.empWallGeom = new THREE.CylinderGeometry(0.95, 1.0, 0.72, 32, 1, true);
 
     this.meleeCrescentGeom = createMeleeCrescentGeometry(24);
 
@@ -690,10 +695,41 @@ export class ThreeCombatRenderer {
       this.smokeTrailPool.push({ mesh, material: mat });
     }
 
-    // Pre-allocated 360° Tactical EMP Shockwave aura ring pool (Y = 0.22)
+    // Pre-allocated Acid Pool & Cryo Zone custom GLSL shader pools (zero per-frame allocations)
+    for (let i = 0; i < MAX_ACID_POOLS; i++) {
+      const material = createAcidPoolMaterial();
+      const mesh = new THREE.Mesh(this.unitPlaneXZ, material);
+      mesh.position.y = 0.046 + (i % 4) * 0.0015;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 2;
+      this.scene.add(mesh);
+      this.acidPoolPool.push({ mesh, material });
+    }
+
+    for (let i = 0; i < MAX_CRYO_ZONES; i++) {
+      const material = createCryoZoneMaterial();
+      const mesh = new THREE.Mesh(this.unitPlaneXZ, material);
+      mesh.position.y = 0.05 + (i % 4) * 0.0015;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 2;
+      this.scene.add(mesh);
+      this.cryoZonePool.push({ mesh, material });
+    }
+
+    // Pre-allocated 360° Tactical EMP Shockwave custom GLSL lightning + 3D ionized ring pool
     for (let i = 0; i < MAX_EMP_PULSES; i++) {
-      const outerMat = new THREE.MeshBasicMaterial({
-        color: 0x6ee7ff,
+      const material = createEmpPulseMaterial();
+      const mesh = new THREE.Mesh(this.unitPlaneXZ, material);
+      mesh.position.y = 0.22;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 4;
+      this.scene.add(mesh);
+
+      const wallMat = new THREE.MeshBasicMaterial({
+        color: 0x7aefff,
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
@@ -701,30 +737,14 @@ export class ThreeCombatRenderer {
         side: THREE.DoubleSide,
         toneMapped: false,
       });
-      const outerMesh = new THREE.Mesh(this.empOuterRingGeom, outerMat);
-      outerMesh.position.y = 0.22;
-      outerMesh.visible = false;
-      outerMesh.frustumCulled = false;
-      outerMesh.renderOrder = 4;
-      this.scene.add(outerMesh);
+      const wallMesh = new THREE.Mesh(this.empWallGeom, wallMat);
+      wallMesh.position.y = 0.36;
+      wallMesh.visible = false;
+      wallMesh.frustumCulled = false;
+      wallMesh.renderOrder = 4;
+      this.scene.add(wallMesh);
 
-      const innerMat = new THREE.MeshBasicMaterial({
-        color: 0xc9df42,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      });
-      const innerMesh = new THREE.Mesh(this.empInnerRingGeom, innerMat);
-      innerMesh.position.y = 0.215;
-      innerMesh.visible = false;
-      innerMesh.frustumCulled = false;
-      innerMesh.renderOrder = 4;
-      this.scene.add(innerMesh);
-
-      this.empPulsePool.push({ outerMesh, outerMat, innerMesh, innerMat });
+      this.empPulsePool.push({ mesh, material, wallMesh, wallMat });
     }
 
     // Pre-allocated 3D Melee Crescent Slash pool (6 meshes, zero per-frame allocations)
@@ -1207,12 +1227,12 @@ export class ThreeCombatRenderer {
 
   /**
    * Lazily loads and activates the unified Snow-Ash baked sector map for the current wave band:
-   * - Sector 0 (Waves 1-5, 16-20...): Snow Perimeter
-   * - Sector 1 (Waves 6-10, 21-25...): Snow Airfield
-   * - Sector 2 (Waves 11-15, 26-30...): Snow Bunker
+   * - Sector 0 (Waves 1-10, 31-40...): Snow Perimeter
+   * - Sector 1 (Waves 11-20, 41-50...): Snow Airfield
+   * - Sector 2 (Waves 21-30, 51-60...): Snow Bunker
    */
   private syncSectorMap(wave: number): void {
-    const sectorIndex = Math.floor(Math.max(0, wave - 1) / 5) % 3;
+    const sectorIndex = Math.floor((Math.max(1, wave) - 1) / 10) % 3;
     if (sectorIndex === this.activeSectorIndex) return;
     this.activeSectorIndex = sectorIndex;
 
@@ -1946,7 +1966,7 @@ export class ThreeCombatRenderer {
   private calibrateCamera(width: number, height: number): void {
     const aspect = Math.max(0.25, width / Math.max(1, height));
     this.camera.aspect = aspect;
-    this.camera.fov = 46;
+    this.camera.fov = this.currentFov;
     this.camera.updateProjectionMatrix();
 
     // Portrait 390x844 (~0.46 aspect) sits cleanly at 28; wider viewports gently lower to preserve framing
@@ -2030,9 +2050,50 @@ export class ThreeCombatRenderer {
     };
   }
 
+  private applyGraphicsQuality(low: boolean): void {
+    this.lowGraphics = low;
+
+    if (low) {
+      this.renderer.shadowMap.enabled = false;
+      this.dirLight.castShadow = false;
+      this.flashlight.castShadow = false;
+      if (this.fireLight) {
+        this.fireLight.castShadow = false;
+        this.fireLight.intensity = 0;
+      }
+      this.muzzleLight.intensity = 0;
+      for (let i = 0; i < this.dynamicLights.length; i++) {
+        this.dynamicLights[i].intensity = 0;
+      }
+      for (let i = 0; i < this.brazierLights.length; i++) {
+        const br = this.brazierLights[i];
+        if (br.light) br.light.intensity = 0;
+      }
+      // Slightly lift base ambient/key so battlefield stays crisp without dynamic point lights
+      this.hemiLight.intensity = 0.52;
+      this.dirLight.intensity = 0.74;
+    } else {
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.needsUpdate = true;
+      this.dirLight.castShadow = true;
+      // Preserve iPhone 16 Pro single 512x512 directional shadow pass guardrail on mobile
+      this.flashlight.castShadow = !this.isMobile;
+      if (this.fireLight) {
+        this.fireLight.castShadow = !this.isMobile;
+      }
+      this.hemiLight.intensity = 0.34;
+      this.dirLight.intensity = 0.58;
+    }
+  }
+
   public render(state: CombatRenderState, dt: number): void {
     if (this.destroyed) return;
     const safeDt = Math.min(Math.max(dt, 0), 0.1);
+
+    const wantLow = state.graphicsQuality === 'low';
+    if (wantLow !== this.lowGraphics) {
+      this.applyGraphicsQuality(wantLow);
+    }
 
     if (state.arenaW !== this.lastArenaW || state.arenaH !== this.lastArenaH) {
       this.lastArenaW = state.arenaW;
@@ -2040,13 +2101,13 @@ export class ThreeCombatRenderer {
       this.calibrateCamera(this.cssWidth, this.cssHeight);
     }
 
-    // 0. Sync Baked Sector Map for current wave band (Waves 1-5 / 6-10 / 11+)
+    // 0. Sync Baked Sector Map for current wave band (Waves 1-10 / 11-20 / 21-30)
     this.syncSectorMap(state.wave);
 
     const px = this.toWorldX(state.player.x, state.arenaW);
     const pz = this.toWorldZ(state.player.y, state.arenaH);
 
-    // 1. Update Dynamic Low-Angle 3/4 Action Chase Camera (aim-lead + recoil kick + shake)
+    // 1. Update Camera (smoothly blends Tactical 3/4 Chase <-> Archero Overhead)
     this.updateCamera(state, px, pz, safeDt);
 
     // 2. Sync Operator, Flashlight, Muzzle Flash, IR Laser, Reload Ring
@@ -2067,7 +2128,7 @@ export class ThreeCombatRenderer {
     // 5. Sync High-Speed Ballistics, EMP Shockwaves, Melee Slashes & Instanced Particle Systems
     this.syncTracers(state.tracers, state.arenaW, state.arenaH);
     this.syncSmokeTrails(state.smokeTrails, state.arenaW, state.arenaH);
-    this.syncEmpPulses(state.empPulses, state.arenaW, state.arenaH);
+    this.syncEmpPulses(state.empPulses, state.arenaW, state.arenaH, state.runTime);
     this.syncMeleeSlashes(state.meleeSlashes, state.arenaW, state.arenaH);
     this.syncShells(state.shells, state.arenaW, state.arenaH);
     this.syncSparks(state.sparks, state.arenaW, state.arenaH);
@@ -2075,8 +2136,8 @@ export class ThreeCombatRenderer {
     // 6. Animate Environment Details (snow/ash drift, burning wreck firelight, corner beacons)
     this.updateEnvironment(state.runTime, safeDt);
 
-    // 7. Render 3D WebGL PBR Scene (through custom HD-2D post-process pass with safe fallback)
-    if (this.postEnabled && this.postRT) {
+    // 7. Render 3D WebGL PBR Scene (skip post-processing in Low Graphics / Battery Saver mode)
+    if (!this.lowGraphics && this.postEnabled && this.postRT) {
       try {
         this.renderer.setRenderTarget(this.postRT);
         this.renderer.render(this.scene, this.camera);
@@ -2097,6 +2158,17 @@ export class ThreeCombatRenderer {
   }
 
   private updateCamera(state: CombatRenderState, px: number, pz: number, dt: number): void {
+    const targetBlend = state.cameraMode === 'archero' ? 1 : 0;
+    if (!this.camInitialized) {
+      this.camBlend = targetBlend;
+    } else {
+      const modeDamp = 1 - Math.exp(-6.0 * dt);
+      this.camBlend += (targetBlend - this.camBlend) * modeDamp;
+      if (Math.abs(this.camBlend - targetBlend) < 0.001) {
+        this.camBlend = targetBlend;
+      }
+    }
+
     // Subtle 2.0-world-unit aim-lead bias toward locked target so camera leans into line of fire
     let aimLeadX = 0;
     let aimLeadZ = 0;
@@ -2113,11 +2185,33 @@ export class ThreeCombatRenderer {
       }
     }
 
-    const desiredCamY = this.baseCamY;
-    const desiredCamZ = pz + 23.5;
-    const desiredCamX = clamp(px * 0.72 + aimLeadX, -11.5, 11.5);
-    const desiredLookX = clamp(px * 0.82 + aimLeadX * 1.4, -13.5, 13.5);
-    const desiredLookZ = pz - 8.5 + aimLeadZ;
+    // Mode A: Tactical low-angle 3/4 cinematic chase camera
+    const tacCamY = this.baseCamY;
+    const tacCamZ = pz + 23.5;
+    const tacCamX = clamp(px * 0.72 + aimLeadX, -11.5, 11.5);
+    const tacLookX = clamp(px * 0.82 + aimLeadX * 1.4, -13.5, 13.5);
+    const tacLookZ = pz - 8.5 + aimLeadZ;
+
+    // Mode B: Archero steep top-down overhead camera (high Y ~30-31.5, minimal Z tilt ~7.8, wide arena sightline)
+    const archCamY = clamp(this.baseCamY + 3.2, 29.0, 32.0);
+    const archCamZ = pz + 7.8;
+    const archCamX = clamp(px * 0.42 + aimLeadX * 0.25, -7.2, 7.2);
+    const archLookX = clamp(px * 0.45 + aimLeadX * 0.3, -7.8, 7.8);
+    const archLookZ = pz - 1.2 + aimLeadZ * 0.25;
+
+    const b = this.camBlend;
+    const desiredCamX = tacCamX + (archCamX - tacCamX) * b;
+    const desiredCamY = tacCamY + (archCamY - tacCamY) * b;
+    const desiredCamZ = tacCamZ + (archCamZ - tacCamZ) * b;
+    const desiredLookX = tacLookX + (archLookX - tacLookX) * b;
+    const desiredLookZ = tacLookZ + (archLookZ - tacLookZ) * b;
+
+    const desiredFov = 46 + (42 - 46) * b;
+    if (Math.abs(this.currentFov - desiredFov) > 0.02) {
+      this.currentFov = desiredFov;
+      this.camera.fov = desiredFov;
+      this.camera.updateProjectionMatrix();
+    }
 
     if (!this.camInitialized) {
       this.camPosX = desiredCamX;
@@ -2135,10 +2229,11 @@ export class ThreeCombatRenderer {
       this.camLookZ += (desiredLookZ - this.camLookZ) * damp;
     }
 
-    // Subtle dynamic recoil kick (-0.25 Z nudge on muzzle flash)
+    // Subtle dynamic recoil kick (-0.25 Z nudge on muzzle flash, softened in Archero overhead mode)
+    const recoilScale = 1 - b * 0.6;
     if (state.player.muzzleFlashTimer > 0) {
       const flashRatio = clamp(state.player.muzzleFlashTimer / 0.06, 0, 1);
-      const targetRecoil = -0.25 * flashRatio;
+      const targetRecoil = -0.25 * flashRatio * recoilScale;
       this.camRecoilZ = Math.min(this.camRecoilZ, targetRecoil);
     } else {
       this.camRecoilZ *= Math.exp(-16 * dt);
@@ -2208,17 +2303,25 @@ export class ThreeCombatRenderer {
     if (player.muzzleFlashTimer > 0 && isMelee) {
       const ratio = clamp(player.muzzleFlashTimer / 0.14, 0, 1);
       const isHeavy = player.weaponKind === 'breach_axe';
-      this.muzzleLight.color.setHex(isHeavy ? 0xff9d3b : 0xc9df42);
-      this.muzzleLight.position.set(px + dirX * 1.4, 1.35, pz + dirZ * 1.4);
-      this.muzzleLight.intensity = (isHeavy ? 68 : 48) * ratio;
+      if (this.lowGraphics) {
+        this.muzzleLight.intensity = 0;
+      } else {
+        this.muzzleLight.color.setHex(isHeavy ? 0xff9d3b : 0xc9df42);
+        this.muzzleLight.position.set(px + dirX * 1.4, 1.35, pz + dirZ * 1.4);
+        this.muzzleLight.intensity = (isHeavy ? 68 : 48) * ratio;
+      }
       this.muzzleFlashMesh.visible = false;
     } else if (player.muzzleFlashTimer > 0) {
       const ratio = clamp(player.muzzleFlashTimer / 0.06, 0, 1);
       const isRail = player.weaponKind === 'railgun' || player.weaponKind === 'sniper';
-      this.muzzleLight.color.setHex(player.weaponKind === 'railgun' ? 0x7ce8ff : 0xffbe52);
-      this.muzzleLight.position.set(mx + dirX * 0.45, my + 0.25, mz + dirZ * 0.45);
-      const burstPeak = isRail ? 135 : player.weaponKind === 'shotgun' ? 122 : 102;
-      this.muzzleLight.intensity = burstPeak * ratio;
+      if (this.lowGraphics) {
+        this.muzzleLight.intensity = 0;
+      } else {
+        this.muzzleLight.color.setHex(player.weaponKind === 'railgun' ? 0x7ce8ff : 0xffbe52);
+        this.muzzleLight.position.set(mx + dirX * 0.45, my + 0.25, mz + dirZ * 0.45);
+        const burstPeak = isRail ? 135 : player.weaponKind === 'shotgun' ? 122 : 102;
+        this.muzzleLight.intensity = burstPeak * ratio;
+      }
 
       this.muzzleFlashMat.color.setHex(player.weaponKind === 'railgun' ? 0x9cf3ff : 0xffdf8a);
       this.muzzleFlashMat.opacity = 0.85 * ratio;
@@ -2297,6 +2400,13 @@ export class ThreeCombatRenderer {
   }
 
   private syncDynamicLights(state: CombatRenderState): void {
+    if (this.lowGraphics) {
+      for (let i = 0; i < this.maxDynamicLights; i++) {
+        this.dynamicLights[i].intensity = 0;
+      }
+      return;
+    }
+
     const src = state.dynamicLights;
     const count = Math.min(src.length, this.maxDynamicLights);
 
@@ -2366,15 +2476,15 @@ export class ThreeCombatRenderer {
       this.activeIds.add(e.id);
 
       let entry = this.enemyMap.get(e.id);
-      if (!entry || entry.kind !== e.kind) {
+      if (!entry || entry.kind !== e.kind || entry.bossVariant !== e.bossVariant) {
         if (entry) {
           this.scene.remove(entry.rig.group);
           disposeObject3D(entry.rig.group);
         }
-        const rig = createEnemyRig(e.kind, e.radius * SCALE);
+        const rig = createEnemyRig(e.kind, e.radius * SCALE, e.bossVariant);
         rig.group.scale.setScalar(1.32);
         this.scene.add(rig.group);
-        entry = { kind: e.kind, rig };
+        entry = { kind: e.kind, bossVariant: e.bossVariant, rig };
         this.enemyMap.set(e.id, entry);
       }
 
@@ -2617,76 +2727,55 @@ export class ThreeCombatRenderer {
     arenaH: number,
     runTime: number
   ): void {
-    this.activeIds.clear();
+    let acidUsed = 0;
+    let cryoUsed = 0;
+    const lowQ = this.lowGraphics ? 1.0 : 0.0;
 
     for (let i = 0; i < hazards.length; i++) {
       const h = hazards[i];
-      this.activeIds.add(h.id);
+      const life = clamp(h.lifeRatio, 0, 1);
+      if (life <= 0.001) continue;
 
-      let visual = this.hazardMap.get(h.id);
-      if (!visual || visual.kind !== h.kind) {
-        if (visual) {
-          this.scene.remove(visual.group);
-          visual.poolMaterial.dispose();
-          visual.ringMaterial.dispose();
-        }
-        const isAcid = h.kind === 'acid';
-        const group = new THREE.Group();
+      const wx = this.toWorldX(h.x, arenaW);
+      const wz = this.toWorldZ(h.y, arenaH);
+      const worldR = Math.max(0.5, h.radius * SCALE);
 
-        const poolMaterial = new THREE.MeshStandardMaterial({
-          color: isAcid ? 0x3b6e1c : 0x2c7894,
-          emissive: isAcid ? 0x59b820 : 0x38c2eb,
-          emissiveIntensity: 0.78,
-          roughness: isAcid ? 0.12 : 0.25,
-          metalness: 0.12,
-          transparent: true,
-          opacity: 0.68,
-          depthWrite: false,
-        });
-        const poolMesh = new THREE.Mesh(this.unitCircleXZ, poolMaterial);
-        poolMesh.position.y = 0.044;
-        poolMesh.renderOrder = 2;
-        group.add(poolMesh);
+      if (h.kind === 'acid') {
+        if (acidUsed >= MAX_ACID_POOLS) continue;
+        const slot = this.acidPoolPool[acidUsed++];
+        const pulse = 1 + Math.sin(runTime * 4.2 + h.id) * 0.025;
+        // 2.35x diameter plane gives generous margin for irregular organic splattered puddle edges
+        const size = worldR * 2.35 * pulse;
+        slot.mesh.visible = true;
+        slot.mesh.position.set(wx, 0.046 + (acidUsed % 4) * 0.0015, wz);
+        slot.mesh.scale.set(size, 1, size);
 
-        const ringMaterial = new THREE.MeshBasicMaterial({
-          color: isAcid ? 0x9bf542 : 0x72e6ff,
-          transparent: true,
-          opacity: 0.55,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const ringMesh = new THREE.Mesh(this.unitRingXZ, ringMaterial);
-        ringMesh.position.y = 0.052;
-        ringMesh.renderOrder = 2;
-        group.add(ringMesh);
+        const u = slot.material.uniforms;
+        if (u.uTime) u.uTime.value = runTime;
+        if (u.uLife) u.uLife.value = life;
+        if (u.uSeed) u.uSeed.value = (h.id * 1.618) % 97;
+        if (u.uLowQuality) u.uLowQuality.value = lowQ;
+      } else {
+        if (cryoUsed >= MAX_CRYO_ZONES) continue;
+        const slot = this.cryoZonePool[cryoUsed++];
+        const size = worldR * 2.3;
+        slot.mesh.visible = true;
+        slot.mesh.position.set(wx, 0.05 + (cryoUsed % 4) * 0.0015, wz);
+        slot.mesh.scale.set(size, 1, size);
 
-        this.scene.add(group);
-        visual = { kind: h.kind, group, poolMaterial, ringMaterial };
-        this.hazardMap.set(h.id, visual);
+        const u = slot.material.uniforms;
+        if (u.uTime) u.uTime.value = runTime;
+        if (u.uLife) u.uLife.value = life;
+        if (u.uSeed) u.uSeed.value = (h.id * 2.317) % 97;
+        if (u.uLowQuality) u.uLowQuality.value = lowQ;
       }
-
-      const fade = clamp(h.lifeRatio * 2.6, 0, 1);
-      const pulse = 1 + Math.sin(runTime * 5.5 + h.id) * 0.03;
-      const r = Math.max(0.5, h.radius * SCALE) * pulse;
-
-      visual.group.position.set(
-        this.toWorldX(h.x, arenaW),
-        0,
-        this.toWorldZ(h.y, arenaH)
-      );
-      visual.group.scale.set(r, 1, r);
-      visual.poolMaterial.opacity = 0.62 * fade;
-      visual.poolMaterial.emissiveIntensity = 0.65 + Math.sin(runTime * 7 + h.id) * 0.18;
-      visual.ringMaterial.opacity = 0.55 * fade;
     }
 
-    for (const [id, visual] of this.hazardMap.entries()) {
-      if (!this.activeIds.has(id)) {
-        this.scene.remove(visual.group);
-        visual.poolMaterial.dispose();
-        visual.ringMaterial.dispose();
-        this.hazardMap.delete(id);
-      }
+    for (let i = acidUsed; i < MAX_ACID_POOLS; i++) {
+      this.acidPoolPool[i].mesh.visible = false;
+    }
+    for (let i = cryoUsed; i < MAX_CRYO_ZONES; i++) {
+      this.cryoZonePool[i].mesh.visible = false;
     }
   }
 
@@ -2757,8 +2846,9 @@ export class ThreeCombatRenderer {
     arenaH: number
   ): void {
     let used = 0;
+    const maxTrails = this.lowGraphics ? Math.floor(MAX_SMOKE_TRAILS * 0.4) : MAX_SMOKE_TRAILS;
 
-    for (let i = 0; i < trails.length && used < MAX_SMOKE_TRAILS; i++) {
+    for (let i = 0; i < trails.length && used < maxTrails; i++) {
       const st = trails[i];
       const x0 = this.toWorldX(st.x0, arenaW);
       const z0 = this.toWorldZ(st.y0, arenaH);
@@ -2792,9 +2882,11 @@ export class ThreeCombatRenderer {
   private syncEmpPulses(
     pulses: RenderEmpPulse[] | undefined,
     arenaW: number,
-    arenaH: number
+    arenaH: number,
+    runTime: number
   ): void {
     let used = 0;
+    const lowQ = this.lowGraphics ? 1.0 : 0.0;
 
     if (pulses && pulses.length > 0) {
       const count = Math.min(pulses.length, MAX_EMP_PULSES);
@@ -2806,27 +2898,33 @@ export class ThreeCombatRenderer {
         const slot = this.empPulsePool[used++];
         const wx = this.toWorldX(pulse.x, arenaW);
         const wz = this.toWorldZ(pulse.y, arenaH);
-        const worldR = Math.max(0.25, pulse.radius * SCALE);
+        const worldR = Math.max(0.35, pulse.radius * SCALE);
 
-        // Crisp leading cyan-electric shockwave edge (#6ee7ff)
-        slot.outerMesh.visible = true;
-        slot.outerMesh.position.set(wx, 0.22, wz);
-        slot.outerMesh.scale.set(worldR, 1, worldR);
-        slot.outerMat.opacity = clamp(Math.pow(life, 0.72) * 0.9, 0, 0.95);
+        // Ground-plane multi-layered jagged electric lightning-arc shockwave shader
+        const planeSize = worldR * 2.24;
+        slot.mesh.visible = true;
+        slot.mesh.position.set(wx, 0.22 + used * 0.004, wz);
+        slot.mesh.scale.set(planeSize, 1, planeSize);
 
-        // Trailing chartreuse-lime harmonic EMP corona (#c9df42)
-        const innerR = worldR * 0.94;
-        slot.innerMesh.visible = true;
-        slot.innerMesh.position.set(wx, 0.215, wz);
-        slot.innerMesh.scale.set(innerR, 1, innerR);
-        slot.innerMat.opacity = clamp(Math.pow(life, 1.15) * 0.44, 0, 0.55);
+        const u = slot.material.uniforms;
+        if (u.uTime) u.uTime.value = runTime;
+        if (u.uLife) u.uLife.value = life;
+        if (u.uSeed) u.uSeed.value = i * 3.17;
+        if (u.uLowQuality) u.uLowQuality.value = lowQ;
+
+        // Vertical 3D ionized plasma collar so the EMP blast pops dramatically in 3D space
+        const wallH = 0.32 + life * 0.95;
+        slot.wallMesh.visible = true;
+        slot.wallMesh.position.set(wx, wallH * 0.38, wz);
+        slot.wallMesh.scale.set(worldR * 0.94, wallH, worldR * 0.94);
+        slot.wallMat.opacity = clamp(Math.pow(life, 0.85) * 0.48, 0, 0.56);
       }
     }
 
     for (let i = used; i < MAX_EMP_PULSES; i++) {
       const slot = this.empPulsePool[i];
-      slot.outerMesh.visible = false;
-      slot.innerMesh.visible = false;
+      slot.mesh.visible = false;
+      slot.wallMesh.visible = false;
     }
   }
 
@@ -2872,7 +2970,8 @@ export class ThreeCombatRenderer {
     arenaW: number,
     arenaH: number
   ): void {
-    const count = Math.min(shells.length, MAX_SHELLS);
+    const maxShells = this.lowGraphics ? Math.floor(MAX_SHELLS * 0.4) : MAX_SHELLS;
+    const count = Math.min(shells.length, maxShells);
 
     for (let i = 0; i < count; i++) {
       const s = shells[i];
@@ -2903,6 +3002,10 @@ export class ThreeCombatRenderer {
     let ichorCount = 0;
     let smokeCount = 0;
 
+    const maxSparks = this.lowGraphics ? Math.floor(MAX_SPARKS * 0.4) : MAX_SPARKS;
+    const maxSmoke = this.lowGraphics ? Math.floor(MAX_SMOKE_PUFFS * 0.4) : MAX_SMOKE_PUFFS;
+    const maxIchor = this.lowGraphics ? Math.floor(MAX_ICHOR_DROPLETS * 0.4) : MAX_ICHOR_DROPLETS;
+
     this._camQuat.copy(this.camera.quaternion);
 
     for (let i = 0; i < sparks.length; i++) {
@@ -2916,7 +3019,7 @@ export class ThreeCombatRenderer {
       this._color.set(p.color || '#ffaa44');
 
       if (p.kind === 'spark' || p.kind === 'cryo') {
-        if (sparkCount >= MAX_SPARKS) continue;
+        if (sparkCount >= maxSparks) continue;
         this._dummy.position.set(wx, wy, wz);
         const speed = Math.hypot(p.vx, p.vy);
         if (speed > 1) {
@@ -2932,7 +3035,7 @@ export class ThreeCombatRenderer {
         this.sparkInstanced.setColorAt(sparkCount, this._color);
         sparkCount++;
       } else if (p.kind === 'smoke') {
-        if (smokeCount >= MAX_SMOKE_PUFFS) continue;
+        if (smokeCount >= maxSmoke) continue;
         const grow = 0.75 + (1 - life) * 1.45;
         this._dummy.position.set(wx, wy + 0.25, wz);
         this._dummy.quaternion.copy(this._camQuat);
@@ -2945,7 +3048,7 @@ export class ThreeCombatRenderer {
         smokeCount++;
       } else {
         // 'ichor' | 'debris'
-        if (ichorCount >= MAX_ICHOR_DROPLETS) continue;
+        if (ichorCount >= maxIchor) continue;
         this._dummy.position.set(wx, wy, wz);
         this._dummy.rotation.set(life * 4, life * 6, 0);
         this._dummy.scale.setScalar(sizeScale * (0.45 + life * 0.75));
@@ -2997,17 +3100,21 @@ export class ThreeCombatRenderer {
     attr.needsUpdate = true;
 
     // 2. Burning Armored Tank Wreck: Shadow-Casting Blazing Firelight (68..88), Flames, Embers & Dark Smoke
-    const flicker =
-      78.0 +
-      Math.sin(runTime * 11.3) * 5.2 +
-      Math.sin(runTime * 23.7) * 3.1 +
-      Math.cos(runTime * 6.1) * 1.9;
-    this.fireLight.intensity = clamp(flicker, 68, 88);
-    this.fireLight.position.set(
-      WRECK_POS_X + 1.2 + Math.sin(runTime * 14.2) * 0.16,
-      3.4 + Math.cos(runTime * 17.5) * 0.12,
-      WRECK_POS_Z + 1.2 + Math.cos(runTime * 12.1) * 0.16
-    );
+    if (this.lowGraphics) {
+      this.fireLight.intensity = 0;
+    } else {
+      const flicker =
+        78.0 +
+        Math.sin(runTime * 11.3) * 5.2 +
+        Math.sin(runTime * 23.7) * 3.1 +
+        Math.cos(runTime * 6.1) * 1.9;
+      this.fireLight.intensity = clamp(flicker, 68, 88);
+      this.fireLight.position.set(
+        WRECK_POS_X + 1.2 + Math.sin(runTime * 14.2) * 0.16,
+        3.4 + Math.cos(runTime * 17.5) * 0.12,
+        WRECK_POS_Z + 1.2 + Math.cos(runTime * 12.1) * 0.16
+      );
+    }
 
     if (this.wreckCoreMat) {
       this.wreckCoreMat.emissiveIntensity = 2.0 + Math.sin(runTime * 13.4) * 0.55;
@@ -3070,16 +3177,20 @@ export class ThreeCombatRenderer {
     for (let b = 0; b < this.brazierLights.length; b++) {
       const br = this.brazierLights[b];
       if (br.light) {
-        const bFlicker =
-          42.0 +
-          Math.sin(runTime * 12.6 + br.phase) * 3.4 +
-          Math.cos(runTime * 21.3 + br.phase * 1.7) * 2.2;
-        br.light.intensity = clamp(bFlicker, 36, 48);
-        br.light.position.set(
-          br.baseX + Math.sin(runTime * 15.1 + br.phase) * 0.08,
-          2.25 + Math.cos(runTime * 18.4 + br.phase) * 0.06,
-          br.baseZ + Math.cos(runTime * 13.7 + br.phase) * 0.08
-        );
+        if (this.lowGraphics) {
+          br.light.intensity = 0;
+        } else {
+          const bFlicker =
+            42.0 +
+            Math.sin(runTime * 12.6 + br.phase) * 3.4 +
+            Math.cos(runTime * 21.3 + br.phase * 1.7) * 2.2;
+          br.light.intensity = clamp(bFlicker, 36, 48);
+          br.light.position.set(
+            br.baseX + Math.sin(runTime * 15.1 + br.phase) * 0.08,
+            2.25 + Math.cos(runTime * 18.4 + br.phase) * 0.06,
+            br.baseZ + Math.cos(runTime * 13.7 + br.phase) * 0.08
+          );
+        }
       }
 
       const bp = br.emberPositions;
@@ -3163,11 +3274,18 @@ export class ThreeCombatRenderer {
 
       const ex = this.toWorldX(e.x, state.arenaW);
       const ez = this.toWorldZ(e.y, state.arenaH);
-      const barY = (e.kind === 'charger' ? 2.85 : e.kind === 'spitter' ? 2.3 : 1.85) * 1.25;
+      const barY =
+        (e.kind === 'charger' || e.kind === 'shielder'
+          ? 2.85
+          : e.kind === 'spitter' || e.kind === 'wraith'
+            ? 2.35
+            : e.kind === 'bomber'
+              ? 2.05
+              : 1.85) * 1.25;
       const pt = this.projectWorld(ex, barY, ez);
       if (!pt.visible) continue;
 
-      const barW = e.kind === 'charger' ? 32 : 24;
+      const barW = e.kind === 'charger' || e.kind === 'shielder' ? 32 : 24;
       const barH = 3.5;
       const bx = Math.round(pt.x - barW * 0.5);
       const by = Math.round(pt.y - 6);
@@ -3445,20 +3563,35 @@ export class ThreeCombatRenderer {
       if (e.kind === 'boss') {
         const pulse = 0.5 + 0.5 * Math.sin(state.runTime * 7.5);
         const bossR = 3.4 + pulse * 1.1;
+        const bossRingRgb =
+          e.bossVariant === 1
+            ? '255, 68, 52'
+            : e.bossVariant === 2
+              ? '178, 102, 255'
+              : '255, 170, 43';
+        const bossFill =
+          e.bossVariant === 1 ? '#ff4434' : e.bossVariant === 2 ? '#b266ff' : '#ffaa2b';
         ctx.beginPath();
         ctx.arc(cx + bx, cy + by, bossR + 2.2, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(255, 170, 43, ${(0.35 + pulse * 0.45).toFixed(2)})`;
+        ctx.strokeStyle = `rgba(${bossRingRgb}, ${(0.35 + pulse * 0.45).toFixed(2)})`;
         ctx.lineWidth = 1.1;
         ctx.stroke();
 
         ctx.beginPath();
         ctx.arc(cx + bx, cy + by, bossR, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffaa2b';
+        ctx.fillStyle = bossFill;
         ctx.fill();
       } else {
         ctx.beginPath();
-        ctx.arc(cx + bx, cy + by, 2.1, 0, Math.PI * 2);
-        ctx.fillStyle = '#ff4b3e';
+        ctx.arc(cx + bx, cy + by, e.kind === 'shielder' || e.kind === 'charger' ? 2.5 : 2.1, 0, Math.PI * 2);
+        ctx.fillStyle =
+          e.kind === 'bomber'
+            ? '#ff8426'
+            : e.kind === 'wraith'
+              ? '#b266ff'
+              : e.kind === 'shielder'
+                ? '#55d8ff'
+                : '#ff4b3e';
         ctx.fill();
       }
     }
@@ -3537,12 +3670,17 @@ export class ThreeCombatRenderer {
     }
     this.mortarMap.clear();
 
-    for (const visual of this.hazardMap.values()) {
-      this.scene.remove(visual.group);
-      visual.poolMaterial.dispose();
-      visual.ringMaterial.dispose();
+    for (const slot of this.acidPoolPool) {
+      this.scene.remove(slot.mesh);
+      slot.material.dispose();
     }
-    this.hazardMap.clear();
+    this.acidPoolPool.length = 0;
+
+    for (const slot of this.cryoZonePool) {
+      this.scene.remove(slot.mesh);
+      slot.material.dispose();
+    }
+    this.cryoZonePool.length = 0;
 
     // Dispose tracer & smoke trail pools
     (Object.keys(this.tracerPools) as TracerKind[]).forEach((kind) => {
@@ -3556,10 +3694,10 @@ export class ThreeCombatRenderer {
       slot.material.dispose();
     }
     for (const slot of this.empPulsePool) {
-      this.scene.remove(slot.outerMesh);
-      this.scene.remove(slot.innerMesh);
-      slot.outerMat.dispose();
-      slot.innerMat.dispose();
+      this.scene.remove(slot.mesh);
+      this.scene.remove(slot.wallMesh);
+      slot.material.dispose();
+      slot.wallMat.dispose();
     }
     this.empPulsePool.length = 0;
 
@@ -3576,8 +3714,7 @@ export class ThreeCombatRenderer {
     this.unitPlaneXZ.dispose();
     this.unitCircleXZ.dispose();
     this.unitRingXZ.dispose();
-    this.empOuterRingGeom.dispose();
-    this.empInnerRingGeom.dispose();
+    this.empWallGeom.dispose();
     this.meleeCrescentGeom.dispose();
     this.mortarProjGeom.dispose();
     this.tracerGeom.dispose();

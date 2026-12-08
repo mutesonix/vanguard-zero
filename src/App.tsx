@@ -483,6 +483,17 @@ export default function App() {
     commitSave((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }), false);
   }, [commitSave]);
 
+  const handleToggleCameraMode = useCallback(() => {
+    soundEngine.playUiClick();
+    commitSave(
+      (prev) => ({
+        ...prev,
+        cameraMode: prev.cameraMode === 'archero' ? 'tactical' : 'archero',
+      }),
+      false
+    );
+  }, [commitSave]);
+
   const combatPaused = Boolean(perkChoices || waveSummary || runOverSummary);
 
   return (
@@ -535,6 +546,8 @@ export default function App() {
               onRunOver={handleRunOver}
               onRetreatToBase={handleRetreatToBase}
               onToggleSound={handleToggleSound}
+              cameraMode={saveData.cameraMode}
+              onToggleCameraMode={handleToggleCameraMode}
             />
 
             {perkChoices && (

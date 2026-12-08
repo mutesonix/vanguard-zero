@@ -183,6 +183,8 @@ export function normalizeSaveData(raw: unknown): PlayerSaveData {
     },
     inventory,
     soundEnabled: typeof obj.soundEnabled === 'boolean' ? obj.soundEnabled : true,
+    cameraMode: obj.cameraMode === 'archero' ? 'archero' : 'tactical',
+    graphicsQuality: obj.graphicsQuality === 'low' ? 'low' : 'high',
     updatedAt,
   };
 }

@@ -677,9 +677,14 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 {/* Operator Portrait */}
                 <div className="relative flex-1 min-h-[122px] overflow-hidden bg-[#090c0e]">
                   <img
-                    src="/assets/lobby-operator-snow.jpg"
+                    src={activeOperator.portraitPath}
                     alt={activeOperator.callsign}
                     draggable={false}
+                    onError={(e) => {
+                      if (!e.currentTarget.src.endsWith('/assets/lobby-operator-snow.jpg')) {
+                        e.currentTarget.src = '/assets/lobby-operator-snow.jpg';
+                      }
+                    }}
                     className="w-full h-full object-cover object-top select-none"
                   />
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0d1113] via-[#0d1113]/25 to-transparent" />
@@ -1238,9 +1243,14 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         style={{ borderColor: `${op.accentColor}88` }}
                       >
                         <img
-                          src="/assets/lobby-operator-snow.jpg"
+                          src={op.portraitPath}
                           alt={op.callsign}
                           draggable={false}
+                          onError={(e) => {
+                            if (!e.currentTarget.src.endsWith('/assets/lobby-operator-snow.jpg')) {
+                              e.currentTarget.src = '/assets/lobby-operator-snow.jpg';
+                            }
+                          }}
                           className={[
                             'w-full h-full object-cover object-top',
                             !isUnlocked ? 'grayscale opacity-55' : '',

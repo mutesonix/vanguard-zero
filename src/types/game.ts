@@ -29,6 +29,8 @@ export type GearKind =
 export type GearCategory = 'weapon' | 'armor' | 'helmet' | 'support' | 'chip' | 'boots';
 export type GearTier = 1 | 2 | 3 | 4 | 5;
 export type OperatorId = 'vanguard' | 'ghost' | 'ironclad' | 'valkyrie';
+export type CameraMode = 'tactical' | 'archero';
+export type GraphicsQuality = 'high' | 'low';
 
 export interface GearItem {
   id: string;
@@ -88,6 +90,8 @@ export interface PlayerSaveData {
   equipped: EquippedLoadout;
   inventory: (GearItem | null)[]; // Unlimited stash (rows of 4/5)
   soundEnabled: boolean;
+  cameraMode: CameraMode;
+  graphicsQuality: GraphicsQuality;
   updatedAt: string;
 }
 
@@ -122,6 +126,7 @@ export interface OperatorDefinition {
   id: OperatorId;
   callsign: string;
   role: string;
+  portraitPath: string;
   traitName: string;
   traitSummary: string;
   costCredits?: number;

@@ -1568,7 +1568,11 @@ function buildInsectLeg(
   };
 }
 
-export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig {
+export function createEnemyRig(
+  kind: RenderEnemyKind,
+  radius: number,
+  bossVariant: 0 | 1 | 2 = 0
+): EnemyRig {
   const group = new THREE.Group();
   const bodyGroup = new THREE.Group();
   group.add(bodyGroup);
@@ -1578,8 +1582,17 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
 
   // Soft ground contact shadow disc
   const shadowRadius =
-    kind === 'boss' ? worldR * 1.15 : kind === 'charger' ? worldR * 1.1 : worldR * 1.05;
-  const contactShadow = createContactShadowDisc(shadowRadius, kind === 'boss' ? 0.66 : 0.52);
+    kind === 'boss'
+      ? worldR * 1.15
+      : kind === 'charger' || kind === 'shielder'
+        ? worldR * 1.1
+        : kind === 'wraith'
+          ? worldR * 0.92
+          : worldR * 1.05;
+  const contactShadow = createContactShadowDisc(
+    shadowRadius,
+    kind === 'boss' ? 0.66 : kind === 'wraith' ? 0.38 : 0.52
+  );
   group.add(contactShadow);
 
   const chitinBaseColor =
@@ -1593,7 +1606,17 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
             ? 0x261d2b
             : kind === 'flanker'
               ? 0x1e2c2e
-              : 0x2c201e;
+              : kind === 'bomber'
+                ? 0x261c16
+                : kind === 'shielder'
+                  ? 0x1c252b
+                  : kind === 'wraith'
+                    ? 0x1a1328
+                    : bossVariant === 1
+                      ? 0x2d1516
+                      : bossVariant === 2
+                        ? 0x1c122d
+                        : 0x2c201e;
 
   const chitinMat = new THREE.MeshStandardMaterial({
     color: chitinBaseColor,
@@ -1604,7 +1627,12 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
   });
 
   const darkClawMat = new THREE.MeshStandardMaterial({
-    color: kind === 'stalker' ? 0x18111c : 0x151714,
+    color:
+      kind === 'stalker' || kind === 'wraith' || (kind === 'boss' && bossVariant === 2)
+        ? 0x181122
+        : kind === 'bomber'
+          ? 0x17110e
+          : 0x151714,
     roughness: 0.28,
     metalness: 0.34,
   });
@@ -1617,19 +1645,44 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
           ? 0x4b747a
           : kind === 'stalker'
             ? 0x3b2c44
-            : 0x3b3531,
+            : kind === 'bomber'
+              ? 0x3b2820
+              : kind === 'shielder'
+                ? 0x3c5261
+                : kind === 'wraith'
+                  ? 0x422a66
+                  : bossVariant === 1
+                    ? 0x7c2320
+                    : bossVariant === 2
+                      ? 0x452a70
+                      : 0x3b3531,
     bumpMap: chitinBump,
     bumpScale: 0.025,
-    roughness: kind === 'flanker' ? 0.26 : 0.30,
-    metalness: kind === 'flanker' ? 0.64 : 0.58,
+    roughness: kind === 'flanker' || kind === 'shielder' ? 0.26 : 0.30,
+    metalness: kind === 'flanker' || kind === 'shielder' ? 0.66 : 0.58,
   });
 
+  const eyeColorHex =
+    kind === 'stalker'
+      ? 0xff5228
+      : kind === 'flanker'
+        ? 0xffd27a
+        : kind === 'bomber'
+          ? 0xff8822
+          : kind === 'shielder'
+            ? 0x55e2ff
+            : kind === 'wraith'
+              ? 0x55eeff
+              : bossVariant === 1
+                ? 0xff3624
+                : bossVariant === 2
+                  ? 0x55eeff
+                  : 0xf25822;
+
   const eyeMat = new THREE.MeshStandardMaterial({
-    color: kind === 'stalker' ? 0xff5228 : kind === 'flanker' ? 0xffd27a : 0xf25822,
-    emissive: new THREE.Color(
-      kind === 'stalker' ? 0xff421c : kind === 'flanker' ? 0xf5b842 : 0xe64616
-    ),
-    emissiveIntensity: kind === 'stalker' ? 1.55 : 1.35,
+    color: eyeColorHex,
+    emissive: new THREE.Color(eyeColorHex),
+    emissiveIntensity: kind === 'stalker' || kind === 'wraith' ? 1.65 : 1.35,
     roughness: 0.16,
     metalness: 0.12,
   });
@@ -1643,6 +1696,7 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
   let mandibles: [THREE.Group, THREE.Group] | null = null;
   let antennae: [THREE.Group, THREE.Group] | null = null;
   let tailGroup: THREE.Group | null = null;
+  let floatRingMesh: THREE.Mesh | null = null;
 
   if (kind === 'swarmer') {
     const s = worldR / 1.25;
@@ -2152,9 +2206,300 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
         legs.push(leg);
       }
     }
+  } else if (kind === 'bomber') {
+    // 'bomber' (Bile Volatile): hunched dark-chitin alien with large pulsing molten orange-amber explosive sac on back
+    const s = worldR / 1.3;
+    bodyGroup.scale.setScalar(s);
+
+    // Hunched forward-leaning dark chitin thorax
+    const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.46, 10, 8), chitinMat);
+    thorax.scale.set(1.18, 0.66, 0.82);
+    thorax.position.set(0.24, 0.48, 0);
+    thorax.rotation.z = -0.22;
+    bodyGroup.add(thorax);
+
+    // Hunched forward head with glowing orange ocular slits
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 9, 7), chitinMat);
+    head.scale.set(1.12, 0.72, 0.90);
+    head.position.set(0.76, 0.36, 0);
+    bodyGroup.add(head);
+
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.048, 0.10), eyeMat);
+      eye.position.set(0.95, 0.41, side * 0.12);
+      eye.rotation.y = side * 0.32;
+      bodyGroup.add(eye);
+    }
+
+    // Small snapping front mandibles
+    const leftMand = new THREE.Group();
+    leftMand.position.set(0.90, 0.28, -0.13);
+    const lJaw = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.32, 5), darkClawMat);
+    lJaw.rotation.z = -Math.PI * 0.5;
+    lJaw.rotation.y = -0.26;
+    lJaw.position.set(0.14, 0, 0.03);
+    leftMand.add(lJaw);
+
+    const rightMand = new THREE.Group();
+    rightMand.position.set(0.90, 0.28, 0.13);
+    const rJaw = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.32, 5), darkClawMat);
+    rJaw.rotation.z = -Math.PI * 0.5;
+    rJaw.rotation.y = 0.26;
+    rJaw.position.set(0.14, 0, -0.03);
+    rightMand.add(rJaw);
+
+    bodyGroup.add(leftMand, rightMand);
+    mandibles = [leftMand, rightMand];
+
+    // Large pulsing molten orange-amber explosive sac on back (#ff6a1a / #ffaa22)
+    pulseSacMat = new THREE.MeshStandardMaterial({
+      color: 0xff6a1a,
+      emissive: new THREE.Color(0xff7718),
+      emissiveIntensity: 1.35,
+      roughness: 0.16,
+      metalness: 0.06,
+      transparent: true,
+      opacity: 0.94,
+    });
+    const sac = new THREE.Mesh(new THREE.SphereGeometry(0.68, 14, 12), pulseSacMat);
+    sac.scale.set(1.16, 1.02, 0.98);
+    sac.position.set(-0.26, 0.92, 0);
+    bodyGroup.add(sac);
+    pulseSacMesh = sac;
+
+    // Bright molten amber inner core inside the sac
+    const magmaCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffcc44,
+      transparent: true,
+      opacity: 0.72,
+    });
+    const magmaCore = new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 8), magmaCoreMat);
+    sac.add(magmaCore);
+
+    // Charred chitin spine ribs cradling the explosive sac
+    for (const side of [-1, 1]) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.12, 0.12), armorPlateMat);
+      rib.position.set(-0.22, 0.64, side * 0.56);
+      rib.rotation.z = 0.24;
+      rib.rotation.y = -side * 0.22;
+      bodyGroup.add(rib);
+    }
+
+    // 6 fast sprinting insectoid legs
+    const xOffsets = [0.44, 0.04, -0.36];
+    const yawOffsets = [0.34, 0.0, -0.36];
+    for (let i = 0; i < 3; i++) {
+      for (const side of [-1, 1]) {
+        const phase = (i + (side > 0 ? 1 : 0)) % 2 === 0 ? 0 : Math.PI;
+        const leg = buildInsectLeg(
+          chitinMat,
+          darkClawMat,
+          side,
+          xOffsets[i],
+          0.42,
+          side * 0.28,
+          0.48,
+          0.62,
+          0.08,
+          side * yawOffsets[i],
+          phase
+        );
+        bodyGroup.add(leg.pivot);
+        legs.push(leg);
+      }
+    }
+  } else if (kind === 'shielder') {
+    // 'shielder' (Carapace Bulwark): broad heavy armored alien with curved forward bio-chitin tower shield + cyan-slate veins
+    const s = worldR / 1.85;
+    bodyGroup.scale.setScalar(s);
+
+    // Broad heavy armored torso
+    const coreBody = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.88, 1.38), chitinMat);
+    coreBody.position.set(-0.18, 0.76, 0);
+    bodyGroup.add(coreBody);
+
+    // Layered heavy dorsal carapace plates
+    const backDome = new THREE.Mesh(new THREE.SphereGeometry(0.84, 12, 9), armorPlateMat);
+    backDome.scale.set(1.06, 0.64, 1.02);
+    backDome.position.set(-0.26, 1.12, 0);
+    bodyGroup.add(backDome);
+
+    // Glowing cyan-slate bio-vein material for tower shield & shoulder seams
+    creviceMat = new THREE.MeshStandardMaterial({
+      color: 0x55d8ff,
+      emissive: new THREE.Color(0x3bc8f5),
+      emissiveIntensity: 0.95,
+      roughness: 0.2,
+      metalness: 0.22,
+    });
+
+    // Curved Forward Bio-Chitin Tower Shield (+X)
+    const shieldCurve = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.06, 1.12, 1.54, 12, 1, false, -Math.PI * 0.36, Math.PI * 0.72),
+      armorPlateMat
+    );
+    shieldCurve.rotation.y = Math.PI * 0.5;
+    shieldCurve.position.set(0.20, 0.86, 0);
+    bodyGroup.add(shieldCurve);
+
+    // Reinforced central vertical shield spine & beveled front plate
+    const shieldCoreGeo = createBeveledArmorPlate(1.32, 1.48, 0.24, 0.88, 0.96, 0.05);
+    shieldCoreGeo.rotateY(Math.PI * 0.5);
+    const shieldFront = new THREE.Mesh(shieldCoreGeo, armorPlateMat);
+    shieldFront.position.set(1.16, 0.88, 0);
+    bodyGroup.add(shieldFront);
+
+    // Glowing cyan-slate bio-veins running down tower shield + flank wing guards
+    for (const side of [-1, 1]) {
+      const vein = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.18, 0.09), creviceMat);
+      vein.position.set(1.30, 0.88, side * 0.34);
+      bodyGroup.add(vein);
+
+      const wingShield = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.24, 0.20), armorPlateMat);
+      wingShield.position.set(0.92, 0.84, side * 0.82);
+      wingShield.rotation.y = side * 0.52;
+      bodyGroup.add(wingShield);
+
+      // Visor slit eyes peering over top of tower shield
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, 0.16), eyeMat);
+      eye.position.set(1.12, 1.48, side * 0.22);
+      bodyGroup.add(eye);
+    }
+
+    // Center diamond cyan core emblem on shield face
+    const shieldEmblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), creviceMat);
+    shieldEmblem.scale.set(0.45, 1.25, 0.85);
+    shieldEmblem.position.set(1.32, 0.94, 0);
+    bodyGroup.add(shieldEmblem);
+
+    // 6 stout heavy armored legs
+    const xOffsets = [0.36, -0.22, -0.78];
+    const yawOffsets = [0.22, 0.0, -0.24];
+    for (let i = 0; i < 3; i++) {
+      for (const side of [-1, 1]) {
+        const phase = (i + (side > 0 ? 1 : 0)) % 2 === 0 ? 0 : Math.PI;
+        const leg = buildInsectLeg(
+          armorPlateMat,
+          darkClawMat,
+          side,
+          xOffsets[i],
+          0.54,
+          side * 0.60,
+          0.50,
+          0.72,
+          0.16,
+          side * yawOffsets[i],
+          phase
+        );
+        bodyGroup.add(leg.pivot);
+        legs.push(leg);
+      }
+    }
+  } else if (kind === 'wraith') {
+    // 'wraith' (Phase Ravager): sleek hovering bioluminescent violet-cyan alien with swept scythe blades & glowing core
+    const s = worldR / 1.3;
+    bodyGroup.scale.setScalar(s);
+
+    // Sleek floating dark-violet elongated carapace cowl
+    const cowl = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.32, 8), chitinMat);
+    cowl.rotation.z = Math.PI * 0.5 - 0.18;
+    cowl.scale.set(0.82, 1.0, 0.92);
+    cowl.position.set(0.05, 0.96, 0);
+    bodyGroup.add(cowl);
+
+    // Swept dorsal crest fins
+    for (const side of [-1, 1]) {
+      const crest = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.07), armorPlateMat);
+      crest.position.set(-0.08, 1.24, side * 0.20);
+      crest.rotation.z = 0.28;
+      crest.rotation.y = side * 0.16;
+      bodyGroup.add(crest);
+    }
+
+    // Glowing bioluminescent violet-cyan energy core (#b266ff / #55eeff)
+    pulseSacMat = new THREE.MeshStandardMaterial({
+      color: 0xb266ff,
+      emissive: new THREE.Color(0x9b4dff),
+      emissiveIntensity: 1.55,
+      roughness: 0.14,
+      metalness: 0.15,
+    });
+    const coreOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 1), pulseSacMat);
+    coreOrb.position.set(0.18, 0.78, 0);
+    bodyGroup.add(coreOrb);
+    pulseSacMesh = coreOrb;
+
+    // Orbiting cyan psionic phase ring
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: 0x55eeff,
+      emissive: new THREE.Color(0x3ad8ff),
+      emissiveIntensity: 1.7,
+      roughness: 0.15,
+      metalness: 0.3,
+    });
+    const phaseRing = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.04, 6, 18), ringMat);
+    phaseRing.rotation.x = Math.PI * 0.5;
+    phaseRing.position.set(0.08, 0.72, 0);
+    bodyGroup.add(phaseRing);
+    floatRingMesh = phaseRing;
+
+    // Hooded predator head + twin glowing cyan eyes
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.50, 6), armorPlateMat);
+    head.rotation.z = -Math.PI * 0.5;
+    head.position.set(0.76, 1.04, 0);
+    bodyGroup.add(head);
+
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.048, 0.09), eyeMat);
+      eye.position.set(0.88, 1.06, side * 0.11);
+      eye.rotation.y = side * 0.36;
+      bodyGroup.add(eye);
+    }
+
+    // Swept floating scythe energy blades (mounted as articulated mandibles)
+    const scytheMat = new THREE.MeshStandardMaterial({
+      color: 0x55eeff,
+      emissive: new THREE.Color(0x44ccff),
+      emissiveIntensity: 1.35,
+      roughness: 0.16,
+      metalness: 0.45,
+    });
+    const buildWraithScythe = (side: number): THREE.Group => {
+      const pivot = new THREE.Group();
+      pivot.position.set(0.46, 0.86, side * 0.34);
+
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.08, 0.09), armorPlateMat);
+      arm.position.set(0.22, -0.04, side * 0.14);
+      arm.rotation.y = -side * 0.38;
+      pivot.add(arm);
+
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.86, 4), scytheMat);
+      blade.rotation.z = -Math.PI * 0.5 - 0.15;
+      blade.rotation.y = side * 0.25;
+      blade.position.set(0.62, -0.10, side * 0.16);
+      pivot.add(blade);
+
+      return pivot;
+    };
+    const leftScythe = buildWraithScythe(-1);
+    const rightScythe = buildWraithScythe(1);
+    bodyGroup.add(leftScythe, rightScythe);
+    mandibles = [leftScythe, rightScythe];
+
+    // Tapered floating lower energy tail/tendril (-X)
+    tailGroup = new THREE.Group();
+    tailGroup.position.set(-0.48, 0.82, 0);
+    bodyGroup.add(tailGroup);
+
+    const tendril = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.96, 6), armorPlateMat);
+    tendril.rotation.z = Math.PI * 0.5 + 0.16;
+    tendril.position.set(-0.42, -0.10, 0);
+    tailGroup.add(tendril);
   } else {
-    // 'boss' — Towering Brood Mother Matriarch with 8 2-joint legs & pulsing rear weak-point sac
-    const s = worldR / 3.2;
+    // 'boss' — 3 Distinct Boss Archetypes:
+    // Variant 0: HIVE MATRIARCH | Variant 1: APEX JUGGERNAUT | Variant 2: PHASE OVERLORD
+    const variantScale = bossVariant === 1 ? 1.08 : bossVariant === 2 ? 0.98 : 1.0;
+    const s = (worldR / 3.2) * variantScale;
     bodyGroup.scale.setScalar(s);
 
     // Massive armored central thorax
@@ -2174,7 +2519,7 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
       bodyGroup.add(plate);
     }
 
-    // Crowned matriarch head (+X)
+    // Crowned boss head (+X)
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 9), chitinMat);
     head.scale.set(1.02, 0.76, 1.08);
     head.position.set(1.64, 1.18, 0);
@@ -2206,6 +2551,67 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
       bodyGroup.add(eye3);
     }
 
+    // Boss Variant 1 (APEX JUGGERNAUT): Massive crimson shoulder pauldrons, frontal battering plow & twin bull horns
+    if (bossVariant === 1) {
+      creviceMat = new THREE.MeshStandardMaterial({
+        color: 0xff3b22,
+        emissive: new THREE.Color(0xff2a14),
+        emissiveIntensity: 0.75,
+        roughness: 0.2,
+        metalness: 0.15,
+      });
+
+      const ramShieldGeo = createBeveledArmorPlate(2.05, 1.24, 0.40, 0.84, 0.96, 0.07);
+      ramShieldGeo.rotateY(Math.PI * 0.5);
+      const ramShield = new THREE.Mesh(ramShieldGeo, armorPlateMat);
+      ramShield.position.set(2.18, 1.22, 0);
+      ramShield.rotation.z = 0.24;
+      bodyGroup.add(ramShield);
+
+      for (const side of [-1, 1]) {
+        const pauldron = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.68, 0.62), armorPlateMat);
+        pauldron.position.set(0.86, 1.72, side * 1.28);
+        pauldron.rotation.x = side * 0.32;
+        bodyGroup.add(pauldron);
+
+        const bullHorn = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.55, 7), darkClawMat);
+        bullHorn.rotation.z = -Math.PI * 0.5 + 0.26;
+        bullHorn.rotation.y = -side * 0.28;
+        bullHorn.position.set(2.58, 1.56, side * 0.72);
+        bodyGroup.add(bullHorn);
+
+        const vent = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.56, 0.22), creviceMat);
+        vent.position.set(1.32, 1.55, side * 1.18);
+        bodyGroup.add(vent);
+      }
+    }
+
+    // Boss Variant 2 (PHASE OVERLORD): Glowing violet-cyan psionic crown spires & orbiting halo ring
+    if (bossVariant === 2) {
+      creviceMat = new THREE.MeshStandardMaterial({
+        color: 0x55eeff,
+        emissive: new THREE.Color(0x8855ff),
+        emissiveIntensity: 1.45,
+        roughness: 0.14,
+        metalness: 0.25,
+      });
+
+      for (let i = -2; i <= 2; i++) {
+        const spireH = 1.15 - Math.abs(i) * 0.18;
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.14, spireH, 5), creviceMat);
+        spire.position.set(1.42 - Math.abs(i) * 0.14, 2.28 + (2 - Math.abs(i)) * 0.12, i * 0.36);
+        spire.rotation.z = -0.18;
+        spire.rotation.x = i * 0.18;
+        bodyGroup.add(spire);
+      }
+
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.085, 8, 24), creviceMat);
+      halo.rotation.x = Math.PI * 0.5;
+      halo.position.set(-1.55, 1.42, 0);
+      bodyGroup.add(halo);
+      floatRingMesh = halo;
+    }
+
     // Massive serrated articulated pincer mandibles
     const leftMand = new THREE.Group();
     leftMand.position.set(2.04, 0.94, -0.46);
@@ -2226,11 +2632,13 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
     bodyGroup.add(leftMand, rightMand);
     mandibles = [leftMand, rightMand];
 
-    // Pulsing crimson-amber exposed rear weak-point brood sac (-X)
+    // Pulsing exposed rear weak-point sac (-X), colored by bossVariant
+    const sacColor = bossVariant === 2 ? 0x9944ff : bossVariant === 1 ? 0xd9261c : 0xc93d1a;
+    const sacEmissive = bossVariant === 2 ? 0x55ccff : bossVariant === 1 ? 0xff4418 : 0xeb4c16;
     pulseSacMat = new THREE.MeshStandardMaterial({
-      color: 0xc93d1a,
-      emissive: new THREE.Color(0xeb4c16),
-      emissiveIntensity: 1.05,
+      color: sacColor,
+      emissive: new THREE.Color(sacEmissive),
+      emissiveIntensity: bossVariant === 2 ? 1.35 : 1.05,
       roughness: 0.16,
       metalness: 0.08,
     });
@@ -2255,7 +2663,7 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
       for (const side of [-1, 1]) {
         const phase = i * 1.45 + (side > 0 ? Math.PI : 0);
         const leg = buildInsectLeg(
-          chitinMat,
+          bossVariant === 1 ? armorPlateMat : chitinMat,
           darkClawMat,
           side,
           xOffsets[i],
@@ -2301,9 +2709,9 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
       initializedAngle = true;
     } else {
       const turnLambda =
-        kind === 'swarmer' || kind === 'flanker' || kind === 'stalker'
+        kind === 'swarmer' || kind === 'flanker' || kind === 'stalker' || kind === 'bomber' || kind === 'wraith'
           ? 16
-          : kind === 'boss'
+          : kind === 'boss' || kind === 'shielder'
             ? 7
             : 12;
       currentYaw = dampAngle(currentYaw, targetYaw, turnLambda, dt);
@@ -2383,6 +2791,13 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
       bodyGroup.rotation.z = 0.14 + flinchPitch;
       bodyGroup.rotation.x = Math.sin(animTime * 18.0) * 0.12;
       bodyGroup.position.y = emergeY - 0.09 * worldR;
+    } else if (kind === 'wraith') {
+      // Smooth hovering float + subtle psionic bank
+      const hoverY = 0.28 * worldR + Math.sin(animTime * 5.2 + state.id) * 0.12 * worldR;
+      bodyGroup.position.x = flinchX;
+      bodyGroup.rotation.z = -0.08 + flinchPitch;
+      bodyGroup.rotation.x = Math.sin(animTime * 3.8 + state.id) * 0.12;
+      bodyGroup.position.y = emergeY + hoverY;
     } else {
       const strideBob = Math.abs(Math.sin(state.legPhase)) * 0.048 * worldR;
       const strideRoll = Math.sin(state.legPhase) * (kind === 'boss' ? 0.04 : 0.065);
@@ -2392,7 +2807,11 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
       bodyGroup.position.y = emergeY + strideBob;
     }
 
-    // 7. Spitter bio-acid sac & Boss rear weak-point sac pulsing
+    if (floatRingMesh) {
+      floatRingMesh.rotation.z = animTime * (kind === 'boss' ? 1.8 : 3.2);
+    }
+
+    // 7. Spitter bio-acid sac, Bomber explosive sac, Wraith core & Boss rear weak-point sac pulsing
     if (pulseSacMesh && pulseSacMat) {
       if (kind === 'spitter') {
         const isWindup = state.state === 'windup';
@@ -2401,6 +2820,18 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
         const swell = isWindup ? 1.20 + p * 0.24 : 1.0 + p * 0.07;
         pulseSacMesh.scale.set(1.24 * swell, 0.96 * swell, 1.0 * swell);
         pulseSacMat.emissiveIntensity = isWindup ? 1.55 + p * 0.95 : 0.72 + p * 0.28;
+      } else if (kind === 'bomber') {
+        const urgency = 1.0 + (1 - state.hpRatio) * 1.2;
+        const p = 0.5 + 0.5 * Math.sin(animTime * 11.5 * urgency + state.id);
+        const swell = 1.0 + p * 0.18 + (1 - state.hpRatio) * 0.12;
+        pulseSacMesh.scale.set(1.16 * swell, 1.02 * swell, 0.98 * swell);
+        pulseSacMat.emissiveIntensity = 1.25 + p * 1.35 + (1 - state.hpRatio) * 0.8;
+      } else if (kind === 'wraith') {
+        const p = 0.5 + 0.5 * Math.sin(animTime * 8.0 + state.id);
+        const swell = 0.92 + p * 0.22;
+        pulseSacMesh.scale.setScalar(swell);
+        pulseSacMesh.rotation.y = animTime * 3.5;
+        pulseSacMat.emissiveIntensity = 1.35 + p * 0.95;
       } else if (kind === 'boss') {
         const p = 0.5 + 0.5 * Math.sin(animTime * 6.8);
         const lowHpBoost = (1 - state.hpRatio) * 0.65;
@@ -2410,9 +2841,15 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
       }
     }
 
-    // 8. Charger frontal thermal crevices & Stalker predatory eye flare during windup / leap
+    // 8. Charger / Shielder / Boss crevices & Stalker predatory eye flare
     if (creviceMat) {
-      if (state.state === 'windup' || state.state === 'charging') {
+      if (kind === 'shielder') {
+        const p = 0.5 + 0.5 * Math.sin(animTime * 4.5 + state.id);
+        creviceMat.emissiveIntensity = state.hitFlash > 0 ? 2.4 : 0.85 + p * 0.45;
+      } else if (kind === 'boss' && bossVariant === 2) {
+        const p = 0.5 + 0.5 * Math.sin(animTime * 6.0);
+        creviceMat.emissiveIntensity = state.state === 'windup' ? 2.5 + p * 0.8 : 1.25 + p * 0.55;
+      } else if (state.state === 'windup' || state.state === 'charging') {
         const p = 0.5 + 0.5 * Math.sin(animTime * 22.0);
         creviceMat.emissiveIntensity = 1.55 + p * 1.25;
       } else {
@@ -2740,6 +3177,111 @@ export function createObstacleRig(
       } else {
         mat.emissive.copy(zeroColor);
         mat.emissiveIntensity = 0;
+      }
+    };
+
+    update(obs);
+    return { group, update };
+  }
+
+  if (obs.kind === 'hedgehog') {
+    // Crossed rusted steel anti-tank Czech hedgehog barricade with snow dusting (destructible cover)
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x4a352a,
+      roughness: 0.62,
+      metalness: 0.68,
+    });
+    const rustBoltMat = new THREE.MeshStandardMaterial({
+      color: 0x623b26,
+      roughness: 0.74,
+      metalness: 0.54,
+    });
+    const snowDustMat = new THREE.MeshStandardMaterial({
+      color: 0xd6e0e8,
+      roughness: 0.92,
+      metalness: 0.0,
+    });
+
+    const span = Math.max(1.5, Math.min(worldW, worldH) * 0.92);
+    const beamLen = span * 1.18;
+    const beamThick = Math.max(0.14, span * 0.09);
+
+    const hedgehogGroup = new THREE.Group();
+    hedgehogGroup.position.y = span * 0.42;
+    hedgehogGroup.rotation.y = ((obs.id * 41) % 7) * 0.28;
+    bodyGroup.add(hedgehogGroup);
+
+    const beamGeo = new THREE.BoxGeometry(beamLen, beamThick, beamThick);
+    const flangeGeo = new THREE.BoxGeometry(beamLen * 0.98, beamThick * 0.35, beamThick * 1.45);
+    const beams: THREE.Group[] = [];
+
+    // 3 mutually orthogonal crossed girders tilted onto tripod stance
+    const tilts: [number, number, number][] = [
+      [Math.PI * 0.25, 0, Math.PI * 0.25],
+      [-Math.PI * 0.25, Math.PI * 0.33, -Math.PI * 0.25],
+      [Math.PI * 0.25, -Math.PI * 0.33, -Math.PI * 0.25],
+    ];
+
+    for (let i = 0; i < 3; i++) {
+      const girder = new THREE.Group();
+      const [rx, ry, rz] = tilts[i];
+      girder.rotation.set(rx, ry, rz);
+
+      const core = new THREE.Mesh(beamGeo, steelMat);
+      girder.add(core);
+
+      const flangeTop = new THREE.Mesh(flangeGeo, rustBoltMat);
+      flangeTop.position.y = beamThick * 0.48;
+      girder.add(flangeTop);
+
+      const flangeBot = new THREE.Mesh(flangeGeo, rustBoltMat);
+      flangeBot.position.y = -beamThick * 0.48;
+      girder.add(flangeBot);
+
+      // Subtle snow dusting strip on upper face of girder
+      const snowStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(beamLen * 0.56, 0.032, beamThick * 0.9),
+        snowDustMat
+      );
+      snowStrip.position.set(0, beamThick * 0.68, 0);
+      girder.add(snowStrip);
+
+      hedgehogGroup.add(girder);
+      beams.push(girder);
+    }
+
+    // Central bolted gusset junction plate
+    const gusset = new THREE.Mesh(
+      new THREE.OctahedronGeometry(beamThick * 1.55, 0),
+      rustBoltMat
+    );
+    hedgehogGroup.add(gusset);
+
+    setShadows(group, true, true);
+
+    const tiltDir = obs.id % 2 === 0 ? 1 : -1;
+
+    const update = (state: RenderObstacleState): void => {
+      if (state.destroyed) {
+        hedgehogGroup.position.y = 0.14;
+        hedgehogGroup.scale.set(1.08, 0.22, 1.08);
+        hedgehogGroup.rotation.z = tiltDir * 0.35;
+        steelMat.emissive.copy(zeroColor);
+        steelMat.emissiveIntensity = 0;
+        return;
+      }
+
+      const dmg = 1 - Math.max(0, Math.min(1, state.hpRatio));
+      hedgehogGroup.position.y = span * (0.42 - dmg * 0.08);
+      hedgehogGroup.scale.set(1, 1 - dmg * 0.12, 1);
+      hedgehogGroup.rotation.z = tiltDir * dmg * 0.18;
+
+      if (state.hitFlash > 0) {
+        steelMat.emissive.copy(hitColor);
+        steelMat.emissiveIntensity = Math.min(0.75, state.hitFlash * 5.0);
+      } else {
+        steelMat.emissive.copy(zeroColor);
+        steelMat.emissiveIntensity = 0;
       }
     };
 

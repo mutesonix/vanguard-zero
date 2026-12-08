@@ -4,6 +4,32 @@
 
 ---
 
+## [2026-12-09] Spectacular Acid/Cryo/EMP Shaders, Archero Camera, Low-GFX Battery Mode, 10-Wave Sectors, 3 New Aliens, 3 Bosses, Procedural Wave Arenas & Custom Artwork
+
+### Summary
+- **Custom GLSL VFX Shaders (`shaders.ts`, `ThreeCombatRenderer.ts`, `CombatEngine.ts`):**
+  - Replaced flat circle/ring mock hazards with procedural GLSL shaders: boiling organic **Acid/Poison puddles** (`createAcidPoolMaterial` + rising bubbles/vapor), crystalline **Cryo Frost zones** (`createCryoZoneMaterial`), and jagged plasma-lightning **EMP Shockwaves** (`createEmpPulseMaterial` + 3D ionized ring + radial cyan electric spark burst).
+- **Archero Camera & Low-GFX Battery Mode (`game.ts`, `storage.ts`, `BaseCamp.tsx`, `CombatHud.tsx`, `CombatCanvas.tsx`, `LobbyBackdrop3D.tsx`, `ThreeCombatRenderer.ts`):**
+  - Added persisted `cameraMode: 'tactical' | 'archero'` (steep overhead Archero camera with live mid-run `TOP`/`3D` HUD toggle & `OPS` settings card).
+  - Added persisted `graphicsQuality: 'high' | 'low'` (Battery Saver mode: disables shadows, bypasses HD-2D post-process pass, zeroes dynamic point lights, caps combat particles to 40%, reduces lobby particles 70% at 20fps).
+- **10-Wave Sector Transitions (`CombatEngine.ts`, `ThreeCombatRenderer.ts`, `CombatHud.tsx`):**
+  - Sector maps now transition every **10 waves** (Waves 1–10 → 11–20 → 21–30, matching Archero chapters) with a dynamic `SEC-01/02/03` HUD badge.
+- **3 New Aliens + 3 Distinct Boss Variants (`CombatEngine.ts`, `models.ts`, `ThreeCombatRenderer.ts`):**
+  - Added **`bomber`** (`Bile Volatile` explosive runner), **`shielder`** (`Carapace Bulwark` frontal 50% damage reduction), and **`wraith`** (`Phase Ravager` phase-blinker) with bespoke 3D PBR models (9 total hostile archetypes).
+  - Added 3 cycling Boss variants every 5 waves: **`HIVE MATRIARCH`**, **`APEX JUGGERNAUT`** (double bull-charge + shockwave slam), and **`PHASE OVERLORD`** (phase-blink + 3-way fan mortar volley).
+- **Procedural 8-Pattern Wave Arenas (`CombatEngine.ts`, `models.ts`, `ThreeCombatRenderer.ts`):**
+  - Added destructible 3D anti-tank **`hedgehog`** obstacles and `generateWaveObstacles()` rotating 8 tactical arena layouts (`BUNKER CROSSFIRE`, `TWIN PILLARS`, `CHOKE CORRIDOR`, `CRATER FIELD`, `FORTRESS DIAMOND`, `ZIG-ZAG TRENCH`, `AMBUSH POCKETS`, `BOSS COLISEUM`) with deterministic wave+sector jitter and safe-corridor validation.
+- **Custom Operator & Weapon Artwork (`public/assets/operators/`, `public/assets/gear/`, `GearTile.tsx`, `ArmoryModal.tsx`, `BaseCamp.tsx`, `preloader.ts`, `scripts/dicut_gear.py`):**
+  - Generated 3 Snow-Ash operator portraits (`ghost.jpg`, `ironclad.jpg`, `valkyrie.jpg`) and 4 chroma-dicut transparent weapon PNGs (`smg.png`, `sniper.png`, `vibro_blade.png`, `breach_axe.png`).
+
+### Files Modified
+- `src/types/game.ts`, `src/data/gameData.ts`, `src/utils/storage.ts`, `src/utils/preloader.ts`
+- `src/engine/three/types.ts`, `src/engine/three/shaders.ts`, `src/engine/three/models.ts`, `src/engine/three/ThreeCombatRenderer.ts`, `src/engine/CombatEngine.ts`
+- `src/components/BaseCamp.tsx`, `src/components/ArmoryModal.tsx`, `src/components/LobbyBackdrop3D.tsx`, `src/components/CombatHud.tsx`, `src/components/CombatCanvas.tsx`, `src/components/GearTile.tsx`, `src/App.tsx`
+- `scripts/dicut_gear.py`, `public/assets/operators/*.jpg`, `public/assets/gear/{smg,sniper,vibro_blade,breach_axe}.png`, `CHANGELOG.md`
+
+---
+
 ## [2026-12-08] Archero 5-Tab Overhaul, 20 Gears (6 Slots), 3→1 Fuse Forge, 4 Operators, 9 Talents & Melee Combat
 
 ### Summary

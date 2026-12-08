@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { GraphicsQuality } from '../types/game';
 
 export interface LobbyBackdrop3DProps {
   weaponKind?: 'pistol' | 'rifle' | 'shotgun' | 'railgun';
   hasDrone?: boolean;
   mode?: 'lobby' | 'auth';
+  portraitSrc?: string;
+  graphicsQuality?: GraphicsQuality;
   className?: string;
 }
 
@@ -37,10 +40,14 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+const DEFAULT_LOBBY_PORTRAIT = '/assets/lobby-operator-snow.jpg';
+
 export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
   weaponKind = 'rifle',
   hasDrone = false,
   mode = 'lobby',
+  portraitSrc = DEFAULT_LOBBY_PORTRAIT,
+  graphicsQuality = 'high',
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -48,12 +55,14 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [imageLoaded, setImageLoaded] = useState(false);
 
-  const imageSrc =
-    mode === 'auth' ? '/assets/auth-outpost-snow.jpg' : '/assets/lobby-operator-snow.jpg';
+  const desiredSrc =
+    mode === 'auth' ? '/assets/auth-outpost-snow.jpg' : portraitSrc || DEFAULT_LOBBY_PORTRAIT;
+  const [imageSrc, setImageSrc] = useState(desiredSrc);
 
   useEffect(() => {
+    setImageSrc(desiredSrc);
     setImageLoaded(false);
-  }, [imageSrc]);
+  }, [desiredSrc]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -113,8 +122,11 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerleave', handlePointerLeave, { passive: true });
 
-    // Initialize 2-layer drifting snow & windblown ash particles (reduced on mobile for cool 30fps)
-    const snowCount = isMobile ? 36 : 115;
+    const isLowQuality = graphicsQuality === 'low';
+
+    // Initialize 2-layer drifting snow & windblown ash particles (reduced on mobile & low battery mode)
+    const baseSnowCount = isMobile ? 36 : 115;
+    const snowCount = isLowQuality ? Math.max(8, Math.round(baseSnowCount * 0.3)) : baseSnowCount;
     const farCount = Math.round(snowCount * 0.64);
     const snow: SnowParticle[] = [];
     for (let i = 0; i < snowCount; i++) {
@@ -136,7 +148,8 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
     }
 
     // Initialize rising warm orange embers from lower-left flank (burning tank glow)
-    const emberCount = isMobile ? 14 : 26;
+    const baseEmberCount = isMobile ? 14 : 26;
+    const emberCount = isLowQuality ? Math.max(4, Math.round(baseEmberCount * 0.3)) : baseEmberCount;
     const embers: EmberParticle[] = [];
     const spawnEmber = (prewarm: boolean): EmberParticle => {
       const maxLife = 2.6 + Math.random() * 3.2;
@@ -170,8 +183,9 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
         return;
       }
 
-      // Throttle mobile lobby snow canvas to 30 FPS (prevents 120Hz ProMotion overheating)
-      if (isMobile && lastDrawTs > 0 && ts - lastDrawTs < 32) {
+      // Throttle lobby snow canvas: ~20 FPS in low battery mode, 30 FPS on mobile
+      const minFrameMs = isLowQuality ? 50 : isMobile ? 32 : 0;
+      if (minFrameMs > 0 && lastDrawTs > 0 && ts - lastDrawTs < minFrameMs) {
         rafId = window.requestAnimationFrame(frame);
         return;
       }
@@ -313,7 +327,7 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerleave', handlePointerLeave);
     };
-  }, [mode]);
+  }, [mode, graphicsQuality]);
 
   const posClass = /\b(absolute|fixed|sticky)\b/.test(className) ? '' : 'relative';
 
@@ -341,6 +355,11 @@ export const LobbyBackdrop3D: React.FC<LobbyBackdrop3DProps> = ({
           alt=""
           decoding="async"
           onLoad={() => setImageLoaded(true)}
+          onError={() => {
+            if (imageSrc !== DEFAULT_LOBBY_PORTRAIT) {
+              setImageSrc(DEFAULT_LOBBY_PORTRAIT);
+            }
+          }}
           className={`w-full h-full object-cover object-top transition-opacity duration-500 ${
             imageLoaded ? 'opacity-100' : 'opacity-0'
           }`}

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -7,6 +8,7 @@ import {
   ChevronUp,
   CloudOff,
   Coins,
+  Cpu,
   Crosshair,
   Gem,
   Link2,
@@ -38,7 +40,9 @@ import {
 import { soundEngine } from '../engine/sound';
 import type { AuthUser, LeaderboardEntry } from '../types/api';
 import type {
+  CameraMode,
   GearItem,
+  GraphicsQuality,
   OperationMilestoneDef,
   PlayerSaveData,
   TalentId,
@@ -272,6 +276,26 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
     });
   };
 
+  const handleSetCameraMode = (cameraMode: CameraMode) => {
+    if (saveData.cameraMode === cameraMode) return;
+    soundEngine.playUiClick();
+    onUpdateSave({
+      ...saveData,
+      cameraMode,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleSetGraphicsQuality = (graphicsQuality: GraphicsQuality) => {
+    if (saveData.graphicsQuality === graphicsQuality) return;
+    soundEngine.playUiClick();
+    onUpdateSave({
+      ...saveData,
+      graphicsQuality,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
   const switchTab = (tab: BaseTab) => {
     if (activeTab !== tab) {
       soundEngine.playUiClick();
@@ -311,6 +335,8 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
           weaponKind={backdropWeaponKind}
           hasDrone={saveData.equipped.support?.kind === 'drone'}
           mode="lobby"
+          portraitSrc={operatorDef.portraitPath}
+          graphicsQuality={saveData.graphicsQuality}
           className="absolute inset-0 w-full h-full"
         />
 
@@ -708,6 +734,83 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                       <span>LINK CLOUD ACCOUNT</span>
                     </button>
                   )}
+                </div>
+              </section>
+
+              {/* Display & Camera Settings Card */}
+              <section className="cod-glass rounded-[3px] p-2.5 flex flex-col gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Camera className="w-3.5 h-3.5 text-[#c9df42] shrink-0" />
+                  <span className="font-display-tac text-[14px] font-extrabold uppercase tracking-[0.12em] text-white leading-none">
+                    DISPLAY & CAMERA
+                  </span>
+                </div>
+
+                {/* CAMERA 2-Way Toggle */}
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                  <span className="font-mono-tac text-[10px] font-bold uppercase tracking-wider text-white/70 shrink-0">
+                    CAMERA
+                  </span>
+                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[3px] bg-black/50 border border-white/12 w-[214px] shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleSetCameraMode('tactical')}
+                      className={[
+                        'vz-press py-1 px-1.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-tight transition-colors cursor-pointer whitespace-nowrap',
+                        saveData.cameraMode === 'tactical'
+                          ? 'bg-[#c9df42] text-[#0c0f0a] shadow-[0_0_10px_rgba(201,223,66,0.35)]'
+                          : 'text-white/55 hover:text-white/85',
+                      ].join(' ')}
+                    >
+                      TACTICAL 3D
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetCameraMode('archero')}
+                      className={[
+                        'vz-press py-1 px-1.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-tight transition-colors cursor-pointer whitespace-nowrap',
+                        saveData.cameraMode === 'archero'
+                          ? 'bg-[#c9df42] text-[#0c0f0a] shadow-[0_0_10px_rgba(201,223,66,0.35)]'
+                          : 'text-white/55 hover:text-white/85',
+                      ].join(' ')}
+                    >
+                      ARCHERO TOP
+                    </button>
+                  </div>
+                </div>
+
+                {/* GRAPHICS 2-Way Toggle */}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-tac text-[10px] font-bold uppercase tracking-wider text-white/70 inline-flex items-center gap-1 shrink-0">
+                    <Cpu className="w-3 h-3 text-white/50 shrink-0" />
+                    GRAPHICS
+                  </span>
+                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[3px] bg-black/50 border border-white/12 w-[214px] shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleSetGraphicsQuality('high')}
+                      className={[
+                        'vz-press py-1 px-1.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-tight transition-colors cursor-pointer whitespace-nowrap',
+                        saveData.graphicsQuality === 'high'
+                          ? 'bg-[#c9df42] text-[#0c0f0a] shadow-[0_0_10px_rgba(201,223,66,0.35)]'
+                          : 'text-white/55 hover:text-white/85',
+                      ].join(' ')}
+                    >
+                      HIGH
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetGraphicsQuality('low')}
+                      className={[
+                        'vz-press py-1 px-1.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-tight transition-colors cursor-pointer whitespace-nowrap',
+                        saveData.graphicsQuality === 'low'
+                          ? 'bg-[#c9df42] text-[#0c0f0a] shadow-[0_0_10px_rgba(201,223,66,0.35)]'
+                          : 'text-white/55 hover:text-white/85',
+                      ].join(' ')}
+                    >
+                      LOW (BATTERY)
+                    </button>
+                  </div>
                 </div>
               </section>
 
