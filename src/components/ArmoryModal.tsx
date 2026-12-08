@@ -1017,7 +1017,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
       </div>
 
       {/* Compact Frosted Footer Bar: 2-Tier Archero Supply Shop + Auto-Merge */}
-      <div className="relative z-10 px-2.5 py-2 cod-glass-dark border-t border-white/12 flex flex-col gap-1.5 shrink-0">
+      <div className="relative z-10 px-2.5 pt-2 safe-pb-lg cod-glass-dark border-t border-white/12 flex flex-col gap-1.5 shrink-0">
         {/* 2-Tier Supply Crates Row */}
         <div className="grid grid-cols-2 gap-1.5">
           {/* Standard Field Crate (75 CR) */}

@@ -27,13 +27,26 @@
   #root {
     width: 100%;
     height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     font-family: 'Bai Jamjuree', system-ui, sans-serif;
     background-color: #080a09;
     touch-action: manipulation;
   }
+}
+
+/* iPhone / iOS Safe-Area Insets (Dynamic Island & Home Indicator Curve) */
+.safe-pt {
+  padding-top: max(0.625rem, env(safe-area-inset-top));
+}
+.safe-pb {
+  padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+}
+.safe-pb-lg {
+  padding-bottom: calc(env(safe-area-inset-bottom) + 0.75rem);
 }
 
 .font-display-tac {

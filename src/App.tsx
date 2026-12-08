@@ -447,8 +447,8 @@ export default function App() {
 
   return (
     <div className="w-full h-[100dvh] bg-[#07090a] flex items-center justify-center overflow-hidden select-none">
-      {/* Desktop Tactical Bezel Wrapper (9:16 Portrait, max-width 480px) */}
-      <div className="relative w-full max-w-[480px] h-full sm:h-[min(100dvh,880px)] sm:border-x sm:border-y sm:border-[#2a3134] bg-[#111415] shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col">
+      {/* Full-bleed edge-to-edge on mobile/iPhone; centered 9:16 bezel on desktop/tablet */}
+      <div className="relative w-full md:max-w-[480px] h-full md:h-[min(100dvh,880px)] md:border-x md:border-y md:border-[#2a3134] bg-[#111415] md:shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col">
         {screen === 'auth' && (
           <TacticalTerminalAuth
             mode="fullscreen"

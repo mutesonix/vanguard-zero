@@ -253,7 +253,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
 
   return (
     <div
-      className="relative w-full max-w-[480px] h-full mx-auto flex text-[#eceee9] border-x border-white/10 overflow-hidden"
+      className="relative w-full md:max-w-[480px] h-full mx-auto flex text-[#eceee9] md:border-x md:border-white/10 overflow-hidden"
       style={{
         background:
           'radial-gradient(ellipse 92% 62% at 68% 20%, #2b3424 0%, #141916 52%, #090b0a 100%)',
@@ -296,7 +296,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
       {/* Signature COD Slim Left Vertical Rail */}
       <aside
         aria-label="Primary Navigation Rail"
-        className="relative z-20 w-[46px] shrink-0 cod-sidebar-glow border-r border-white/10 flex flex-col items-center justify-between py-2.5 select-none"
+        className="relative z-20 w-[46px] shrink-0 cod-sidebar-glow border-r border-white/10 flex flex-col items-center justify-between safe-pt safe-pb-lg select-none"
       >
         {/* Top: Rank Crest + LVL + Mini XP Bar */}
         <div
@@ -447,7 +447,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
       {/* Main Content Area (Right of Left Rail) */}
       <div className="flex-1 min-w-0 flex flex-col relative z-10 overflow-hidden">
         {/* Top Bar: COD Breadcrumb + Tall White Title + Yellow Tag + Floating Status Pill */}
-        <header className="px-3 pt-2.5 pb-2 shrink-0 flex items-start justify-between gap-2">
+        <header className="px-3 safe-pt pb-2 shrink-0 flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="font-mono-tac text-[9px] uppercase tracking-[0.18em] text-white/55 truncate leading-none">
               VANGUARD ZERO / {headerMeta.breadcrumb} /
@@ -698,7 +698,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
               </div>
 
               {/* Bottom Footer Action: High-Impact COD Olive-Chartreuse Deploy CTA */}
-              <div className="px-3 py-2.5 shrink-0 bg-gradient-to-t from-[#070908] via-[#070908]/90 to-transparent">
+              <div className="px-3 pt-2.5 safe-pb-lg shrink-0 bg-gradient-to-t from-[#070908] via-[#070908]/90 to-transparent">
                 <button
                   type="button"
                   onClick={onDeploy}

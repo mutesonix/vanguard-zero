@@ -307,7 +307,7 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
   }
 
   return (
-    <div className="w-full max-w-[480px] h-full mx-auto relative overflow-hidden bg-[#080b0a]">
+    <div className="w-full md:max-w-[480px] h-full mx-auto relative overflow-hidden bg-[#080b0a]">
       {/* Full-bleed live 3D outpost & operator silhouette backdrop */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         <LobbyBackdrop3D mode="auth" className="w-full h-full" />
@@ -318,7 +318,7 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
       <div className="pointer-events-none absolute inset-0 cod-olive-wash" />
 
       {/* Scrollable Portrait Layout */}
-      <div className="relative z-10 w-full h-full overflow-y-auto tac-scroll flex flex-col justify-center px-4 py-6">
+      <div className="relative z-10 w-full h-full overflow-y-auto tac-scroll flex flex-col justify-center px-4 safe-pt safe-pb-lg">
         <div className="w-full max-w-[420px] mx-auto flex flex-col gap-4">
           {/* COD Editorial Title Lockup */}
           <div className="px-0.5">

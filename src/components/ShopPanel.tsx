@@ -377,7 +377,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ saveData, onUpdateSave }) 
       </div>
 
       {/* Main Scrollable Black Market Surface */}
-      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden tac-scroll px-2.5 py-2.5 flex flex-col gap-3">
+      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden tac-scroll px-2.5 pt-2.5 safe-pb-lg flex flex-col gap-3">
         {/* ==================== SECTION 1: ORBITAL SUPPLY CRATES ==================== */}
         <section className="vz-stagger-1 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">

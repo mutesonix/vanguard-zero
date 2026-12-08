@@ -69,7 +69,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
         : 'border-l-[#c9df42] text-[#d5ea67]';
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-2 select-none">
+    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between px-2 safe-pt safe-pb-lg select-none">
       {/* TOP TACTICAL STACK */}
       <div className="flex flex-col gap-1.5">
         {/* Frosted Slim Top Bar */}
