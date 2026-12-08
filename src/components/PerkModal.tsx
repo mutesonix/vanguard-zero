@@ -1,10 +1,11 @@
 import React from 'react';
-import { ChevronRight, Crosshair, Flame, HeartPulse, Radio } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import type {
   ActiveRunPerkState,
   FieldPerkDefinition,
   PerkId,
 } from '../types/game';
+import { getPerkAccent, PerkIcon } from './PerkIcon';
 
 export interface PerkModalProps {
   choices: FieldPerkDefinition[];
@@ -13,35 +14,25 @@ export interface PerkModalProps {
   onSelect: (perkId: PerkId) => void;
 }
 
-const CATEGORY_STYLE: Record<
-  FieldPerkDefinition['category'],
-  { border: string; bg: string; text: string; icon: React.ReactNode }
-> = {
-  BALLISTICS: {
-    border: 'rgba(201, 223, 66, 0.4)',
-    bg: 'rgba(201, 223, 66, 0.12)',
-    text: '#d7ed52',
-    icon: <Crosshair className="w-4 h-4" />,
-  },
-  ORDNANCE: {
-    border: 'rgba(227, 204, 46, 0.42)',
-    bg: 'rgba(227, 204, 46, 0.12)',
-    text: '#f0db56',
-    icon: <Flame className="w-4 h-4" />,
-  },
-  SUPPORT: {
-    border: 'rgba(130, 204, 224, 0.4)',
-    bg: 'rgba(130, 204, 224, 0.12)',
-    text: '#9fd7e8',
-    icon: <Radio className="w-4 h-4" />,
-  },
-  SURVIVAL: {
-    border: 'rgba(136, 190, 92, 0.42)',
-    bg: 'rgba(136, 190, 92, 0.14)',
-    text: '#a4dc78',
-    icon: <HeartPulse className="w-4 h-4" />,
-  },
+const PERK_VISUAL_TAG: Record<PerkId, string> = {
+  front_arrow: 'DOUBLE SHOT',
+  diagonal_arrows: '3-WAY SPLIT',
+  piercing_sabot: 'PIERCING',
+  multishot_burst: 'HYPER-BURST',
+  emp_shockwave: 'EMP AURA',
+  vampiric_siphon: 'BIO-SIPHON',
+  ap_rounds: 'ARMOR PEN',
+  cryo_grenade: 'CRYO AOE',
+  orbital_drone: 'AUTO DRONE',
+  adrenaline_stim: 'STIM BOOST',
+  hp_ricochet: 'RICOCHET',
+  extended_mag: 'DRUM MAG',
+  flak_vest: 'FLAK ARMOR',
+  incendiary_tracers: 'THERMITE',
+  laser_targeter: 'CRIT OPTICS',
 };
+
+const STAGGER_CLASS = ['vz-stagger-1', 'vz-stagger-2', 'vz-stagger-3', 'vz-stagger-4'] as const;
 
 export const PerkModal: React.FC<PerkModalProps> = ({
   choices,
@@ -53,12 +44,12 @@ export const PerkModal: React.FC<PerkModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#070a09]/78 backdrop-blur-md p-3 overflow-y-auto"
+      className="vz-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[#070a09]/78 backdrop-blur-md p-3 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Field Promotion Tactical Upgrade"
     >
-      <div className="w-full max-w-[430px] cod-glass-dark rounded-[2px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.78)] relative">
+      <div className="vz-modal-pop w-full max-w-[430px] cod-glass-dark rounded-[2px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.78)] relative">
         {/* Top chartreuse hairline */}
         <div className="h-[2px] w-full bg-gradient-to-r from-[#c9df42] via-[#c9df42]/45 to-transparent" />
 
@@ -92,46 +83,57 @@ export const PerkModal: React.FC<PerkModalProps> = ({
 
         {/* 3 Selectable Smoked-Glass Perk Cards */}
         <div className="p-3 flex flex-col gap-2.5">
-          {choices.map((perk) => {
+          {choices.map((perk, idx) => {
             const currentStacks = activePerks.stacks[perk.id] ?? 0;
             const nextStack = Math.min(perk.maxStacks, currentStacks + 1);
-            const cat = CATEGORY_STYLE[perk.category];
+            const accent = getPerkAccent(perk.id);
+            const visualTag = PERK_VISUAL_TAG[perk.id] ?? perk.subtitle;
+            const staggerClass = STAGGER_CLASS[Math.min(idx, STAGGER_CLASS.length - 1)];
 
             return (
               <button
                 key={perk.id}
                 type="button"
                 onClick={() => onSelect(perk.id)}
-                className="group relative w-full text-left cod-tile hover:border-[#c9df42]/80 hover:bg-[#5e7330]/25 active:bg-[#5e7330]/35 rounded-[2px] pl-3.5 pr-3 py-3 overflow-hidden cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#c9df42]"
+                className={`${staggerClass} vz-press group relative w-full text-left cod-tile hover:border-[#c9df42]/80 hover:bg-[#5e7330]/22 active:bg-[#5e7330]/34 rounded-[2px] pl-3.5 pr-3 py-3 overflow-hidden cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#c9df42]`}
               >
-                {/* Left olive-lime accent strip */}
+                {/* Left skill-tinted accent strip */}
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3px] bg-[#c9df42]/70 group-hover:bg-[#c9df42] transition-colors"
+                  className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3px] transition-opacity opacity-85 group-hover:opacity-100"
+                  style={{ backgroundColor: accent.color }}
                 />
 
                 <div className="flex items-start gap-3">
-                  {/* Crisp White Icon Badge */}
-                  <div className="w-9 h-9 mt-0.5 rounded-[2px] bg-white/[0.08] border border-white/14 group-hover:border-[#c9df42]/60 group-hover:bg-[#c9df42]/15 text-white group-hover:text-[#e3f573] flex items-center justify-center shrink-0 transition-colors">
-                    {cat.icon}
+                  {/* Glowing Smoked-Glass Tactical Skill Icon Badge */}
+                  <div
+                    className="w-12 h-12 mt-0.5 rounded-[3px] flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105"
+                    style={{
+                      backgroundColor: accent.bg,
+                      border: `1px solid ${accent.border}`,
+                      color: accent.color,
+                      boxShadow: `0 0 18px ${accent.bg}, inset 0 1px 0 rgba(255,255,255,0.14)`,
+                    }}
+                  >
+                    <PerkIcon perkId={perk.id} className="w-7 h-7" />
                   </div>
 
                   {/* Main Body */}
                   <div className="min-w-0 flex-1">
-                    {/* Top Meta Row: MIL-SPEC code + Category Pill + Stack Pips */}
+                    {/* Top Meta Row: Instant Visual Tag Badge + Category + Stack Pips */}
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                        <span className="font-mono-tac text-[9.5px] font-bold px-1.5 py-[1px] bg-black/50 border border-white/14 text-[#c9df42] rounded-[1px] tracking-wider">
-                          {perk.code}
-                        </span>
                         <span
-                          className="font-mono-tac text-[8.5px] font-bold px-1.5 py-[1px] rounded-[1px] border tracking-wider uppercase"
+                          className="font-mono-tac text-[9px] font-extrabold px-1.5 py-[1.5px] rounded-[1px] border tracking-[0.12em] uppercase leading-none"
                           style={{
-                            borderColor: cat.border,
-                            backgroundColor: cat.bg,
-                            color: cat.text,
+                            borderColor: accent.border,
+                            backgroundColor: accent.bg,
+                            color: accent.color,
                           }}
                         >
+                          {visualTag}
+                        </span>
+                        <span className="font-mono-tac text-[8.5px] font-semibold px-1.5 py-[1px] bg-black/45 border border-white/12 text-white/55 rounded-[1px] tracking-wider uppercase leading-none">
                           {perk.category}
                         </span>
                       </div>
@@ -142,16 +144,16 @@ export const PerkModal: React.FC<PerkModalProps> = ({
                           LVL {currentStacks}/{perk.maxStacks}
                         </span>
                         <div className="flex items-center gap-[2px]">
-                          {Array.from({ length: perk.maxStacks }, (_, idx) => {
-                            const isOwned = idx < currentStacks;
-                            const isNext = idx === currentStacks;
+                          {Array.from({ length: perk.maxStacks }, (_, pipIdx) => {
+                            const isOwned = pipIdx < currentStacks;
+                            const isNext = pipIdx === currentStacks;
                             return (
                               <span
-                                key={idx}
+                                key={pipIdx}
                                 className="w-2.5 h-1.5 rounded-[1px]"
                                 style={{
                                   backgroundColor: isOwned
-                                    ? '#c9df42'
+                                    ? accent.color
                                     : isNext
                                       ? '#e3cc2e'
                                       : 'rgba(255,255,255,0.14)',
@@ -163,24 +165,19 @@ export const PerkModal: React.FC<PerkModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Title + Subtitle + Description */}
+                    {/* Title + Description */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex items-baseline gap-1.5 flex-wrap">
-                          <h3 className="font-display-tac text-[18px] font-extrabold tracking-wide text-white group-hover:text-[#e6f779] leading-tight uppercase transition-colors">
-                            {perk.name}
-                          </h3>
-                          <span className="font-mono-tac text-[8.5px] uppercase tracking-wider text-white/40">
-                            // {perk.subtitle}
-                          </span>
-                        </div>
+                        <h3 className="font-display-tac text-[18px] font-extrabold tracking-wide text-white group-hover:text-[#e6f779] leading-tight uppercase transition-colors">
+                          {perk.name}
+                        </h3>
                         <p className="font-sans-tac italic text-[11.5px] text-white/65 leading-snug mt-0.5">
                           {perk.description}
                         </p>
                       </div>
 
                       <div className="shrink-0 flex flex-col items-center justify-center pl-1 text-white/45 group-hover:text-[#c9df42] transition-colors">
-                        <ChevronRight className="w-4 h-4" />
+                        <ChevronRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
                         <span className="font-mono-tac text-[8px] font-bold tracking-wider">
                           MK+{nextStack}
                         </span>

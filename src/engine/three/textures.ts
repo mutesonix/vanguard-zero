@@ -891,3 +891,107 @@ export function createScorchDecalTexture(): THREE.CanvasTexture {
 
   return configureTexture(canvas, { srgb: true, repeat: false, anisotropy: 4 });
 }
+
+/**
+ * Procedural ballistic Cordura / ripstop fabric bump texture for Operator uniform & vest.
+ */
+export function createFabricBumpTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const { canvas, ctx } = createCanvas(size, size);
+
+  ctx.fillStyle = 'rgb(126,126,126)';
+  ctx.fillRect(0, 0, size, size);
+
+  // Micro-weave crosshatch
+  for (let y = 0; y < size; y += 4) {
+    for (let x = 0; x < size; x += 4) {
+      const alt = ((x >> 2) + (y >> 2)) & 1;
+      ctx.fillStyle = alt ? 'rgb(156,156,156)' : 'rgb(102,102,102)';
+      ctx.fillRect(x, y, 3, 3);
+    }
+  }
+
+  // Ripstop reinforcement grid
+  ctx.strokeStyle = 'rgba(186,186,186,0.45)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < size; i += 16) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, size);
+    ctx.moveTo(0, i);
+    ctx.lineTo(size, i);
+    ctx.stroke();
+  }
+
+  const tex = configureTexture(canvas, { srgb: false, repeat: true, anisotropy: 2 });
+  tex.repeat.set(3, 3);
+  return tex;
+}
+
+/**
+ * Procedural organic segmented chitin bump texture for alien insectoid carapaces.
+ */
+export function createChitinBumpTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const { canvas, ctx } = createCanvas(size, size);
+  const rand = mulberry32(314159);
+
+  ctx.fillStyle = 'rgb(128,128,128)';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle layered chitin ridges
+  for (let y = 0; y < size; y += 24) {
+    const grad = ctx.createLinearGradient(0, y, 0, y + 24);
+    grad.addColorStop(0, 'rgb(174,174,174)');
+    grad.addColorStop(0.55, 'rgb(134,134,134)');
+    grad.addColorStop(0.9, 'rgb(78,78,78)');
+    grad.addColorStop(1, 'rgb(155,155,155)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, y, size, 24);
+  }
+
+  // Organic carapace dimples & pores
+  for (let i = 0; i < 160; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 1.5 + rand() * 4.5;
+    const g = ctx.createRadialGradient(x, y, 0.5, x, y, r);
+    if (rand() < 0.65) {
+      g.addColorStop(0, 'rgba(64,64,64,0.55)');
+      g.addColorStop(1, 'rgba(128,128,128,0)');
+    } else {
+      g.addColorStop(0, 'rgba(196,196,196,0.45)');
+      g.addColorStop(1, 'rgba(128,128,128,0)');
+    }
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = configureTexture(canvas, { srgb: false, repeat: true, anisotropy: 2 });
+  tex.repeat.set(2, 2);
+  return tex;
+}
+
+/**
+ * Soft radial ground ambient-occlusion / contact shadow disc texture.
+ */
+export function createContactShadowTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const { canvas, ctx } = createCanvas(size, size);
+  const half = size * 0.5;
+
+  ctx.clearRect(0, 0, size, size);
+  const grad = ctx.createRadialGradient(half, half, 4, half, half, half * 0.96);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0.68)');
+  grad.addColorStop(0.48, 'rgba(0, 0, 0, 0.36)');
+  grad.addColorStop(0.8, 'rgba(0, 0, 0, 0.08)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(half, half, half * 0.96, 0, Math.PI * 2);
+  ctx.fill();
+
+  return configureTexture(canvas, { srgb: false, repeat: false, anisotropy: 1 });
+}

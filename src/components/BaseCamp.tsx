@@ -10,6 +10,7 @@ import {
   LogOut,
   Medal,
   RefreshCw,
+  ShoppingBag,
   Sliders,
   Trophy,
   Volume2,
@@ -30,6 +31,7 @@ import { soundEngine } from '../engine/sound';
 import type { AuthUser, LeaderboardEntry } from '../types/api';
 import type { GearItem, OperationMilestoneDef, PassiveUpgrades, PlayerSaveData } from '../types/game';
 import {
+  REQUISITION_COST,
   claimOperationMilestone,
   countAvailableMerges,
   countClaimableMilestones,
@@ -38,6 +40,7 @@ import {
 import { ArmoryModal } from './ArmoryModal';
 import { GearTile } from './GearTile';
 import { LobbyBackdrop3D } from './LobbyBackdrop3D';
+import { ShopPanel } from './ShopPanel';
 
 export interface BaseCampProps {
   saveData: PlayerSaveData;
@@ -51,7 +54,7 @@ export interface BaseCampProps {
   onManualSync: () => void;
 }
 
-type BaseTab = 'command' | 'armory' | 'training';
+type BaseTab = 'command' | 'armory' | 'shop' | 'training';
 
 const TAB_HEADER_META: Record<
   BaseTab,
@@ -66,6 +69,11 @@ const TAB_HEADER_META: Record<
     breadcrumb: 'LOADOUTS',
     title: 'EDIT LOADOUT',
     tag: 'SEC-04',
+  },
+  shop: {
+    breadcrumb: 'QUARTERMASTER',
+    title: 'BLACK MARKET',
+    tag: 'SUPPLY OPS',
   },
   training: {
     breadcrumb: 'CONDITIONING',
@@ -304,7 +312,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
           </span>
           <div className="w-6 h-[3px] bg-black/55 rounded-full overflow-hidden mt-1 border border-white/10">
             <div
-              className="h-full bg-[#c9df42] transition-all duration-300"
+              className="h-full bg-[#c9df42] transition-all duration-300 ease-out"
               style={{ width: `${xpPct}%` }}
             />
           </div>
@@ -334,6 +342,14 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                 dotClass: 'bg-[#c9df42] shadow-[0_0_6px_rgba(201,223,66,0.9)]',
               },
               {
+                id: 'shop',
+                label: 'QUARTERMASTER SHOP',
+                short: 'SHP',
+                icon: <ShoppingBag className="w-[17px] h-[17px]" />,
+                dot: saveData.credits >= REQUISITION_COST,
+                dotClass: 'bg-[#e3cc2e] shadow-[0_0_6px_rgba(227,204,46,0.85)]',
+              },
+              {
                 id: 'training',
                 label: 'TRAINING',
                 short: 'TRN',
@@ -348,7 +364,12 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  if (activeTab !== tab.id) {
+                    soundEngine.playUiClick();
+                    setActiveTab(tab.id);
+                  }
+                }}
                 title={tab.label}
                 aria-label={tab.label}
                 aria-current={isActive ? 'page' : undefined}
@@ -469,6 +490,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
 
         {/* Dynamic Tab Body */}
         <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div key={activeTab} className="vz-enter flex-1 min-h-0 flex flex-col overflow-hidden">
           {activeTab === 'command' && (
             <div className="flex-1 min-h-0 flex flex-col">
               <div className="flex-1 min-h-0 overflow-y-auto tac-scroll px-3 pb-2.5 flex flex-col">
@@ -680,7 +702,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                 <button
                   type="button"
                   onClick={onDeploy}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 bg-[#c9df42] hover:bg-[#d8ee52] active:bg-[#b8ce34] text-[#0c100a] font-display-tac text-lg font-extrabold tracking-widest uppercase rounded-[2px] shadow-[0_0_24px_rgba(201,223,66,0.3)] cursor-pointer transition-all"
+                  className="vz-btn-sheen vz-press w-full flex items-center justify-between px-3.5 py-2.5 bg-[#c9df42] hover:bg-[#d8ee52] active:bg-[#b8ce34] text-[#0c100a] font-display-tac text-lg font-extrabold tracking-widest uppercase rounded-[2px] shadow-[0_0_24px_rgba(201,223,66,0.3)] cursor-pointer transition-all"
                 >
                   <span className="w-6 h-6 rounded-[2px] bg-[#0c100a] text-[#c9df42] flex items-center justify-center text-[11px] font-bold shrink-0">
                     ▶
@@ -701,6 +723,12 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                 onUpdateSave={onUpdateSave}
                 mode="embedded"
               />
+            </div>
+          )}
+
+          {activeTab === 'shop' && (
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <ShopPanel saveData={saveData} onUpdateSave={onUpdateSave} />
             </div>
           )}
 
@@ -803,7 +831,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                       {/* Glowing Olive-Lime Progress Bar */}
                       <div className="w-full h-1.5 bg-black/55 border border-white/10 rounded-full overflow-hidden">
                         <div
-                          className="h-full bg-gradient-to-r from-[#6c8a32] via-[#a7c93c] to-[#c9df42] shadow-[0_0_10px_rgba(201,223,66,0.5)] transition-all duration-200"
+                          className="h-full bg-gradient-to-r from-[#6c8a32] via-[#a7c93c] to-[#c9df42] shadow-[0_0_10px_rgba(201,223,66,0.5)] transition-all duration-300 ease-out"
                           style={{ width: `${progressPct}%` }}
                         />
                       </div>
@@ -818,11 +846,11 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                           disabled={!affordable}
                           onClick={() => handleUpgradePassive(def.key)}
                           className={[
-                            'px-3 py-1.5 rounded-[2px] border font-display-tac text-[13px] tracking-[0.12em] uppercase transition-all',
+                            'vz-press px-3 py-1.5 rounded-[2px] border font-display-tac text-[13px] tracking-[0.12em] uppercase transition-all',
                             isMaxed
                               ? 'bg-[#c9df42]/15 border-[#c9df42]/45 text-[#c9df42] font-bold cursor-default'
                               : affordable
-                                ? 'bg-[#c9df42] hover:bg-[#d8ee52] border-[#e2f56e] text-[#0c100a] font-extrabold shadow-[0_0_14px_rgba(201,223,66,0.28)] cursor-pointer'
+                                ? 'vz-btn-sheen bg-[#c9df42] hover:bg-[#d8ee52] border-[#e2f56e] text-[#0c100a] font-extrabold shadow-[0_0_14px_rgba(201,223,66,0.28)] cursor-pointer'
                                 : 'bg-white/[0.04] border-white/10 text-white/35 font-bold cursor-not-allowed',
                           ].join(' ')}
                         >
@@ -874,7 +902,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                             </div>
                             <div className="mt-1.5 w-full h-1.5 bg-black/55 border border-white/10 rounded-full overflow-hidden">
                               <div
-                                className="h-full bg-gradient-to-r from-[#6c8a32] via-[#a7c93c] to-[#c9df42] transition-all duration-200"
+                                className="h-full bg-gradient-to-r from-[#6c8a32] via-[#a7c93c] to-[#c9df42] transition-all duration-300 ease-out"
                                 style={{ width: `${pct}%` }}
                               />
                             </div>
@@ -919,7 +947,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                             <button
                               type="button"
                               onClick={() => handleClaimMilestone(def)}
-                              className="px-3 py-1 rounded-[2px] bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[12.5px] font-extrabold tracking-[0.12em] uppercase shadow-[0_0_16px_rgba(201,223,66,0.35)] cursor-pointer transition-colors shrink-0"
+                              className="vz-btn-sheen vz-press px-3 py-1 rounded-[2px] bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[12.5px] font-extrabold tracking-[0.12em] uppercase shadow-[0_0_16px_rgba(201,223,66,0.35)] cursor-pointer transition-colors shrink-0"
                             >
                               CLAIM REWARD
                             </button>
@@ -936,18 +964,19 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
               )}
             </div>
           )}
+          </div>
         </main>
       </div>
 
       {/* Operation Milestones Quick Drawer / Modal (from COMMAND tab) */}
       {missionsDrawerOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#060908]/84 backdrop-blur-md p-2.5"
+          className="vz-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[#060908]/84 backdrop-blur-md p-2.5"
           role="dialog"
           aria-modal="true"
           aria-label="Operation Milestones and Rewards"
         >
-          <div className="w-full max-w-[430px] max-h-[calc(100dvh-24px)] flex flex-col cod-glass-dark rounded-[2px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.85)]">
+          <div className="vz-modal-pop w-full max-w-[430px] max-h-[calc(100dvh-24px)] flex flex-col cod-glass-dark rounded-[2px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.85)]">
             <div className="h-[2px] w-full bg-gradient-to-r from-[#e3cc2e] via-[#c9df42]/65 to-transparent shrink-0" />
 
             <header className="px-3.5 py-2.5 border-b border-white/12 flex items-center justify-between gap-2 shrink-0">
@@ -1024,7 +1053,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                         </div>
                         <div className="mt-1.5 w-full h-1.5 bg-black/55 border border-white/10 rounded-full overflow-hidden">
                           <div
-                            className="h-full bg-gradient-to-r from-[#6c8a32] via-[#a7c93c] to-[#c9df42] transition-all duration-200"
+                            className="h-full bg-gradient-to-r from-[#6c8a32] via-[#a7c93c] to-[#c9df42] transition-all duration-300 ease-out"
                             style={{ width: `${pct}%` }}
                           />
                         </div>
@@ -1069,7 +1098,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                         <button
                           type="button"
                           onClick={() => handleClaimMilestone(def)}
-                          className="px-3 py-1 rounded-[2px] bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[12.5px] font-extrabold tracking-[0.12em] uppercase shadow-[0_0_16px_rgba(201,223,66,0.35)] cursor-pointer transition-colors shrink-0"
+                          className="vz-btn-sheen vz-press px-3 py-1 rounded-[2px] bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[12.5px] font-extrabold tracking-[0.12em] uppercase shadow-[0_0_16px_rgba(201,223,66,0.35)] cursor-pointer transition-colors shrink-0"
                         >
                           CLAIM REWARD
                         </button>

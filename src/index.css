@@ -173,3 +173,172 @@
 .tac-scroll::-webkit-scrollbar-thumb {
   background: rgba(201, 223, 66, 0.3);
 }
+
+/* ==================== TACTICAL UI/UX MOTION SYSTEM ==================== */
+@keyframes vzEnterUp {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes vzModalPop {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes vzBackdropIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes vzSlideInRight {
+  0% {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes vzDropSlam {
+  0% {
+    opacity: 0;
+    transform: scale(1.38) translateY(-16px);
+    filter: brightness(2.1);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.95) translateY(2px);
+    filter: brightness(1.25);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    filter: brightness(1);
+  }
+}
+
+@keyframes vzMergePop {
+  0% {
+    transform: scale(0.9);
+    box-shadow: 0 0 0 0 rgba(201, 223, 66, 0.85);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 24px 6px rgba(201, 223, 66, 0.45);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(201, 223, 66, 0);
+  }
+}
+
+@keyframes vzSheenSweep {
+  0% {
+    transform: translateX(-140%) skewX(-24deg);
+  }
+  40%,
+  100% {
+    transform: translateX(260%) skewX(-24deg);
+  }
+}
+
+@keyframes vzChatterIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.vz-enter {
+  animation: vzEnterUp 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vz-stagger-1 {
+  animation: vzEnterUp 260ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both;
+}
+.vz-stagger-2 {
+  animation: vzEnterUp 260ms cubic-bezier(0.22, 1, 0.36, 1) 95ms both;
+}
+.vz-stagger-3 {
+  animation: vzEnterUp 260ms cubic-bezier(0.22, 1, 0.36, 1) 150ms both;
+}
+.vz-stagger-4 {
+  animation: vzEnterUp 260ms cubic-bezier(0.22, 1, 0.36, 1) 205ms both;
+}
+
+.vz-modal-pop {
+  animation: vzModalPop 270ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+
+.vz-backdrop-in {
+  animation: vzBackdropIn 180ms ease-out both;
+}
+
+.vz-slide-right {
+  animation: vzSlideInRight 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vz-drop-slam {
+  animation: vzDropSlam 380ms cubic-bezier(0.18, 0.92, 0.28, 1) both;
+}
+
+.vz-merge-pop {
+  animation: vzMergePop 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vz-chatter-in {
+  animation: vzChatterIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vz-btn-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.vz-btn-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.32) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: vzSheenSweep 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.vz-press {
+  transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1), filter 130ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+.vz-press:active {
+  transform: scale(0.965);
+}

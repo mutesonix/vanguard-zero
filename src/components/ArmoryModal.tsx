@@ -145,6 +145,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   const [selectedSlot, setSelectedSlot] = useState<SlotRef | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [flashSlotKey, setFlashSlotKey] = useState<string | null>(null);
+  const [popSlotKey, setPopSlotKey] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const saveRef = useRef(saveData);
@@ -158,6 +159,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
   const toastTimerRef = useRef<number | null>(null);
   const flashTimerRef = useRef<number | null>(null);
+  const popTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
     setToast({ id: Date.now(), text, tone });
@@ -180,10 +182,25 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     }, 550);
   }, []);
 
+  const triggerPop = useCallback((ref: SlotRef) => {
+    const key = ref.type === 'equipped' ? `equipped:${ref.slot}` : `inventory:${ref.index}`;
+    setPopSlotKey(null);
+    window.requestAnimationFrame(() => {
+      setPopSlotKey(key);
+    });
+    if (popTimerRef.current !== null) {
+      window.clearTimeout(popTimerRef.current);
+    }
+    popTimerRef.current = window.setTimeout(() => {
+      setPopSlotKey(null);
+    }, 450);
+  }, []);
+
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+      if (popTimerRef.current !== null) window.clearTimeout(popTimerRef.current);
     };
   }, []);
 
@@ -219,6 +236,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         onActionSound?.();
         setSelectedSlot(dest);
         triggerFlash(dest);
+        triggerPop(dest);
         const meta = GEAR_META[merged.kind];
         const tierStyle = TIER_STYLES[merged.tier];
         showToast(
@@ -267,7 +285,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
       onActionSound?.();
       setSelectedSlot(target);
     },
-    [onActionSound, onUpdateSave, showToast, triggerFlash]
+    [onActionSound, onUpdateSave, showToast, triggerFlash, triggerPop]
   );
 
   const handleSlotTap = useCallback(
@@ -471,6 +489,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     });
     onActionSound?.();
     triggerFlash(selectedSlot);
+    triggerPop(selectedSlot);
     showToast(
       `UPGRADED ${GEAR_META[selectedItem.kind].code} TO LV.${getGearLevel(upgraded.item)}`,
       'merge'
@@ -496,6 +515,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     });
     onActionSound?.();
     triggerFlash(target);
+    triggerPop(target);
     setSelectedSlot(target);
     showToast(
       `FIELD CRATE: ${GEAR_META[rolled.kind].code} ${TIER_STYLES[rolled.tier].mkLabel}`,
@@ -523,6 +543,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     });
     onActionSound?.();
     triggerFlash(target);
+    triggerPop(target);
     setSelectedSlot(target);
     showToast(
       result.hitPity
@@ -542,6 +563,19 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     onActionSound?.();
     setSelectedSlot(null);
     const highest = result.mergedItems[result.mergedItems.length - 1];
+    // Trigger pop animation on the slot holding the highest merged item
+    const eqSlots: GearCategory[] = ['weapon', 'armor', 'support'];
+    const eqHit = eqSlots.find((s) => result.save.equipped[s]?.id === highest.id);
+    if (eqHit) {
+      triggerFlash({ type: 'equipped', slot: eqHit });
+      triggerPop({ type: 'equipped', slot: eqHit });
+    } else {
+      const invHit = result.save.inventory.findIndex((it) => it?.id === highest.id);
+      if (invHit !== -1) {
+        triggerFlash({ type: 'inventory', index: invHit });
+        triggerPop({ type: 'inventory', index: invHit });
+      }
+    }
     const meta = GEAR_META[highest.kind];
     const style = TIER_STYLES[highest.tier];
     showToast(
@@ -568,8 +602,8 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
       className={[
         'relative flex flex-col w-full h-full text-[#eceee9] overflow-hidden',
         mode === 'modal'
-          ? 'max-w-[460px] max-h-[820px] rounded-[3px] border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.85)]'
-          : 'bg-transparent',
+          ? 'vz-modal-pop max-w-[460px] max-h-[820px] rounded-[3px] border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.85)]'
+          : 'vz-enter bg-transparent',
       ].join(' ')}
       style={
         mode === 'modal'
@@ -621,7 +655,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Close Armory"
-                className="w-8 h-8 flex items-center justify-center cod-pill hover:border-white/30 text-white/80 hover:text-white rounded-full cursor-pointer transition-colors"
+                className="vz-press w-8 h-8 flex items-center justify-center cod-pill hover:border-white/30 text-white/80 hover:text-white rounded-full cursor-pointer transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -708,6 +742,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   canEquipInSlot(activeFocusItem, slot)
               );
               const isFlashing = flashSlotKey === key;
+              const isPopping = popSlotKey === `equipped:${slot}`;
 
               return (
                 <div key={slot} className="flex flex-col gap-1 min-w-0">
@@ -724,6 +759,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     className={[
                       'relative h-[78px] rounded-[2px] border touch-none select-none transition-all',
                       item ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
+                      isPopping ? 'vz-merge-pop' : '',
                       isFlashing
                         ? 'ring-2 ring-[#c9df42] bg-[#c9df42]/20'
                         : isHovered
@@ -835,7 +871,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         onClick={handleUpgradeSelectedLevel}
                         disabled={!canAffordUpgrade}
                         className={[
-                          'w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-[2px] border font-display-tac text-[13px] tracking-[0.11em] uppercase transition-all',
+                          'vz-press w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-[2px] border font-display-tac text-[13px] tracking-[0.11em] uppercase transition-all',
                           canAffordUpgrade
                             ? 'bg-gradient-to-r from-[#536b24] to-[#7c9b2e] hover:from-[#64822b] hover:to-[#91b536] border-[#c9df42]/80 text-white font-extrabold shadow-[0_0_14px_rgba(201,223,66,0.25)] cursor-pointer'
                             : 'bg-white/[0.04] border-white/12 text-white/40 font-bold cursor-not-allowed',
@@ -855,7 +891,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                       <button
                         type="button"
                         onClick={handleEquipSelected}
-                        className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[13px] font-extrabold tracking-[0.12em] uppercase rounded-[2px] cursor-pointer transition-colors"
+                        className="vz-press flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[13px] font-extrabold tracking-[0.12em] uppercase rounded-[2px] cursor-pointer transition-colors"
                       >
                         <ArrowUpCircle className="w-3.5 h-3.5" />
                         EQUIP {GEAR_META[selectedItem.kind].category.toUpperCase()}
@@ -865,7 +901,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         type="button"
                         onClick={handleUnequipSelected}
                         disabled={emptySlotIndex === -1}
-                        className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-white/10 hover:bg-white/16 disabled:opacity-40 border border-white/18 text-white font-display-tac text-[13px] font-bold tracking-[0.12em] uppercase rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors"
+                        className="vz-press flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-white/10 hover:bg-white/16 disabled:opacity-40 border border-white/18 text-white font-display-tac text-[13px] font-bold tracking-[0.12em] uppercase rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors"
                       >
                         UNEQUIP TO RESERVE
                       </button>
@@ -880,7 +916,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                           ? 'Salvage gear for requisition credits & tech parts'
                           : 'Keep at least one primary weapon'
                       }
-                      className="flex items-center justify-center gap-1 py-1.5 px-2 bg-[#3a1916]/80 hover:bg-[#4e211d] disabled:opacity-35 border border-[#d94c3d]/45 text-[#f29589] font-mono-tac text-[8.5px] font-bold tracking-wide rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors shrink-0"
+                      className="vz-press flex items-center justify-center gap-1 py-1.5 px-2 bg-[#3a1916]/80 hover:bg-[#4e211d] disabled:opacity-35 border border-[#d94c3d]/45 text-[#f29589] font-mono-tac text-[8.5px] font-bold tracking-wide rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors shrink-0"
                     >
                       <Trash2 className="w-3 h-3 shrink-0" />
                       +{salvage.credits} CR · +{salvage.parts} PT
@@ -931,6 +967,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   canMergeItems(activeFocusItem, item)
               );
               const isFlashing = flashSlotKey === key;
+              const isPopping = popSlotKey === `inventory:${idx}`;
 
               return (
                 <div
@@ -944,6 +981,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   className={[
                     'relative h-[74px] rounded-[2px] border touch-none select-none transition-all',
                     item ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
+                    isPopping ? 'vz-merge-pop' : '',
                     isFlashing
                       ? 'ring-2 ring-[#c9df42] bg-[#c9df42]/20'
                       : isHovered
@@ -987,7 +1025,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
             type="button"
             onClick={handleRequisition}
             disabled={saveData.credits < REQUISITION_COST || emptySlotIndex === -1}
-            className="flex flex-col items-center justify-center py-1.5 px-2 bg-[#e3cc2e]/12 hover:bg-[#e3cc2e]/22 disabled:opacity-40 border border-[#e3cc2e]/50 text-[#f4e063] rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors"
+            className="vz-press flex flex-col items-center justify-center py-1.5 px-2 bg-[#e3cc2e]/12 hover:bg-[#e3cc2e]/22 disabled:opacity-40 border border-[#e3cc2e]/50 text-[#f4e063] rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-colors"
           >
             <div className="flex items-center gap-1 font-display-tac text-[12.5px] font-extrabold tracking-[0.1em] uppercase leading-none">
               <PackagePlus className="w-3.5 h-3.5 shrink-0" />
@@ -1007,7 +1045,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
             type="button"
             onClick={handleObsidianCrate}
             disabled={saveData.credits < OBSIDIAN_CRATE_COST || emptySlotIndex === -1}
-            className="relative flex flex-col items-center justify-center py-1.5 px-2 bg-gradient-to-b from-[#234452]/75 to-[#14252e]/85 hover:from-[#2c5566]/85 hover:to-[#1a313d]/90 disabled:opacity-40 border border-[#6cb8d4]/65 text-[#b5e8fa] rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-all shadow-[0_0_14px_rgba(74,122,140,0.22)]"
+            className="vz-press relative flex flex-col items-center justify-center py-1.5 px-2 bg-gradient-to-b from-[#234452]/75 to-[#14252e]/85 hover:from-[#2c5566]/85 hover:to-[#1a313d]/90 disabled:opacity-40 border border-[#6cb8d4]/65 text-[#b5e8fa] rounded-[2px] cursor-pointer disabled:cursor-not-allowed transition-all shadow-[0_0_14px_rgba(74,122,140,0.22)]"
           >
             <div className="flex items-center gap-1 font-display-tac text-[12.5px] font-extrabold tracking-[0.1em] uppercase leading-none">
               <Crown className="w-3.5 h-3.5 text-[#e3cc2e] shrink-0" />
@@ -1028,7 +1066,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           <button
             type="button"
             onClick={handleAutoMerge}
-            className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-[#c9df42] hover:bg-[#d8ee52] border border-[#e2f56e] text-[#0c100a] font-display-tac text-[13.5px] font-extrabold tracking-[0.14em] uppercase rounded-[2px] shadow-[0_0_16px_rgba(201,223,66,0.3)] cursor-pointer transition-all"
+            className="vz-btn-sheen vz-press w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-[#c9df42] hover:bg-[#d8ee52] border border-[#e2f56e] text-[#0c100a] font-display-tac text-[13.5px] font-extrabold tracking-[0.14em] uppercase rounded-[2px] shadow-[0_0_16px_rgba(201,223,66,0.3)] cursor-pointer transition-all"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span>
@@ -1041,7 +1079,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-full flex items-center justify-center gap-2 py-2.5 px-3 bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[16px] font-extrabold tracking-[0.16em] uppercase rounded-[2px] shadow-[0_0_20px_rgba(201,223,66,0.28)] cursor-pointer transition-colors"
+            className="vz-press w-full flex items-center justify-center gap-2 py-2.5 px-3 bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[16px] font-extrabold tracking-[0.16em] uppercase rounded-[2px] shadow-[0_0_20px_rgba(201,223,66,0.28)] cursor-pointer transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
             RETURN TO COMBAT
@@ -1067,7 +1105,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
   if (mode === 'modal') {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060807]/86 backdrop-blur-md p-2">
+      <div className="vz-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[#060807]/86 backdrop-blur-md p-2">
         {content}
       </div>
     );

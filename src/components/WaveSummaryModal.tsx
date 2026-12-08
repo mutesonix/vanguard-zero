@@ -27,6 +27,7 @@ import type {
   WaveClearSummary,
 } from '../types/game';
 import { GearTile } from './GearTile';
+import { getPerkAccent, PerkIcon } from './PerkIcon';
 
 export interface WaveClearModalProps {
   summary: WaveClearSummary;
@@ -107,6 +108,14 @@ function renderRouletteIcon(option: RouletteRewardOption) {
     case 'combat_heal':
       return <Heart className="w-3.5 h-3.5 text-[#88be5c] shrink-0" />;
     case 'free_perk':
+      if (option.perkId) {
+        const accent = getPerkAccent(option.perkId);
+        return (
+          <span style={{ color: accent.color }} className="flex items-center shrink-0">
+            <PerkIcon perkId={option.perkId} className="w-4 h-4" />
+          </span>
+        );
+      }
       return <Zap className="w-3.5 h-3.5 text-[#f2dc4e] shrink-0" />;
   }
 }
@@ -219,12 +228,12 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-[#070a09]/82 backdrop-blur-md p-2.5"
+      className="vz-backdrop-in fixed inset-0 z-40 flex items-center justify-center bg-[#070a09]/82 backdrop-blur-md p-2.5"
       role="dialog"
       aria-modal="true"
       aria-label={`Sector Wave ${waveCode} Cleared`}
     >
-      <div className="w-full max-w-[420px] max-h-[calc(100dvh-20px)] flex flex-col cod-glass-dark rounded-[2px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.82)] relative">
+      <div className="vz-modal-pop w-full max-w-[420px] max-h-[calc(100dvh-20px)] flex flex-col cod-glass-dark rounded-[2px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.82)] relative">
         {/* Top chartreuse/gold hairline */}
         <div
           className={[
@@ -403,9 +412,22 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
               {/* Spin CTA or Acquired Banner */}
               <div className="mt-2">
                 {wonOption ? (
-                  <div className="px-2.5 py-2 rounded-[2px] bg-[#c9df42]/16 border border-[#c9df42]/65 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <CheckCircle2 className="w-4 h-4 text-[#c9df42] shrink-0" />
+                  <div className="vz-drop-slam px-2.5 py-2 rounded-[2px] bg-[#c9df42]/16 border border-[#c9df42]/65 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {wonOption.kind === 'free_perk' && wonOption.perkId ? (
+                        <div
+                          className="w-7 h-7 rounded-[2px] flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: getPerkAccent(wonOption.perkId).bg,
+                            border: `1px solid ${getPerkAccent(wonOption.perkId).border}`,
+                            color: getPerkAccent(wonOption.perkId).color,
+                          }}
+                        >
+                          <PerkIcon perkId={wonOption.perkId} className="w-4 h-4" />
+                        </div>
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4 text-[#c9df42] shrink-0" />
+                      )}
                       <div className="min-w-0">
                         <div className="font-mono-tac text-[8px] font-bold tracking-[0.16em] text-[#c9df42] uppercase leading-none">
                           ACQUIRED
@@ -425,10 +447,10 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
                     disabled={isSpinning}
                     onClick={handleSpinRoulette}
                     className={[
-                      'w-full h-10 px-3 rounded-[2px] font-display-tac text-[15px] font-extrabold tracking-[0.16em] uppercase flex items-center justify-center gap-2 transition-all',
+                      'vz-press w-full h-10 px-3 rounded-[2px] font-display-tac text-[15px] font-extrabold tracking-[0.16em] uppercase flex items-center justify-center gap-2 transition-all',
                       isSpinning
                         ? 'bg-[#c9df42]/30 border border-[#c9df42]/50 text-[#e4f57a] cursor-wait'
-                        : 'bg-[#c9df42] hover:bg-[#d8ee52] active:bg-[#b8ce35] text-[#0c100a] shadow-[0_0_20px_rgba(201,223,66,0.34)] cursor-pointer',
+                        : 'vz-btn-sheen bg-[#c9df42] hover:bg-[#d8ee52] active:bg-[#b8ce35] text-[#0c100a] shadow-[0_0_20px_rgba(201,223,66,0.34)] cursor-pointer',
                     ].join(' ')}
                   >
                     <Sparkles className={`w-4 h-4 shrink-0 ${isSpinning ? 'animate-spin' : ''}`} />
@@ -456,38 +478,66 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
 
               {bargainStatus === 'pending' ? (
                 <>
-                  <div className="mt-1.5 px-2 py-1.5 rounded-[2px] bg-black/45 border border-white/10 flex items-center justify-between gap-2">
-                    <span className="font-mono-tac text-[9px] font-bold text-[#f28a7b] uppercase">
-                      TRADE {summary.riskBargain.costLabel}
-                    </span>
-                    <span className="font-mono-tac text-[9px] text-white/40">→</span>
-                    <span className="font-mono-tac text-[9.5px] font-bold text-[#e3cc2e] uppercase truncate">
-                      GAIN {summary.riskBargain.rewardLabel}
-                    </span>
-                  </div>
+                  {(() => {
+                    const bAccent = getPerkAccent(summary.riskBargain.rewardPerkId);
+                    return (
+                      <div className="mt-1.5 px-2 py-1.5 rounded-[2px] bg-black/45 border border-white/10 flex items-center gap-2">
+                        <div
+                          className="w-8 h-8 rounded-[2px] flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: bAccent.bg,
+                            border: `1px solid ${bAccent.border}`,
+                            color: bAccent.color,
+                          }}
+                        >
+                          <PerkIcon perkId={summary.riskBargain.rewardPerkId} className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0 flex-1 flex items-center justify-between gap-1.5">
+                          <span className="font-mono-tac text-[9px] font-bold text-[#f28a7b] uppercase shrink-0">
+                            TRADE {summary.riskBargain.costLabel}
+                          </span>
+                          <span className="font-mono-tac text-[9px] text-white/40 shrink-0">→</span>
+                          <span
+                            className="font-mono-tac text-[9.5px] font-bold uppercase truncate"
+                            style={{ color: bAccent.color }}
+                          >
+                            GAIN {summary.riskBargain.rewardLabel}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-2 gap-1.5 mt-2">
                     <button
                       type="button"
                       onClick={handleAcceptRiskBargain}
-                      className="h-8 px-2 rounded-[2px] bg-gradient-to-r from-[#c84632] to-[#d48b28] hover:from-[#da523c] hover:to-[#e39b32] text-white font-display-tac text-[12.5px] font-extrabold tracking-[0.12em] uppercase cursor-pointer transition-all shadow-[0_0_12px_rgba(217,76,61,0.28)]"
+                      className="vz-press h-8 px-2 rounded-[2px] bg-gradient-to-r from-[#c84632] to-[#d48b28] hover:from-[#da523c] hover:to-[#e39b32] text-white font-display-tac text-[12.5px] font-extrabold tracking-[0.12em] uppercase cursor-pointer shadow-[0_0_12px_rgba(217,76,61,0.28)]"
                     >
                       ACCEPT DEAL
                     </button>
                     <button
                       type="button"
                       onClick={handleDeclineRiskBargain}
-                      className="h-8 px-2 rounded-[2px] cod-glass hover:bg-white/10 text-white/75 font-display-tac text-[12.5px] font-bold tracking-[0.12em] uppercase cursor-pointer transition-colors"
+                      className="vz-press h-8 px-2 rounded-[2px] cod-glass hover:bg-white/10 text-white/75 font-display-tac text-[12.5px] font-bold tracking-[0.12em] uppercase cursor-pointer"
                     >
                       DECLINE
                     </button>
                   </div>
                 </>
               ) : bargainStatus === 'accepted' ? (
-                <div className="mt-1.5 px-2 py-1.5 rounded-[2px] bg-[#e3cc2e]/14 border border-[#e3cc2e]/45 flex items-center justify-between gap-2">
-                  <span className="font-mono-tac text-[9px] font-bold text-[#f4df5d] uppercase truncate">
-                    ✓ OVERCLOCK LOCKED: {summary.riskBargain.rewardLabel}
-                  </span>
+                <div className="vz-drop-slam mt-1.5 px-2 py-1.5 rounded-[2px] bg-[#e3cc2e]/14 border border-[#e3cc2e]/45 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      style={{ color: getPerkAccent(summary.riskBargain.rewardPerkId).color }}
+                      className="flex items-center shrink-0"
+                    >
+                      <PerkIcon perkId={summary.riskBargain.rewardPerkId} className="w-4 h-4" />
+                    </span>
+                    <span className="font-mono-tac text-[9px] font-bold text-[#f4df5d] uppercase truncate">
+                      ✓ OVERCLOCK LOCKED: {summary.riskBargain.rewardLabel}
+                    </span>
+                  </div>
                   <span className="font-mono-tac text-[8px] text-[#f29589] shrink-0">
                     {summary.riskBargain.costLabel}
                   </span>
@@ -584,7 +634,7 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
               disabled={!canLeaveModal}
               onClick={onOpenArmory}
               className={[
-                'h-11 px-2.5 flex items-center justify-center gap-1.5 rounded-[2px] font-display-tac text-[13.5px] font-bold tracking-wider uppercase cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors',
+                'vz-press h-11 px-2.5 flex items-center justify-center gap-1.5 rounded-[2px] font-display-tac text-[13.5px] font-bold tracking-wider uppercase cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
                 hasLoot
                   ? 'cod-glass border-[#e3cc2e]/60 hover:bg-[#e3cc2e]/15 text-white'
                   : 'cod-glass hover:bg-white/10 active:bg-white/15 text-white/90',
@@ -603,7 +653,7 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
               type="button"
               disabled={!canLeaveModal}
               onClick={onNextWave}
-              className="h-11 px-2.5 flex items-center justify-center gap-1.5 bg-[#c9df42] hover:bg-[#d7ed52] active:bg-[#b8ce35] disabled:opacity-45 disabled:cursor-not-allowed text-[#0c100a] font-display-tac text-[14px] font-extrabold tracking-wider uppercase rounded-[2px] shadow-[0_0_22px_rgba(201,223,66,0.22)] cursor-pointer transition-colors"
+              className="vz-btn-sheen vz-press h-11 px-2.5 flex items-center justify-center gap-1.5 bg-[#c9df42] hover:bg-[#d7ed52] active:bg-[#b8ce35] disabled:opacity-45 disabled:cursor-not-allowed text-[#0c100a] font-display-tac text-[14px] font-extrabold tracking-wider uppercase rounded-[2px] shadow-[0_0_22px_rgba(201,223,66,0.22)] cursor-pointer"
             >
               <Play className="w-3.5 h-3.5 fill-current shrink-0" />
               <span className="truncate">DEPLOY WAVE {nextWaveCode}</span>
@@ -630,12 +680,12 @@ export const RunOverModal: React.FC<RunOverModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#070a09]/84 backdrop-blur-md p-3 overflow-y-auto"
+      className="vz-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[#070a09]/84 backdrop-blur-md p-3 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Mission Terminated Debrief"
     >
-      <div className="w-full max-w-[420px] cod-glass-dark rounded-[2px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.82)] relative">
+      <div className="vz-modal-pop w-full max-w-[420px] cod-glass-dark rounded-[2px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.82)] relative">
         {/* Top crimson hairline */}
         <div className="h-[2px] w-full bg-gradient-to-r from-[#d94c3d] via-[#d94c3d]/55 to-transparent" />
 
@@ -759,7 +809,7 @@ export const RunOverModal: React.FC<RunOverModalProps> = ({
             <button
               type="button"
               onClick={onReturnBase}
-              className="h-11 px-3 cod-glass hover:bg-white/10 active:bg-white/15 text-white/90 font-display-tac text-[14px] font-bold tracking-widest uppercase rounded-[2px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              className="vz-press h-11 px-3 cod-glass hover:bg-white/10 active:bg-white/15 text-white/90 font-display-tac text-[14px] font-bold tracking-widest uppercase rounded-[2px] flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Home className="w-4 h-4 text-white/75 shrink-0" />
               <span>BASE CAMP</span>
@@ -768,7 +818,7 @@ export const RunOverModal: React.FC<RunOverModalProps> = ({
             <button
               type="button"
               onClick={onRedeploy}
-              className="h-11 px-3 bg-[#c9df42] hover:bg-[#d7ed52] active:bg-[#b8ce35] text-[#0c100a] font-display-tac text-[14.5px] font-extrabold tracking-widest uppercase rounded-[2px] shadow-[0_0_22px_rgba(201,223,66,0.22)] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              className="vz-btn-sheen vz-press h-11 px-3 bg-[#c9df42] hover:bg-[#d7ed52] active:bg-[#b8ce35] text-[#0c100a] font-display-tac text-[14.5px] font-extrabold tracking-widest uppercase rounded-[2px] shadow-[0_0_22px_rgba(201,223,66,0.22)] flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4 shrink-0" />
               <span>REDEPLOY</span>

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { FIELD_PERKS, TIER_STYLES } from '../data/gameData';
 import type { ActiveRunPerkState, CombatHudSnapshot, PerkId } from '../types/game';
+import { getPerkAccent, PerkIcon } from './PerkIcon';
 
 export interface CombatHUDProps {
   snapshot: CombatHudSnapshot;
@@ -109,7 +110,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
               type="button"
               onClick={onToggleSound}
               aria-label={soundEnabled ? 'Mute audio' : 'Unmute audio'}
-              className="cod-pill flex h-8 w-8 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/12 hover:text-white active:bg-white/20 cursor-pointer"
+              className="cod-pill vz-press flex h-8 w-8 items-center justify-center rounded-full text-white/85 hover:bg-white/12 hover:text-white active:bg-white/20 cursor-pointer"
             >
               {soundEnabled ? (
                 <Volume2 className="h-3.5 w-3.5 text-[#c9df42]" />
@@ -122,7 +123,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
               type="button"
               onClick={onRetreatToBase}
               title="Retreat to Base (RTB)"
-              className="cod-pill font-display-tac flex h-8 items-center gap-1 rounded-full px-2.5 text-[12px] font-bold tracking-wider text-white/90 uppercase transition-colors hover:border-[#d94c3d]/65 hover:bg-[#d94c3d]/25 hover:text-[#ffb4ac] active:bg-[#d94c3d]/35 cursor-pointer"
+              className="cod-pill vz-press font-display-tac flex h-8 items-center gap-1 rounded-full px-2.5 text-[12px] font-bold tracking-wider text-white/90 uppercase hover:border-[#d94c3d]/65 hover:bg-[#d94c3d]/25 hover:text-[#ffb4ac] active:bg-[#d94c3d]/35 cursor-pointer"
             >
               <LogOut className="h-3 w-3 text-[#eb6a5b]" />
               <span>RTB</span>
@@ -144,7 +145,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
             </div>
             <div className="h-1.5 w-full rounded-[1px] bg-black/55 overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-[#b83628] via-[#e35646] to-[#ff8e7a] transition-[width] duration-75"
+                className="h-full bg-gradient-to-r from-[#b83628] via-[#e35646] to-[#ff8e7a] transition-all duration-200 ease-out"
                 style={{ width: `${bossPct}%` }}
               />
             </div>
@@ -154,7 +155,8 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
         {/* Floating Radio Chatter Ticker (Wrap-Safe on 390px) */}
         {snapshot.chatter && (
           <div
-            className={`cod-glass rounded-[2px] border-l-[2.5px] px-2.5 py-1.5 flex items-start gap-2 ${chatterAccent}`}
+            key={snapshot.chatter.id}
+            className={`vz-chatter-in cod-glass rounded-[2px] border-l-[2.5px] px-2.5 py-1.5 flex items-start gap-2 ${chatterAccent}`}
           >
             <Radio className="h-3 w-3 shrink-0 mt-0.5 opacity-90" />
             <div className="min-w-0 flex-1 text-[10.5px] leading-snug break-words">
@@ -171,18 +173,26 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
 
       {/* BOTTOM TACTICAL STATUS STRIP */}
       <div className="flex flex-col gap-1.5">
-        {/* Compact Active Field Perk Micro-Chips */}
+        {/* Compact Active Field Perk Micro-Chips with Crisp Skill Icons */}
         {perkEntries.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1">
             {perkEntries.map(([id, count]) => {
               const def = PERK_BY_ID.get(id);
+              const accent = getPerkAccent(id);
               return (
                 <div
                   key={id}
-                  className="cod-pill rounded-[2px] px-1.5 py-[2px] font-mono-tac flex items-center gap-1 text-[8.5px] font-semibold tracking-wider text-white/80"
+                  title={def ? `${def.name} (${def.subtitle}) ×${count}` : `${id} ×${count}`}
+                  className="cod-pill rounded-[2px] px-1.5 py-[2.5px] font-mono-tac flex items-center gap-1 text-[9px] font-bold tracking-wider"
+                  style={{
+                    borderColor: accent.border,
+                    backgroundColor: 'rgba(14, 18, 16, 0.78)',
+                  }}
                 >
-                  <span>{def?.code ?? id.toUpperCase()}</span>
-                  <span className="text-[#c9df42] font-bold">×{count}</span>
+                  <span style={{ color: accent.color }} className="flex items-center">
+                    <PerkIcon perkId={id} className="w-3.5 h-3.5" />
+                  </span>
+                  <span style={{ color: accent.color }}>×{count}</span>
                 </div>
               );
             })}
@@ -205,7 +215,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
               </div>
               <div className="h-1.5 w-full rounded-[1px] bg-black/55 overflow-hidden">
                 <div
-                  className={`h-full transition-[width] duration-75 ${hpBarColor}`}
+                  className={`h-full transition-all duration-200 ease-out ${hpBarColor}`}
                   style={{ width: `${hpPct}%` }}
                 />
               </div>
@@ -272,7 +282,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
             </span>
             <div className="h-[3px] flex-1 rounded-full bg-white/10 overflow-hidden">
               <div
-                className="h-full bg-[#c9df42] shadow-[0_0_8px_rgba(201,223,66,0.55)] transition-[width] duration-100"
+                className="h-full bg-[#c9df42] shadow-[0_0_8px_rgba(201,223,66,0.55)] transition-all duration-200 ease-out"
                 style={{ width: `${xpPct}%` }}
               />
             </div>
