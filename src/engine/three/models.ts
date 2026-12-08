@@ -1180,10 +1180,11 @@ export function createOperatorRig(): OperatorRig {
 // ============================================================================
 interface ArticulatedLeg {
   pivot: THREE.Group;
+  kneePivot: THREE.Group;
   side: number;
   phaseOffset: number;
   baseRotY: number;
-  baseRotZ: number;
+  baseKneeX: number;
 }
 
 function buildInsectLeg(
@@ -1203,30 +1204,49 @@ function buildInsectLeg(
   pivot.position.set(xPos, yPos, zPos);
   pivot.rotation.y = baseRotY;
 
+  // Coxa socket joint
+  const coxa = new THREE.Mesh(new THREE.SphereGeometry(thickness * 0.72, 6, 5), clawMat);
+  pivot.add(coxa);
+
   // Upper femur extending outward (+Z * side) and slightly up
   const femur = new THREE.Mesh(
-    new THREE.BoxGeometry(thickness, thickness * 1.15, upperLen),
+    new THREE.CylinderGeometry(thickness * 0.48, thickness * 0.66, upperLen, 6),
     chitinMat
   );
-  femur.position.set(0, upperLen * 0.22, side * upperLen * 0.45);
-  femur.rotation.x = -side * 0.42;
+  const femurTilt = 0.46; // rises outward
+  femur.rotation.x = side * (Math.PI * 0.5 - femurTilt);
+  const tipY = Math.sin(femurTilt) * upperLen;
+  const tipZ = side * Math.cos(femurTilt) * upperLen;
+  femur.position.set(0, tipY * 0.5, tipZ * 0.5);
   pivot.add(femur);
 
-  // Lower sharp tarsus claw pointing down to the ground
+  // Articulated Knee Pivot at distal end of femur
+  const kneePivot = new THREE.Group();
+  kneePivot.position.set(0, tipY, tipZ);
+  pivot.add(kneePivot);
+
+  const kneeBulb = new THREE.Mesh(new THREE.SphereGeometry(thickness * 0.62, 6, 5), clawMat);
+  kneePivot.add(kneeBulb);
+
+  // Lower sharp tibia/tarsus claw pointing downward and slightly outward
+  const baseKneeX = side * 0.24;
+  kneePivot.rotation.x = baseKneeX;
+
   const tarsus = new THREE.Mesh(
-    new THREE.ConeGeometry(thickness * 0.65, lowerLen, 5),
+    new THREE.ConeGeometry(thickness * 0.56, lowerLen, 6),
     clawMat
   );
-  tarsus.position.set(0, upperLen * 0.14 - lowerLen * 0.44, side * (upperLen * 0.88));
-  tarsus.rotation.x = Math.PI + side * 0.24;
-  pivot.add(tarsus);
+  tarsus.rotation.x = Math.PI;
+  tarsus.position.set(0, -lowerLen * 0.5, 0);
+  kneePivot.add(tarsus);
 
   return {
     pivot,
+    kneePivot,
     side,
     phaseOffset,
     baseRotY,
-    baseRotZ: 0,
+    baseKneeX,
   };
 }
 
@@ -1235,43 +1255,52 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
   const bodyGroup = new THREE.Group();
   group.add(bodyGroup);
 
-  // Defensively handle either logical pixels (e.g. 12..40) or pre-scaled world units (1.2..4.0)
   const worldR = radius > 5.5 ? radius / 10 : radius;
+  const chitinBump = getSharedChitinBump();
 
-  // Glossy dark chitin base material (per-enemy cloneable state)
+  // Soft ground contact shadow disc
+  const shadowRadius =
+    kind === 'boss' ? worldR * 1.15 : kind === 'charger' ? worldR * 1.1 : worldR * 1.05;
+  const contactShadow = createContactShadowDisc(shadowRadius, kind === 'boss' ? 0.66 : 0.52);
+  group.add(contactShadow);
+
   const chitinBaseColor =
     kind === 'swarmer'
-      ? 0x22261e
+      ? 0x262c22
       : kind === 'spitter'
-        ? 0x242a22
+        ? 0x252e23
         : kind === 'charger'
-          ? 0x212224
-          : 0x261f1e;
+          ? 0x24262a
+          : 0x2c201e;
 
   const chitinMat = new THREE.MeshStandardMaterial({
     color: chitinBaseColor,
-    roughness: 0.26,
-    metalness: 0.22,
+    bumpMap: chitinBump,
+    bumpScale: 0.032,
+    roughness: 0.24,
+    metalness: 0.26,
   });
 
   const darkClawMat = new THREE.MeshStandardMaterial({
-    color: 0x161814,
-    roughness: 0.30,
-    metalness: 0.28,
+    color: 0x151714,
+    roughness: 0.28,
+    metalness: 0.34,
   });
 
   const armorPlateMat = new THREE.MeshStandardMaterial({
-    color: kind === 'charger' ? 0x3b4148 : 0x34312e,
-    roughness: 0.35,
-    metalness: 0.55,
+    color: kind === 'charger' ? 0x424a54 : 0x3b3531,
+    bumpMap: chitinBump,
+    bumpScale: 0.025,
+    roughness: 0.30,
+    metalness: 0.58,
   });
 
   const eyeMat = new THREE.MeshStandardMaterial({
-    color: 0xd94b1e,
-    emissive: new THREE.Color(0xc93f16),
-    emissiveIntensity: 1.15,
-    roughness: 0.2,
-    metalness: 0.1,
+    color: 0xf25822,
+    emissive: new THREE.Color(0xe64616),
+    emissiveIntensity: 1.35,
+    roughness: 0.16,
+    metalness: 0.12,
   });
 
   const bodyMats: THREE.MeshStandardMaterial[] = [chitinMat, darkClawMat, armorPlateMat];
@@ -1281,64 +1310,99 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
   let pulseSacMat: THREE.MeshStandardMaterial | null = null;
   let creviceMat: THREE.MeshStandardMaterial | null = null;
   let mandibles: [THREE.Group, THREE.Group] | null = null;
+  let antennae: [THREE.Group, THREE.Group] | null = null;
+  let tailGroup: THREE.Group | null = null;
 
   if (kind === 'swarmer') {
     const s = worldR / 1.25;
     bodyGroup.scale.setScalar(s);
 
-    // Sleek low predatory thorax
-    const thorax = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.36, 0.58), chitinMat);
-    thorax.position.set(0.05, 0.44, 0);
+    // Sculpted predatory thorax
+    const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.46, 10, 8), chitinMat);
+    thorax.scale.set(1.25, 0.58, 0.72);
+    thorax.position.set(0.06, 0.46, 0);
     bodyGroup.add(thorax);
 
-    // Ridged dorsal carapace
-    const carapace = new THREE.Mesh(new THREE.ConeGeometry(0.40, 0.92, 6), chitinMat);
-    carapace.rotation.z = -Math.PI * 0.5;
-    carapace.scale.set(0.65, 1.0, 1.05);
-    carapace.position.set(0.08, 0.60, 0);
-    bodyGroup.add(carapace);
+    // Overlapping dorsal spine plates
+    for (let i = 0; i < 3; i++) {
+      const ridge = new THREE.Mesh(new THREE.ConeGeometry(0.24 - i * 0.03, 0.42, 5), armorPlateMat);
+      ridge.rotation.z = -Math.PI * 0.5 + 0.38;
+      ridge.scale.set(0.65, 1.0, 1.08);
+      ridge.position.set(0.30 - i * 0.26, 0.62 - i * 0.03, 0);
+      bodyGroup.add(ridge);
+    }
 
-    // Tapered abdomen tail (-X)
-    const abdomen = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.85, 6), chitinMat);
-    abdomen.rotation.z = Math.PI * 0.5 - 0.16;
-    abdomen.position.set(-0.74, 0.46, 0);
-    bodyGroup.add(abdomen);
+    // Articulated arched scorpion-raptor tail (-X)
+    tailGroup = new THREE.Group();
+    tailGroup.position.set(-0.42, 0.46, 0);
+    bodyGroup.add(tailGroup);
 
-    // Head + dim amber-red eye slits
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.28, 0.42), chitinMat);
-    head.position.set(0.66, 0.42, 0);
+    const tailBase = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.68, 6), chitinMat);
+    tailBase.rotation.z = Math.PI * 0.5 - 0.22;
+    tailBase.position.set(-0.28, 0.06, 0);
+    tailGroup.add(tailBase);
+
+    const stinger = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.38, 5), darkClawMat);
+    stinger.rotation.z = Math.PI * 0.5 + 0.25;
+    stinger.position.set(-0.62, 0.16, 0);
+    tailGroup.add(stinger);
+
+    // Angular predator head + 4 ocular slits
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 9, 7), chitinMat);
+    head.scale.set(1.15, 0.74, 0.92);
+    head.position.set(0.66, 0.44, 0);
     bodyGroup.add(head);
 
     for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.045, 0.10), eyeMat);
-      eye.position.set(0.84, 0.47, side * 0.11);
-      eye.rotation.y = side * 0.35;
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.045, 0.09), eyeMat);
+      eye.position.set(0.86, 0.49, side * 0.11);
+      eye.rotation.y = side * 0.36;
       bodyGroup.add(eye);
     }
 
-    // Sharp forward mandibles
+    // Twitching sensory antennae
+    const lAnt = new THREE.Group();
+    lAnt.position.set(0.76, 0.54, -0.10);
+    const lAntMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.025, 0.46, 5), darkClawMat);
+    lAntMesh.rotation.z = -0.95;
+    lAntMesh.rotation.x = -0.45;
+    lAntMesh.position.set(0.16, 0.12, -0.09);
+    lAnt.add(lAntMesh);
+
+    const rAnt = new THREE.Group();
+    rAnt.position.set(0.76, 0.54, 0.10);
+    const rAntMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.025, 0.46, 5), darkClawMat);
+    rAntMesh.rotation.z = -0.95;
+    rAntMesh.rotation.x = 0.45;
+    rAntMesh.position.set(0.16, 0.12, 0.09);
+    rAnt.add(rAntMesh);
+
+    bodyGroup.add(lAnt, rAnt);
+    antennae = [lAnt, rAnt];
+
+    // Sharp forward scythe mandibles
     const leftMand = new THREE.Group();
-    leftMand.position.set(0.82, 0.36, -0.14);
-    const lBlade = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.42, 5), darkClawMat);
+    leftMand.position.set(0.82, 0.38, -0.14);
+    const lBlade = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.46, 5), darkClawMat);
     lBlade.rotation.z = -Math.PI * 0.5;
-    lBlade.rotation.y = -0.25;
-    lBlade.position.set(0.18, 0, 0.04);
+    lBlade.rotation.y = -0.28;
+    lBlade.position.set(0.20, 0, 0.04);
     leftMand.add(lBlade);
 
     const rightMand = new THREE.Group();
-    rightMand.position.set(0.82, 0.36, 0.14);
-    const rBlade = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.42, 5), darkClawMat);
+    rightMand.position.set(0.82, 0.38, 0.14);
+    const rBlade = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.46, 5), darkClawMat);
     rBlade.rotation.z = -Math.PI * 0.5;
-    rBlade.rotation.y = 0.25;
-    rBlade.position.set(0.18, 0, -0.04);
+    rBlade.rotation.y = 0.28;
+    rBlade.position.set(0.20, 0, -0.04);
     rightMand.add(rBlade);
 
     bodyGroup.add(leftMand, rightMand);
     mandibles = [leftMand, rightMand];
 
-    // 6 articulated skittering legs (tripod gait)
+    // 6 articulated 2-joint skittering legs (tripod gait)
     const xOffsets = [0.34, 0.0, -0.34];
-    const yawOffsets = [0.35, 0.0, -0.38];
+    const yawOffsets = [0.36, 0.0, -0.38];
     for (let i = 0; i < 3; i++) {
       for (const side of [-1, 1]) {
         const phase = (i + (side > 0 ? 1 : 0)) % 2 === 0 ? 0 : Math.PI;
@@ -1349,8 +1413,8 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
           xOffsets[i],
           0.42,
           side * 0.24,
-          0.48,
-          0.56,
+          0.46,
+          0.62,
           0.075,
           side * yawOffsets[i],
           phase
@@ -1363,53 +1427,86 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
     const s = worldR / 1.55;
     bodyGroup.scale.setScalar(s);
 
-    // Hunched armored thorax
-    const thorax = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.52, 0.78), chitinMat);
-    thorax.position.set(0.22, 0.58, 0);
-    thorax.rotation.z = -0.15;
+    // Hunched sculpted armored thorax
+    const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.56, 10, 8), chitinMat);
+    thorax.scale.set(1.12, 0.72, 0.85);
+    thorax.position.set(0.24, 0.58, 0);
     bodyGroup.add(thorax);
 
-    const dorsalPlate = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.20, 0.72), armorPlateMat);
-    dorsalPlate.position.set(0.20, 0.86, 0);
-    dorsalPlate.rotation.z = -0.22;
-    bodyGroup.add(dorsalPlate);
+    // Layered dorsal hood plates
+    for (let i = 0; i < 2; i++) {
+      const hood = new THREE.Mesh(new THREE.BoxGeometry(0.56 - i * 0.1, 0.16, 0.74 - i * 0.08), armorPlateMat);
+      hood.position.set(0.36 - i * 0.36, 0.86 - i * 0.04, 0);
+      hood.rotation.z = -0.22;
+      bodyGroup.add(hood);
+    }
 
-    // Hunched head & acid-spitting mandibles
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.52), chitinMat);
-    head.position.set(0.84, 0.48, 0);
+    // Hunched head & flaring acid-spitting mandibles
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.30, 9, 7), chitinMat);
+    head.scale.set(1.05, 0.78, 0.94);
+    head.position.set(0.86, 0.48, 0);
     bodyGroup.add(head);
 
     for (const side of [-1, 1]) {
       const eye = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, 0.11), eyeMat);
-      eye.position.set(1.04, 0.56, side * 0.14);
+      eye.position.set(1.08, 0.56, side * 0.14);
       bodyGroup.add(eye);
     }
 
-    // Large bulbous bio-acid abdomen sac (-X)
+    const leftMand = new THREE.Group();
+    leftMand.position.set(1.04, 0.42, -0.15);
+    const lJaw = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.36, 5), darkClawMat);
+    lJaw.rotation.z = -Math.PI * 0.5;
+    lJaw.rotation.y = -0.22;
+    lJaw.position.set(0.16, 0, 0.03);
+    leftMand.add(lJaw);
+
+    const rightMand = new THREE.Group();
+    rightMand.position.set(1.04, 0.42, 0.15);
+    const rJaw = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.36, 5), darkClawMat);
+    rJaw.rotation.z = -Math.PI * 0.5;
+    rJaw.rotation.y = 0.22;
+    rJaw.position.set(0.16, 0, -0.03);
+    rightMand.add(rJaw);
+
+    bodyGroup.add(leftMand, rightMand);
+    mandibles = [leftMand, rightMand];
+
+    // Large bulbous bio-acid abdomen sac (-X) with bright inner core
     pulseSacMat = new THREE.MeshStandardMaterial({
-      color: 0x5aa82c,
-      emissive: new THREE.Color(0x46961c),
-      emissiveIntensity: 0.72,
-      roughness: 0.16,
-      metalness: 0.06,
+      color: 0x64b82e,
+      emissive: new THREE.Color(0x52ad1e),
+      emissiveIntensity: 0.82,
+      roughness: 0.14,
+      metalness: 0.08,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.90,
     });
-    const sac = new THREE.Mesh(new THREE.SphereGeometry(0.68, 12, 10), pulseSacMat);
-    sac.scale.set(1.22, 0.94, 0.98);
-    sac.position.set(-0.62, 0.76, 0);
+    const sac = new THREE.Mesh(new THREE.SphereGeometry(0.70, 14, 12), pulseSacMat);
+    sac.scale.set(1.24, 0.96, 1.0);
+    sac.position.set(-0.62, 0.78, 0);
     bodyGroup.add(sac);
     pulseSacMesh = sac;
 
+    // Bright bioluminescent inner nucleus inside the translucent sac
+    const innerCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xb8ff4a,
+      transparent: true,
+      opacity: 0.55,
+    });
+    const innerCore = new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 8), innerCoreMat);
+    innerCore.position.set(0, 0.02, 0);
+    sac.add(innerCore);
+
     // Protective chitin ribs curving around base of acid sac
     for (const side of [-1, 1]) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.12, 0.12), chitinMat);
-      rib.position.set(-0.46, 0.54, side * 0.52);
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.13, 0.13), armorPlateMat);
+      rib.position.set(-0.46, 0.54, side * 0.54);
       rib.rotation.y = -side * 0.28;
       bodyGroup.add(rib);
     }
 
-    // 6 legs
+    // 6 articulated 2-joint legs
     const xOffsets = [0.54, 0.10, -0.34];
     const yawOffsets = [0.32, 0.0, -0.35];
     for (let i = 0; i < 3; i++) {
@@ -1422,8 +1519,8 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
           xOffsets[i],
           0.48,
           side * 0.34,
-          0.55,
-          0.64,
+          0.54,
+          0.68,
           0.095,
           side * yawOffsets[i],
           phase
@@ -1436,55 +1533,74 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
     const s = worldR / 2.0;
     bodyGroup.scale.setScalar(s);
 
-    // Hulking beetle body
-    const coreBody = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.88, 1.38), chitinMat);
+    // Hulking armored beetle chassis
+    const coreBody = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.86, 1.38), chitinMat);
     coreBody.position.set(-0.12, 0.76, 0);
     bodyGroup.add(coreBody);
 
-    // Layered rear carapace hump
-    const backShell = new THREE.Mesh(new THREE.SphereGeometry(0.92, 10, 8), chitinMat);
-    backShell.scale.set(1.18, 0.68, 0.92);
-    backShell.position.set(-0.24, 1.05, 0);
+    // Layered rear carapace dome + dorsal plates
+    const backShell = new THREE.Mesh(new THREE.SphereGeometry(0.94, 12, 10), chitinMat);
+    backShell.scale.set(1.20, 0.70, 0.94);
+    backShell.position.set(-0.24, 1.06, 0);
     bodyGroup.add(backShell);
 
-    // Thick angled gunmetal-chitin frontal battering shield plates (+X)
-    const frontShield = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.98, 1.62), armorPlateMat);
-    frontShield.position.set(0.92, 0.74, 0);
+    for (let i = 0; i < 2; i++) {
+      const dorsal = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.20, 1.36 - i * 0.16), armorPlateMat);
+      dorsal.position.set(0.18 - i * 0.56, 1.44 - i * 0.08, 0);
+      dorsal.rotation.z = -0.18;
+      bodyGroup.add(dorsal);
+    }
+
+    // Thick beveled frontal battering plow shield (+X)
+    const shieldGeo = createBeveledArmorPlate(1.62, 1.02, 0.34, 0.84, 0.96, 0.06);
+    shieldGeo.rotateY(Math.PI * 0.5);
+    const frontShield = new THREE.Mesh(shieldGeo, armorPlateMat);
+    frontShield.position.set(0.94, 0.76, 0);
     frontShield.rotation.z = 0.28;
     bodyGroup.add(frontShield);
 
-    // Angled side ram cheeks
+    // Angled side ram cheeks + twin brow spikes
     for (const side of [-1, 1]) {
-      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.72, 0.30), armorPlateMat);
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.70, 0.72, 0.30), armorPlateMat);
       cheek.position.set(0.64, 0.68, side * 0.76);
       cheek.rotation.y = side * 0.34;
       bodyGroup.add(cheek);
+
+      const browHorn = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.50, 6), darkClawMat);
+      browHorn.rotation.z = -Math.PI * 0.5 + 0.22;
+      browHorn.rotation.y = -side * 0.22;
+      browHorn.position.set(1.22, 1.02, side * 0.44);
+      bodyGroup.add(browHorn);
     }
 
-    // Sweeping rhino battering horn
-    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.92, 6), armorPlateMat);
+    // Sweeping central rhino battering horn
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.98, 7), armorPlateMat);
     horn.rotation.z = -Math.PI * 0.5 + 0.34;
-    horn.position.set(1.36, 0.62, 0);
+    horn.position.set(1.40, 0.64, 0);
     bodyGroup.add(horn);
 
-    // Glowing warning-orange crevices behind frontal shield (ignites during windup/charging)
+    // Glowing thermal warning-orange crevices behind frontal shield
     creviceMat = new THREE.MeshStandardMaterial({
-      color: 0xd96218,
-      emissive: new THREE.Color(0xe85a10),
-      emissiveIntensity: 0.25,
-      roughness: 0.3,
-      metalness: 0.1,
+      color: 0xe66a18,
+      emissive: new THREE.Color(0xf55f10),
+      emissiveIntensity: 0.32,
+      roughness: 0.25,
+      metalness: 0.12,
     });
     for (const side of [-1, 1]) {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.48, 0.16), creviceMat);
-      strip.position.set(0.68, 0.88, side * 0.56);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.50, 0.16), creviceMat);
+      strip.position.set(0.68, 0.88, side * 0.58);
       strip.rotation.z = 0.22;
       bodyGroup.add(strip);
+
+      const rearVent = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 0.14), creviceMat);
+      rearVent.position.set(-0.26, 1.18, side * 0.68);
+      bodyGroup.add(rearVent);
     }
 
-    // 6 heavy armored stomping legs
+    // 6 heavy armored 2-joint stomping legs
     const xOffsets = [0.46, -0.14, -0.76];
-    const yawOffsets = [0.22, 0.0, -0.25];
+    const yawOffsets = [0.24, 0.0, -0.26];
     for (let i = 0; i < 3; i++) {
       for (const side of [-1, 1]) {
         const phase = (i + (side > 0 ? 1 : 0)) % 2 === 0 ? 0 : Math.PI;
@@ -1496,7 +1612,7 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
           0.56,
           side * 0.62,
           0.54,
-          0.74,
+          0.78,
           0.17,
           side * yawOffsets[i],
           phase
@@ -1506,90 +1622,102 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
       }
     }
   } else {
-    // 'boss' — Towering Brood Mother Matriarch with 8 legs & pulsing rear weak-point sac
+    // 'boss' — Towering Brood Mother Matriarch with 8 2-joint legs & pulsing rear weak-point sac
     const s = worldR / 3.2;
     bodyGroup.scale.setScalar(s);
 
     // Massive armored central thorax
-    const thorax = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.25, 1.85), chitinMat);
-    thorax.position.set(0.25, 1.25, 0);
+    const thorax = new THREE.Mesh(new THREE.SphereGeometry(1.18, 14, 10), chitinMat);
+    thorax.scale.set(1.18, 0.68, 0.92);
+    thorax.position.set(0.24, 1.24, 0);
     bodyGroup.add(thorax);
 
-    // Ridged overlapping dorsal carapace armor plates
-    for (let i = 0; i < 3; i++) {
+    // 4 Ridged overlapping dorsal carapace armor plates
+    for (let i = 0; i < 4; i++) {
       const plate = new THREE.Mesh(
-        new THREE.BoxGeometry(0.86, 0.32, 1.98 - i * 0.18),
+        new THREE.BoxGeometry(0.76, 0.30, 2.02 - i * 0.16),
         armorPlateMat
       );
-      plate.position.set(0.82 - i * 0.72, 1.92 - i * 0.06, 0);
-      plate.rotation.z = -0.16;
+      plate.position.set(1.02 - i * 0.62, 1.94 - i * 0.06, 0);
+      plate.rotation.z = -0.18;
       bodyGroup.add(plate);
     }
 
     // Crowned matriarch head (+X)
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.76, 1.25), chitinMat);
-    head.position.set(1.62, 1.18, 0);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 9), chitinMat);
+    head.scale.set(1.02, 0.76, 1.08);
+    head.position.set(1.64, 1.18, 0);
     bodyGroup.add(head);
 
-    const headCrest = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.32, 1.48), armorPlateMat);
-    headCrest.position.set(1.52, 1.66, 0);
-    headCrest.rotation.z = 0.25;
+    const headCrest = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.32, 1.54), armorPlateMat);
+    headCrest.position.set(1.52, 1.68, 0);
+    headCrest.rotation.z = 0.26;
     bodyGroup.add(headCrest);
 
-    // 4 glowing ocular slits
+    // Crown spines + 6 glowing ocular slits
     for (const side of [-1, 1]) {
-      const eye1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.20), eyeMat);
-      eye1.position.set(2.06, 1.32, side * 0.26);
+      const crownHorn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.72, 6), darkClawMat);
+      crownHorn.rotation.z = 0.48;
+      crownHorn.rotation.x = side * 0.24;
+      crownHorn.position.set(1.26, 2.02, side * 0.56);
+      bodyGroup.add(crownHorn);
+
+      const eye1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.22), eyeMat);
+      eye1.position.set(2.12, 1.34, side * 0.26);
       bodyGroup.add(eye1);
 
       const eye2 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 0.16), eyeMat);
-      eye2.position.set(1.98, 1.14, side * 0.42);
+      eye2.position.set(2.02, 1.15, side * 0.44);
       bodyGroup.add(eye2);
+
+      const eye3 = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.06, 0.14), eyeMat);
+      eye3.position.set(1.94, 1.46, side * 0.42);
+      bodyGroup.add(eye3);
     }
 
-    // Massive serrated pincer mandibles
+    // Massive serrated articulated pincer mandibles
     const leftMand = new THREE.Group();
-    leftMand.position.set(2.02, 0.94, -0.44);
-    const lPincer = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.05, 6), darkClawMat);
+    leftMand.position.set(2.04, 0.94, -0.46);
+    const lPincer = new THREE.Mesh(new THREE.ConeGeometry(0.19, 1.12, 6), darkClawMat);
     lPincer.rotation.z = -Math.PI * 0.5;
     lPincer.rotation.y = -0.28;
-    lPincer.position.set(0.46, 0, 0.10);
+    lPincer.position.set(0.48, 0, 0.10);
     leftMand.add(lPincer);
 
     const rightMand = new THREE.Group();
-    rightMand.position.set(2.02, 0.94, 0.44);
-    const rPincer = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.05, 6), darkClawMat);
+    rightMand.position.set(2.04, 0.94, 0.46);
+    const rPincer = new THREE.Mesh(new THREE.ConeGeometry(0.19, 1.12, 6), darkClawMat);
     rPincer.rotation.z = -Math.PI * 0.5;
     rPincer.rotation.y = 0.28;
-    rPincer.position.set(0.46, 0, -0.10);
+    rPincer.position.set(0.48, 0, -0.10);
     rightMand.add(rPincer);
 
     bodyGroup.add(leftMand, rightMand);
     mandibles = [leftMand, rightMand];
 
-    // Distinct pulsing bio-amber/crimson exposed rear weak-point sac (-X)
+    // Pulsing crimson-amber exposed rear weak-point brood sac (-X)
     pulseSacMat = new THREE.MeshStandardMaterial({
-      color: 0xc23c1b,
-      emissive: new THREE.Color(0xe04816),
-      emissiveIntensity: 0.95,
-      roughness: 0.18,
+      color: 0xc93d1a,
+      emissive: new THREE.Color(0xeb4c16),
+      emissiveIntensity: 1.05,
+      roughness: 0.16,
       metalness: 0.08,
     });
-    const weakSac = new THREE.Mesh(new THREE.SphereGeometry(1.18, 14, 12), pulseSacMat);
-    weakSac.scale.set(1.32, 0.96, 1.04);
+    const weakSac = new THREE.Mesh(new THREE.SphereGeometry(1.22, 16, 14), pulseSacMat);
+    weakSac.scale.set(1.34, 0.96, 1.04);
     weakSac.position.set(-1.68, 1.38, 0);
     bodyGroup.add(weakSac);
     pulseSacMesh = weakSac;
 
     // Protective chitin frame ribs flanking the weak-point sac
     for (const side of [-1, 1]) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.22, 0.24), armorPlateMat);
-      rib.position.set(-1.35, 1.04, side * 0.98);
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.24, 0.24), armorPlateMat);
+      rib.position.set(-1.35, 1.04, side * 1.00);
       rib.rotation.y = -side * 0.22;
       bodyGroup.add(rib);
     }
 
-    // 8 sweeping articulated legs (4 per side)
+    // 8 sweeping 2-joint articulated legs (4 per side)
     const xOffsets = [1.10, 0.35, -0.45, -1.25];
     const yawOffsets = [0.42, 0.14, -0.16, -0.44];
     for (let i = 0; i < 4; i++) {
@@ -1602,8 +1730,8 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
           xOffsets[i],
           0.95,
           side * 0.88,
-          1.08,
-          1.28,
+          1.06,
+          1.34,
           0.22,
           side * yawOffsets[i],
           phase
@@ -1615,82 +1743,142 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
   }
 
   setShadows(group, true, true);
+  setShadows(contactShadow, false, false);
 
   let animTime = 0;
+  let spawnTimer = 0;
+  let initializedAngle = false;
+  let currentYaw = 0;
+  let flinchImpulse = 0;
+  let prevHitFlash = 0;
+
   const hitFlashColor = new THREE.Color(0xfff0d4);
   const cryoColor = new THREE.Color(0x4b87ad);
   const burnColor = new THREE.Color(0xe85a14);
   const blackColor = new THREE.Color(0x000000);
 
+  const baseBodyScale = bodyGroup.scale.x;
+
   const update = (state: RenderEnemyState, dt: number): void => {
     animTime += dt;
+    spawnTimer = Math.min(1, spawnTimer + dt * 4.2);
 
-    // Articulated leg gait driven by legPhase
-    const gaitSpeedAmp = state.slowed ? 0.55 : state.state === 'charging' ? 1.35 : 1.0;
+    // 1. Smooth facing rotation (-angle maps local +X to (cos(angle), sin(angle)))
+    const targetYaw = -state.angle;
+    if (!initializedAngle) {
+      currentYaw = targetYaw;
+      initializedAngle = true;
+    } else {
+      const turnLambda = kind === 'swarmer' ? 16 : kind === 'boss' ? 7 : 12;
+      currentYaw = dampAngle(currentYaw, targetYaw, turnLambda, dt);
+    }
+    group.rotation.y = currentYaw;
+
+    // 2. Smooth spawn-emerge ease-out (pop-free ground rise)
+    const emerge = 1 - Math.pow(1 - spawnTimer, 3);
+    bodyGroup.scale.setScalar(baseBodyScale * (0.25 + 0.75 * emerge));
+
+    // 3. Hit-flinch recoil jolt on fresh bullet impact
+    if (state.hitFlash > prevHitFlash + 0.02) {
+      flinchImpulse = 1.0;
+    }
+    prevHitFlash = state.hitFlash;
+    flinchImpulse = Math.max(0, flinchImpulse - dt * 8.5);
+
+    // 4. 2-Joint Articulated Insectoid Leg Gait
+    const gaitSpeedAmp = state.slowed
+      ? 0.55
+      : state.state === 'charging'
+        ? 1.45
+        : state.state === 'stunned'
+          ? 0.25
+          : 1.0;
     for (let i = 0; i < legs.length; i++) {
       const leg = legs[i];
-      const wave = Math.sin(state.legPhase + leg.phaseOffset);
-      const lift = Math.max(0, Math.cos(state.legPhase + leg.phaseOffset));
-      leg.pivot.rotation.y = leg.baseRotY + wave * 0.28 * gaitSpeedAmp;
-      leg.pivot.rotation.x = -leg.side * lift * 0.22 * gaitSpeedAmp;
+      const phase = state.legPhase + leg.phaseOffset;
+      const wave = Math.sin(phase);
+      const lift = Math.max(0, Math.cos(phase));
+      leg.pivot.rotation.y = leg.baseRotY + wave * 0.32 * gaitSpeedAmp;
+      leg.pivot.rotation.x = -leg.side * lift * 0.26 * gaitSpeedAmp;
+      // Knee flexes on lift-off and extends cleanly on stance plant
+      leg.kneePivot.rotation.x = leg.baseKneeX + leg.side * (lift * 0.42 - 0.12) * gaitSpeedAmp;
     }
 
-    // Mandible snapping
+    // 5. Mandibles, antennae & tail secondary motion
     if (mandibles) {
-      const snap = Math.sin(animTime * 9.0 + state.id) * 0.14;
-      mandibles[0].rotation.y = snap;
-      mandibles[1].rotation.y = -snap;
+      const flare = state.state === 'windup' ? 0.34 : state.state === 'charging' ? 0.22 : 0;
+      const snap = Math.sin(animTime * (state.state === 'windup' ? 22.0 : 9.5) + state.id) * 0.14;
+      mandibles[0].rotation.y = -flare + snap;
+      mandibles[1].rotation.y = flare - snap;
+    }
+    if (antennae) {
+      const twitch = Math.sin(animTime * 14.0 + state.id * 2.1) * 0.18;
+      antennae[0].rotation.y = twitch;
+      antennae[1].rotation.y = -twitch * 0.85;
+    }
+    if (tailGroup) {
+      tailGroup.rotation.z = Math.sin(state.legPhase * 1.2 + state.id) * 0.16;
     }
 
-    // Posture shifts by enemy AI state
+    // 6. State-driven posture, banking & hit-flinch
+    const flinchX = -flinchImpulse * 0.14 * worldR;
+    const flinchPitch = flinchImpulse * (kind === 'boss' ? 0.08 : 0.18);
+    const emergeY = -(1 - emerge) * 0.55 * worldR;
+
     if (state.state === 'windup') {
-      const windPulse = Math.sin(animTime * 22.0) * 0.04;
-      bodyGroup.position.x = -0.14 * worldR + windPulse;
-      bodyGroup.rotation.z = 0.08;
-      bodyGroup.position.y = -0.04 * worldR;
+      const windPulse = Math.sin(animTime * 26.0) * 0.045 * worldR;
+      bodyGroup.position.x = -0.16 * worldR + windPulse + flinchX;
+      bodyGroup.rotation.z = (kind === 'boss' ? 0.14 : 0.12) + flinchPitch;
+      bodyGroup.rotation.x = Math.sin(animTime * 30.0) * 0.05;
+      bodyGroup.position.y = emergeY - 0.05 * worldR;
     } else if (state.state === 'charging') {
-      bodyGroup.position.x = 0.10 * worldR;
-      bodyGroup.rotation.z = -0.12;
-      bodyGroup.position.y = -0.05 * worldR;
+      bodyGroup.position.x = 0.12 * worldR + flinchX * 0.5;
+      bodyGroup.rotation.z = -0.14 + flinchPitch * 0.4;
+      bodyGroup.rotation.x = Math.sin(state.legPhase * 2.0) * 0.06;
+      bodyGroup.position.y = emergeY - 0.06 * worldR;
     } else if (state.state === 'stunned') {
-      bodyGroup.position.x = Math.sin(animTime * 36.0) * 0.05;
-      bodyGroup.rotation.z = 0.12;
-      bodyGroup.position.y = -0.08 * worldR;
+      bodyGroup.position.x = Math.sin(animTime * 34.0) * 0.06 + flinchX;
+      bodyGroup.rotation.z = 0.14 + flinchPitch;
+      bodyGroup.rotation.x = Math.sin(animTime * 18.0) * 0.12;
+      bodyGroup.position.y = emergeY - 0.09 * worldR;
     } else {
-      bodyGroup.position.x = 0;
-      bodyGroup.rotation.z = 0;
-      bodyGroup.position.y = Math.abs(Math.sin(state.legPhase)) * 0.04 * worldR;
+      const strideBob = Math.abs(Math.sin(state.legPhase)) * 0.048 * worldR;
+      const strideRoll = Math.sin(state.legPhase) * (kind === 'boss' ? 0.04 : 0.065);
+      bodyGroup.position.x = flinchX;
+      bodyGroup.rotation.z = flinchPitch;
+      bodyGroup.rotation.x = strideRoll;
+      bodyGroup.position.y = emergeY + strideBob;
     }
 
-    // Spitter bio-acid sac & Boss rear weak-point sac pulsing
+    // 7. Spitter bio-acid sac & Boss rear weak-point sac pulsing
     if (pulseSacMesh && pulseSacMat) {
       if (kind === 'spitter') {
         const isWindup = state.state === 'windup';
-        const freq = isWindup ? 18.0 : 4.5;
+        const freq = isWindup ? 19.0 : 4.8;
         const p = 0.5 + 0.5 * Math.sin(animTime * freq + state.id);
-        const swell = isWindup ? 1.18 + p * 0.22 : 1.0 + p * 0.06;
-        pulseSacMesh.scale.set(1.22 * swell, 0.94 * swell, 0.98 * swell);
-        pulseSacMat.emissiveIntensity = isWindup ? 1.45 + p * 0.85 : 0.65 + p * 0.25;
+        const swell = isWindup ? 1.20 + p * 0.24 : 1.0 + p * 0.07;
+        pulseSacMesh.scale.set(1.24 * swell, 0.96 * swell, 1.0 * swell);
+        pulseSacMat.emissiveIntensity = isWindup ? 1.55 + p * 0.95 : 0.72 + p * 0.28;
       } else if (kind === 'boss') {
-        const p = 0.5 + 0.5 * Math.sin(animTime * 6.5);
-        const lowHpBoost = (1 - state.hpRatio) * 0.55;
-        const swell = 1.0 + p * 0.09 + lowHpBoost * 0.08;
-        pulseSacMesh.scale.set(1.32 * swell, 0.96 * swell, 1.04 * swell);
-        pulseSacMat.emissiveIntensity = 0.90 + p * 0.65 + lowHpBoost;
+        const p = 0.5 + 0.5 * Math.sin(animTime * 6.8);
+        const lowHpBoost = (1 - state.hpRatio) * 0.65;
+        const swell = 1.0 + p * 0.10 + lowHpBoost * 0.09;
+        pulseSacMesh.scale.set(1.34 * swell, 0.96 * swell, 1.04 * swell);
+        pulseSacMat.emissiveIntensity = 0.95 + p * 0.72 + lowHpBoost;
       }
     }
 
-    // Charger frontal warning crevices glow during windup / charging
+    // 8. Charger frontal thermal crevices glow during windup / charging
     if (creviceMat) {
       if (state.state === 'windup' || state.state === 'charging') {
-        const p = 0.5 + 0.5 * Math.sin(animTime * 20.0);
-        creviceMat.emissiveIntensity = 1.35 + p * 1.1;
+        const p = 0.5 + 0.5 * Math.sin(animTime * 22.0);
+        creviceMat.emissiveIntensity = 1.55 + p * 1.25;
       } else {
-        creviceMat.emissiveIntensity = 0.18;
+        creviceMat.emissiveIntensity = 0.24;
       }
     }
 
-    // Combined status effects: hitFlash > burning > slowed
+    // 9. Combined status effects: hitFlash > burning > slowed
     if (state.hitFlash > 0) {
       const flash = Math.min(1.0, state.hitFlash * 6.5);
       for (const m of bodyMats) {
@@ -1715,8 +1903,7 @@ export function createEnemyRig(kind: RenderEnemyKind, radius: number): EnemyRig 
       }
     }
 
-    // Icy glossy roughness sheen while cryo-slowed
-    chitinMat.roughness = state.slowed ? 0.14 : 0.26;
+    chitinMat.roughness = state.slowed ? 0.12 : 0.24;
   };
 
   return { group, update };
@@ -2074,7 +2261,7 @@ export function createObstacleRig(
 }
 
 // ============================================================================
-// 4. TACTICAL QUAD-ROTOR DRONE (hovering at Y = 2.6, facing +X)
+// 4. TACTICAL QUAD-ROTOR DRONE (facing +X, altitude positioned by renderer)
 // ============================================================================
 export function createDroneMesh(kind: 'equipped' | 'orbital'): {
   group: THREE.Group;
@@ -2082,95 +2269,108 @@ export function createDroneMesh(kind: 'equipped' | 'orbital'): {
 } {
   const group = new THREE.Group();
   const droneBody = new THREE.Group();
-  droneBody.position.y = 2.6;
   group.add(droneBody);
 
   const isOrbital = kind === 'orbital';
-  const scale = isOrbital ? 1.15 : 0.96;
+  const scale = isOrbital ? 1.18 : 1.0;
   droneBody.scale.setScalar(scale);
 
   const chassisMat = new THREE.MeshStandardMaterial({
-    color: isOrbital ? 0x30363e : 0x383e38,
-    roughness: 0.44,
-    metalness: 0.56,
+    color: isOrbital ? 0x323942 : 0x3b423b,
+    roughness: 0.38,
+    metalness: 0.64,
   });
   const armMat = new THREE.MeshStandardMaterial({
-    color: 0x222529,
-    roughness: 0.54,
-    metalness: 0.48,
+    color: 0x202327,
+    roughness: 0.48,
+    metalness: 0.54,
   });
   const bladeMat = new THREE.MeshStandardMaterial({
-    color: 0x1a1c1e,
-    roughness: 0.4,
-    metalness: 0.35,
+    color: 0x181a1c,
+    roughness: 0.38,
+    metalness: 0.42,
   });
   const rotorBlurMat = new THREE.MeshBasicMaterial({
-    color: 0x8a949a,
+    color: isOrbital ? 0xd9a85c : 0x94c4a2,
     transparent: true,
-    opacity: 0.20,
+    opacity: 0.24,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const ledColor = isOrbital ? 0xe0962b : 0x52c45a;
+  const ledColor = isOrbital ? 0xf09c2b : 0xb8d438;
   const ledMat = new THREE.MeshStandardMaterial({
     color: ledColor,
     emissive: new THREE.Color(ledColor),
-    emissiveIntensity: 1.5,
-    roughness: 0.2,
+    emissiveIntensity: 1.75,
+    roughness: 0.18,
   });
 
   // Angular matte gunmetal core chassis
-  const core = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.20, 0.44), chassisMat);
+  const core = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.20, 0.46), chassisMat);
   droneBody.add(core);
 
-  const topDeck = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.34), armMat);
-  topDeck.position.y = 0.13;
+  const topDeck = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.085, 0.34), armMat);
+  topDeck.position.y = 0.135;
   droneBody.add(topDeck);
 
-  // Front sensor eye & tactical status LED
-  const sensor = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.09, 0.18), armMat);
-  sensor.position.set(0.33, -0.02, 0);
+  // Front armored sensor pod + glowing optic eye + top status beacon
+  const sensor = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.10, 0.20), armMat);
+  sensor.position.set(0.34, -0.02, 0);
   droneBody.add(sensor);
 
-  const led = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 0.08), ledMat);
-  led.position.set(0.24, 0.16, 0);
+  const sensorEye = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.02, 8), ledMat);
+  sensorEye.rotation.z = Math.PI * 0.5;
+  sensorEye.position.set(0.405, -0.02, 0);
+  droneBody.add(sensorEye);
+
+  const led = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.042, 0.10), ledMat);
+  led.position.set(0.18, 0.185, 0);
   droneBody.add(led);
 
-  // Underbelly gimbaled micro-gun pointing +X
+  // Underbelly gimbaled micro-gun with animated barrel recoil
   const gimbal = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.14), armMat);
   gimbal.position.set(0.08, -0.15, 0);
   droneBody.add(gimbal);
 
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.48, 6), armMat);
+  const barrelGroup = new THREE.Group();
+  barrelGroup.position.set(0.36, -0.16, 0);
+  droneBody.add(barrelGroup);
+
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.50, 8), armMat);
   barrel.rotation.z = Math.PI * 0.5;
-  barrel.position.set(0.36, -0.16, 0);
-  droneBody.add(barrel);
+  barrelGroup.add(barrel);
 
   // Muzzle flash star at micro-gun barrel tip
-  const flash = createMuzzleFlashStar(0.58);
-  flash.position.set(0.60, -0.16, 0);
-  droneBody.add(flash);
+  const flash = createMuzzleFlashStar(0.62);
+  flash.position.set(0.26, 0, 0);
+  barrelGroup.add(flash);
 
-  // 4 diagonal quad-rotor arms + spinning blades
+  // 4 diagonal quad-rotor arms + protective shroud rings + spinning blades
   const rotors: THREE.Group[] = [];
   const rotorAngles = [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.75, -Math.PI * 0.25];
-  const armLen = 0.58;
-  const blurRingGeo = new THREE.RingGeometry(0.08, 0.28, 14);
+  const armLen = 0.60;
+  const blurRingGeo = new THREE.RingGeometry(0.07, 0.29, 16);
   blurRingGeo.rotateX(-Math.PI * 0.5);
+  const shroudGeo = new THREE.TorusGeometry(0.30, 0.018, 6, 16);
+  shroudGeo.rotateX(Math.PI * 0.5);
 
   for (let i = 0; i < 4; i++) {
     const a = rotorAngles[i];
     const ax = Math.cos(a) * armLen;
     const az = Math.sin(a) * armLen;
 
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(armLen, 0.045, 0.055), armMat);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(armLen, 0.045, 0.058), armMat);
     arm.position.set(ax * 0.5, 0.04, az * 0.5);
     arm.rotation.y = -a;
     droneBody.add(arm);
 
-    const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.065, 0.09, 8), chassisMat);
+    const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.068, 0.09, 8), chassisMat);
     motor.position.set(ax, 0.08, az);
     droneBody.add(motor);
+
+    const shroud = new THREE.Mesh(shroudGeo, armMat);
+    shroud.position.set(ax, 0.125, az);
+    droneBody.add(shroud);
 
     const rotorHub = new THREE.Group();
     rotorHub.position.set(ax, 0.14, az);
@@ -2191,29 +2391,36 @@ export function createDroneMesh(kind: 'equipped' | 'orbital'): {
 
   let hoverTime = isOrbital ? 1.7 : 0;
   let flashRoll = 0;
+  let gunRecoil = 0;
 
   const update = (dt: number, muzzleFlash: number): void => {
     hoverTime += dt;
 
-    // Gentle hover bob and tactical micro-bank
-    droneBody.position.y = 2.6 + Math.sin(hoverTime * 3.8) * 0.09;
-    droneBody.rotation.z = Math.sin(hoverTime * 2.1) * 0.05;
-    droneBody.rotation.x = Math.cos(hoverTime * 2.5) * 0.05;
+    // Gentle hover micro-bank & pitch
+    droneBody.position.y = Math.sin(hoverTime * 4.2) * 0.08;
+    droneBody.rotation.z = Math.sin(hoverTime * 2.3) * 0.06 - gunRecoil * 0.18;
+    droneBody.rotation.x = Math.cos(hoverTime * 2.7) * 0.06;
 
     // Spin quad rotors (counter-rotating pairs)
     for (let i = 0; i < rotors.length; i++) {
       const dir = i % 2 === 0 ? 1 : -1;
-      rotors[i].rotation.y += dir * dt * 38.0;
+      rotors[i].rotation.y += dir * dt * 42.0;
     }
 
-    // Muzzle flash spike
+    // Status beacon heartbeat
+    ledMat.emissiveIntensity = 1.2 + Math.sin(hoverTime * 6.5) * 0.65;
+
+    // Muzzle flash spike & underbelly barrel recoil kick
     if (muzzleFlash > 0) {
       flash.visible = true;
       flashRoll += 2.3 + dt * 50;
       flash.rotation.x = flashRoll;
+      gunRecoil = 1.0;
     } else {
       flash.visible = false;
+      gunRecoil = Math.max(0, gunRecoil - dt * 12);
     }
+    barrelGroup.position.x = 0.36 - gunRecoil * 0.10;
   };
 
   return { group, update };
@@ -2226,73 +2433,84 @@ export function createPickupMesh(kind: 'xp' | 'crate'): THREE.Group {
   const group = new THREE.Group();
 
   if (kind === 'xp') {
-    // Compact beveled military data-shard / bio-sample prism
     const coreMat = new THREE.MeshStandardMaterial({
-      color: 0x54b868,
-      emissive: new THREE.Color(0x3a944d),
-      emissiveIntensity: 0.78,
-      roughness: 0.24,
-      metalness: 0.22,
+      color: 0x58cf70,
+      emissive: new THREE.Color(0x3ea854),
+      emissiveIntensity: 0.95,
+      roughness: 0.20,
+      metalness: 0.28,
     });
     const capMat = new THREE.MeshStandardMaterial({
       color: 0x2c3034,
-      roughness: 0.45,
-      metalness: 0.65,
+      roughness: 0.42,
+      metalness: 0.68,
     });
 
-    const prism = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), coreMat);
-    prism.scale.set(0.85, 1.35, 0.85);
+    const prism = new THREE.Mesh(new THREE.OctahedronGeometry(0.25, 0), coreMat);
+    prism.scale.set(0.85, 1.38, 0.85);
     prism.position.y = 0.44;
     group.add(prism);
 
-    // Metallic sample vial end-caps
     const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 0.10, 6), capMat);
-    topCap.position.y = 0.70;
+    topCap.position.y = 0.71;
     group.add(topCap);
 
     const botCap = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.08, 0.10, 6), capMat);
-    botCap.position.y = 0.18;
+    botCap.position.y = 0.17;
     group.add(botCap);
 
+    // Subtle glowing holographic ring
+    const ringGeo = new THREE.RingGeometry(0.28, 0.36, 16);
+    ringGeo.rotateX(-Math.PI * 0.5);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x62e87d,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.y = 0.05;
+    group.add(ring);
+
     setShadows(group, true, false);
+    setShadows(ring, false, false);
     return group;
   }
 
   // 'crate' — Detailed olive drab military supply crate with amber latches & stencil cross strip
   const crateMat = new THREE.MeshStandardMaterial({
     color: 0x4c543b,
-    roughness: 0.76,
-    metalness: 0.14,
+    roughness: 0.74,
+    metalness: 0.16,
   });
   const trimMat = new THREE.MeshStandardMaterial({
     color: 0x2a2d28,
-    roughness: 0.56,
-    metalness: 0.46,
+    roughness: 0.52,
+    metalness: 0.50,
   });
   const latchMat = new THREE.MeshStandardMaterial({
-    color: 0xd4962c,
-    emissive: new THREE.Color(0x8a5c14),
-    emissiveIntensity: 0.35,
-    roughness: 0.38,
-    metalness: 0.45,
+    color: 0xe09f2e,
+    emissive: new THREE.Color(0x9e6a14),
+    emissiveIntensity: 0.55,
+    roughness: 0.34,
+    metalness: 0.48,
   });
   const stencilMat = new THREE.MeshStandardMaterial({
-    color: 0xcfc49e,
-    roughness: 0.72,
-    metalness: 0.05,
+    color: 0xd6caa2,
+    roughness: 0.68,
+    metalness: 0.06,
   });
 
-  // Main body resting on Y = 0
   const body = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.52, 0.68), crateMat);
   body.position.y = 0.26;
   group.add(body);
 
-  // Overhanging reinforced lid
   const lid = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.12, 0.74), crateMat);
   lid.position.y = 0.54;
   group.add(lid);
 
-  // Dark steel corner bumper rails
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.58, 0.12), trimMat);
@@ -2301,7 +2519,6 @@ export function createPickupMesh(kind: 'xp' | 'crate'): THREE.Group {
     }
   }
 
-  // Warm-amber latches on front & back faces
   for (const sz of [-1, 1]) {
     for (const sx of [-0.22, 0.22]) {
       const latch = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.15, 0.05), latchMat);
@@ -2310,7 +2527,6 @@ export function createPickupMesh(kind: 'xp' | 'crate'): THREE.Group {
     }
   }
 
-  // Stencil supply cross strip on top of lid
   const crossA = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.015, 0.10), stencilMat);
   crossA.position.y = 0.608;
   group.add(crossA);
@@ -2319,6 +2535,22 @@ export function createPickupMesh(kind: 'xp' | 'crate'): THREE.Group {
   crossB.position.y = 0.608;
   group.add(crossB);
 
+  // Subtle amber beacon halo ring under crate
+  const crateRingGeo = new THREE.RingGeometry(0.62, 0.74, 20);
+  crateRingGeo.rotateX(-Math.PI * 0.5);
+  const crateRingMat = new THREE.MeshBasicMaterial({
+    color: 0xe8a838,
+    transparent: true,
+    opacity: 0.38,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const crateRing = new THREE.Mesh(crateRingGeo, crateRingMat);
+  crateRing.position.y = 0.04;
+  group.add(crateRing);
+
   setShadows(group, true, true);
+  setShadows(crateRing, false, false);
   return group;
 }

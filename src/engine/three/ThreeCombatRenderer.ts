@@ -207,9 +207,11 @@ export class ThreeCombatRenderer {
   private ichorDecalTex: THREE.CanvasTexture;
   private scorchDecalTex: THREE.CanvasTexture;
 
-  // Lights
+  // Environment reflections & Lights
+  private envRT: THREE.WebGLRenderTarget;
   private hemiLight: THREE.HemisphereLight;
   private dirLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
   private flashlight: THREE.SpotLight;
   private flashlightTarget: THREE.Object3D;
   private flashlightCone: THREE.Mesh;
@@ -358,11 +360,15 @@ export class ThreeCombatRenderer {
     this.smokeTrailGeom.rotateX(-Math.PI * 0.5);
     this.smokeTrailGeom.translate(0, 0, 0.5);
 
-    // 6. Tactical Lighting Rig
-    this.hemiLight = new THREE.HemisphereLight(0x6b7e8a, 0x2f2a22, 1.15);
+    // 6. Tactical PBR Environment Reflections + 3-Point Lighting Rig
+    this.envRT = this.createCombatEnvMap();
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.65;
+
+    this.hemiLight = new THREE.HemisphereLight(0x748a96, 0x2f2a22, 1.15);
     this.scene.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight(0xb8cad8, 1.85);
+    this.dirLight = new THREE.DirectionalLight(0xc2d4e2, 1.95);
     this.dirLight.position.set(-22, 46, -16);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(2048, 2048);
@@ -375,6 +381,11 @@ export class ThreeCombatRenderer {
     this.dirLight.shadow.bias = -0.0004;
     this.dirLight.shadow.normalBias = 0.03;
     this.scene.add(this.dirLight);
+
+    // Cool-olive rim/fill light from opposite azimuth so character & chitin silhouettes pop
+    this.rimLight = new THREE.DirectionalLight(0x9cb8a8, 0.72);
+    this.rimLight.position.set(26, 24, 24);
+    this.scene.add(this.rimLight);
 
     // Weapon-mounted tactical flashlight (SpotLight + Volumetric GLSL Cone)
     this.flashlightTarget = new THREE.Object3D();
@@ -613,6 +624,48 @@ export class ThreeCombatRenderer {
     // Initial sizing
     const rect = webglCanvas.getBoundingClientRect();
     this.resize(rect.width || DEFAULT_ARENA_W, rect.height || DEFAULT_ARENA_H);
+  }
+
+  private createCombatEnvMap(): THREE.WebGLRenderTarget {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x0d1213);
+
+    const geos: THREE.BufferGeometry[] = [];
+    const mats: THREE.Material[] = [];
+
+    const addPanel = (
+      color: number,
+      w: number,
+      h: number,
+      pos: [number, number, number]
+    ) => {
+      const geo = new THREE.PlaneGeometry(w, h);
+      const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(pos[0], pos[1], pos[2]);
+      mesh.lookAt(0, 0, 0);
+      envScene.add(mesh);
+      geos.push(geo);
+      mats.push(mat);
+    };
+
+    // Cool overcast sky zenith panel
+    addPanel(0x9ab2be, 12, 6, [-3.0, 6.0, -3.5]);
+    // Signature tactical olive-chartreuse rim bounce
+    addPanel(0xa2bf42, 7, 5, [5.0, 2.8, 3.0]);
+    // Warm amber distant firelight horizon bounce
+    addPanel(0xc88a36, 7, 3.5, [-5.2, 1.2, 3.2]);
+    // Soft slate fill card
+    addPanel(0x36444a, 10, 4.5, [2.5, 3.5, -4.5]);
+
+    const envRT = pmrem.fromScene(envScene, 0.04);
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
+    pmrem.dispose();
+    return envRT;
   }
 
   private configureRepeat(tex: THREE.CanvasTexture, rx: number, ry: number): void {
@@ -1251,13 +1304,14 @@ export class ThreeCombatRenderer {
       }
 
       visual.rig.update(dt, d.muzzleFlash);
-      const bobY = 2.4 + Math.sin(runTime * 4.2 + d.id * 1.7) * 0.16;
+      const bobY = 2.25 + Math.sin(runTime * 4.2 + d.id * 1.7) * 0.14;
       visual.rig.group.position.set(
         this.toWorldX(d.x, arenaW),
         bobY,
         this.toWorldZ(d.y, arenaH)
       );
-      visual.rig.group.rotation.y = Math.PI * 0.5 - d.angle;
+      // Drone model faces +X, so -d.angle aligns +X with (cos(d.angle), sin(d.angle))
+      visual.rig.group.rotation.y = -d.angle;
     }
 
     for (const [id, visual] of this.droneMap.entries()) {
@@ -2109,6 +2163,7 @@ export class ThreeCombatRenderer {
     this.softParticleTex.dispose();
     this.ichorDecalTex.dispose();
     this.scorchDecalTex.dispose();
+    this.envRT.dispose();
 
     this.renderer.dispose();
   }

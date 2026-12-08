@@ -115,7 +115,7 @@ export const PerkModal: React.FC<PerkModalProps> = ({
                       boxShadow: `0 0 18px ${accent.bg}, inset 0 1px 0 rgba(255,255,255,0.14)`,
                     }}
                   >
-                    <PerkIcon perkId={perk.id} className="w-7 h-7" />
+                    <PerkIcon perkId={perk.id} className="w-8 h-8" />
                   </div>
 
                   {/* Main Body */}

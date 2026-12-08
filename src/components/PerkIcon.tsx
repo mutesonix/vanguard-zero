@@ -44,9 +44,9 @@ const PERK_ACCENTS: Record<PerkId, PerkAccent> = {
     border: 'rgba(214, 230, 92, 0.48)',
   },
   laser_targeter: {
-    color: '#e3cc2e',
-    bg: 'rgba(227, 204, 46, 0.16)',
-    border: 'rgba(227, 204, 46, 0.55)',
+    color: '#f25749',
+    bg: 'rgba(242, 87, 73, 0.15)',
+    border: 'rgba(242, 87, 73, 0.52)',
   },
   cryo_grenade: {
     color: '#6fd8f2',
@@ -59,9 +59,9 @@ const PERK_ACCENTS: Record<PerkId, PerkAccent> = {
     border: 'rgba(245, 146, 71, 0.52)',
   },
   emp_shockwave: {
-    color: '#7ee6cc',
-    bg: 'rgba(126, 230, 204, 0.14)',
-    border: 'rgba(126, 230, 204, 0.5)',
+    color: '#6ee7ff',
+    bg: 'rgba(110, 231, 255, 0.14)',
+    border: 'rgba(110, 231, 255, 0.5)',
   },
   orbital_drone: {
     color: '#82cce8',
@@ -69,9 +69,9 @@ const PERK_ACCENTS: Record<PerkId, PerkAccent> = {
     border: 'rgba(130, 204, 232, 0.5)',
   },
   vampiric_siphon: {
-    color: '#7ed46c',
-    bg: 'rgba(126, 212, 108, 0.15)',
-    border: 'rgba(126, 212, 108, 0.5)',
+    color: '#6ee07a',
+    bg: 'rgba(110, 224, 122, 0.15)',
+    border: 'rgba(110, 224, 122, 0.5)',
   },
   adrenaline_stim: {
     color: '#98db64',
@@ -96,400 +96,466 @@ export interface PerkIconProps {
 
 export const PerkIcon: React.FC<PerkIconProps> = ({ perkId, className = 'w-5 h-5' }) => {
   switch (perkId) {
-    /* Double Shot: two parallel upward arrows/bullets with crisp speed trails */
+    /* Double Shot: two bold parallel bullets firing upward with crisp speed trails */
     case 'front_arrow':
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <path d="M8 3.5L11.2 8.2H9.3V15.5H6.7V8.2H4.8L8 3.5Z" fill="currentColor" />
-          <path d="M16 3.5L19.2 8.2H17.3V15.5H14.7V8.2H12.8L16 3.5Z" fill="currentColor" />
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Left bullet (ogive tip + casing + base rim) */}
           <path
-            d="M8 17.5V21M16 17.5V21"
+            d="M10.5 4C12.4 6.2 13.4 8.6 13.4 11.4V18.5H7.6V11.4C7.6 8.6 8.6 6.2 10.5 4Z"
+            fill="currentColor"
+          />
+          <rect x="7.2" y="19.8" width="6.6" height="2.2" rx="0.6" fill="currentColor" opacity="0.85" />
+          {/* Right bullet */}
+          <path
+            d="M21.5 4C23.4 6.2 24.4 8.6 24.4 11.4V18.5H18.6V11.4C18.6 8.6 19.6 6.2 21.5 4Z"
+            fill="currentColor"
+          />
+          <rect x="18.2" y="19.8" width="6.6" height="2.2" rx="0.6" fill="currentColor" opacity="0.85" />
+          {/* Speed motion trails */}
+          <path
+            d="M10.5 23.6V28.5M21.5 23.6V28.5"
             stroke="currentColor"
-            strokeWidth="2"
+            strokeWidth="2.2"
             strokeLinecap="round"
-            opacity="0.6"
+            opacity="0.65"
           />
           <path
-            d="M5.5 18.5V20.5M18.5 18.5V20.5"
+            d="M7.5 24.4V27.2M13.5 24.4V27.2M18.5 24.4V27.2M24.5 24.4V27.2"
             stroke="currentColor"
             strokeWidth="1.4"
             strokeLinecap="round"
-            opacity="0.38"
+            opacity="0.35"
           />
         </svg>
       );
 
-    /* Split Volley: three arrows fanning outward (↖ ↑ ↗) from a common base */
+    /* 3-Way Split: three bullets fanning outward (↖ ↑ ↗) from a muzzle burst */
     case 'diagonal_arrows':
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <circle cx="12" cy="19.5" r="2" fill="currentColor" />
-          {/* Center arrow ↑ */}
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Muzzle burst origin */}
+          <circle cx="16" cy="26.5" r="2.6" fill="currentColor" opacity="0.9" />
+          {/* Diverging tracer lines */}
           <path
-            d="M12 18V4.5M12 4.5L9.4 7.6M12 4.5L14.6 7.6"
-            stroke="currentColor"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          {/* Left-diagonal arrow ↖ */}
-          <path
-            d="M11.2 18.4L4.4 7.4M4.4 7.4L4.1 11.1M4.4 7.4L7.8 8.7"
-            stroke="currentColor"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          {/* Right-diagonal arrow ↗ */}
-          <path
-            d="M12.8 18.4L19.6 7.4M19.6 7.4L19.9 11.1M19.6 7.4L16.2 8.7"
-            stroke="currentColor"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
-
-    /* Piercing: long sharp dart punching cleanly through two vertical armor plates */
-    case 'piercing_sabot':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          {/* Two vertical target plates */}
-          <rect x="7.2" y="4" width="2.4" height="5.5" rx="0.6" fill="currentColor" opacity="0.45" />
-          <rect x="7.2" y="14.5" width="2.4" height="5.5" rx="0.6" fill="currentColor" opacity="0.45" />
-          <rect x="13.4" y="4" width="2.4" height="5.5" rx="0.6" fill="currentColor" opacity="0.72" />
-          <rect x="13.4" y="14.5" width="2.4" height="5.5" rx="0.6" fill="currentColor" opacity="0.72" />
-          {/* Long piercing sabot dart */}
-          <path
-            d="M2.2 12H19.8"
-            stroke="currentColor"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-          />
-          <path d="M22.2 12L17.2 8.6V15.4L22.2 12Z" fill="currentColor" />
-          <path d="M2.5 9.8L5 12L2.5 14.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" opacity="0.7" />
-        </svg>
-      );
-
-    /* Hyper-Burst: three stacked rapid-fire bullets with muzzle speed lines */
-    case 'multishot_burst':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          {/* Three closely stacked upward bullets */}
-          <path d="M12 2.4C13.6 3.9 14.2 5.4 14.2 7.2H9.8C9.8 5.4 10.4 3.9 12 2.4Z" fill="currentColor" />
-          <path d="M12 9.2C13.6 10.7 14.2 12.2 14.2 14H9.8C9.8 12.2 10.4 10.7 12 9.2Z" fill="currentColor" opacity="0.88" />
-          <path d="M12 16C13.6 17.5 14.2 19 14.2 20.8H9.8C9.8 19 10.4 17.5 12 16Z" fill="currentColor" opacity="0.7" />
-          {/* Rapid-fire muzzle lines */}
-          <path
-            d="M6 6.5V11M18 6.5V11M4.5 13.5V18.5M19.5 13.5V18.5"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            opacity="0.58"
-          />
-        </svg>
-      );
-
-    /* EMP Aura: concentric 360° shockwave rings with sharp center lightning bolt */
-    case 'emp_shockwave':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <circle
-            cx="12"
-            cy="12"
-            r="9.5"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeDasharray="4.5 2.5"
-            opacity="0.6"
-          />
-          <circle
-            cx="12"
-            cy="12"
-            r="6.2"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            opacity="0.85"
-          />
-          <path
-            d="M13 6.2L8.6 12.6H12L10.8 17.8L15.4 11.4H12L13 6.2Z"
-            fill="currentColor"
-          />
-        </svg>
-      );
-
-    /* Bio-Siphon: bio droplet with crisp + medical cross and upward healing chevron */
-    case 'vampiric_siphon':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <path
-            d="M11 3.4C11 3.4 5 10.2 5 14.5C5 17.9 7.7 20.6 11 20.6C14.3 20.6 17 17.9 17 14.5C17 10.2 11 3.4 11 3.4Z"
-            fill="currentColor"
-            fillOpacity="0.22"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          {/* Crisp medical cross inside droplet */}
-          <path
-            d="M11 11.5V17.5M8 14.5H14"
-            stroke="currentColor"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-          />
-          {/* Upward healing chevron */}
-          <path
-            d="M16.2 7.8L18.8 5.2L21.4 7.8"
+            d="M16 25V12.5M14.8 25.2L8.4 14.2M17.2 25.2L23.6 14.2"
             stroke="currentColor"
             strokeWidth="2"
             strokeLinecap="round"
-            strokeLinejoin="round"
+            opacity="0.55"
           />
-        </svg>
-      );
-
-    /* AP Sabot: armored shield cracked down the middle by a sharp tungsten bullet tip */
-    case 'ap_rounds':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          {/* Left cracked shield half */}
+          {/* Center bullet ↑ */}
           <path
-            d="M9.6 4.2L4.2 6.2V11.8C4.2 15.8 6.8 18.8 10 20.4L8.8 14.5L10.2 11.2L9.6 4.2Z"
-            fill="currentColor"
-            fillOpacity="0.26"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinejoin="round"
-          />
-          {/* Right cracked shield half */}
-          <path
-            d="M14.4 4.2L19.8 6.2V11.8C19.8 15.8 17.2 18.8 14 20.4L15.2 14.5L13.8 11.2L14.4 4.2Z"
-            fill="currentColor"
-            fillOpacity="0.26"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinejoin="round"
-          />
-          {/* Tungsten sabot piercing right down the middle */}
-          <path d="M12 2.2L14.1 7.2V16.8L12 21.6L9.9 16.8V7.2L12 2.2Z" fill="currentColor" />
-        </svg>
-      );
-
-    /* Cryo Grenade: crisp 6-pointed frost crystal / snowflake with blast ring */
-    case 'cryo_grenade':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <circle
-            cx="12"
-            cy="12"
-            r="9.4"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeDasharray="3 3"
-            opacity="0.45"
-          />
-          {/* 3 intersecting axes */}
-          <path
-            d="M12 3.2V20.8M4.4 7.6L19.6 16.4M19.6 7.6L4.4 16.4"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          {/* Frost barbs */}
-          <path
-            d="M9.8 5.2L12 7.2L14.2 5.2M9.8 18.8L12 16.8L14.2 18.8M5.2 10.6L7.6 9.5L6.8 7M18.8 13.4L16.4 14.5L17.2 17M17.2 7L16.4 9.5L18.8 10.6M6.8 17L7.6 14.5L5.2 13.4"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <circle cx="12" cy="12" r="2.2" fill="currentColor" />
-        </svg>
-      );
-
-    /* Orbital Drone: top-down quad-rotor drone silhouette with targeting pulse */
-    case 'orbital_drone':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          {/* 4 Rotors */}
-          <circle cx="5.8" cy="5.8" r="2.9" stroke="currentColor" strokeWidth="1.8" />
-          <circle cx="18.2" cy="5.8" r="2.9" stroke="currentColor" strokeWidth="1.8" />
-          <circle cx="5.8" cy="18.2" r="2.9" stroke="currentColor" strokeWidth="1.8" />
-          <circle cx="18.2" cy="18.2" r="2.9" stroke="currentColor" strokeWidth="1.8" />
-          {/* X-frame arms */}
-          <path
-            d="M8 8L16 16M16 8L8 16"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          {/* Center tactical chassis */}
-          <rect
-            x="9.2"
-            y="9.2"
-            width="5.6"
-            height="5.6"
-            rx="1.2"
+            d="M16 3.5C17.6 5.4 18.4 7.4 18.4 9.6V13.5H13.6V9.6C13.6 7.4 14.4 5.4 16 3.5Z"
             fill="currentColor"
           />
-          {/* Targeting pulse dot */}
-          <circle cx="12" cy="12" r="1.1" fill="#0b0e0d" />
+          {/* Left angled bullet ↖ */}
+          <g transform="rotate(-32 7.5 11.5)">
+            <path
+              d="M7.5 5.5C9 7.2 9.7 9 9.7 11V14.6H5.3V11C5.3 9 6 7.2 7.5 5.5Z"
+              fill="currentColor"
+            />
+          </g>
+          {/* Right angled bullet ↗ */}
+          <g transform="rotate(32 24.5 11.5)">
+            <path
+              d="M24.5 5.5C26 7.2 26.7 9 26.7 11V14.6H22.3V11C22.3 9 23 7.2 24.5 5.5Z"
+              fill="currentColor"
+            />
+          </g>
         </svg>
       );
 
-    /* Adrenaline Stim: angled medical syringe injector with lightning bolt accent */
-    case 'adrenaline_stim':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          {/* Syringe body (45° angled) */}
-          <path
-            d="M14.8 4.4L19.6 9.2M17.2 6.8L15 9M12.2 6.6L17.4 11.8L10.4 18.8L5.2 13.6L12.2 6.6Z"
-            stroke="currentColor"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          {/* Fluid fill inside syringe */}
-          <path d="M9.4 12.6L12.6 15.8L10.4 18L7.2 14.8L9.4 12.6Z" fill="currentColor" opacity="0.55" />
-          {/* Needle */}
-          <path d="M7.6 16.4L3.4 20.6" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
-          {/* Lightning accent */}
-          <path d="M18.6 13.5L15.6 17.5H18L17 21.2L20.4 16.8H18L18.6 13.5Z" fill="currentColor" />
-        </svg>
-      );
-
-    /* Ricochet: sharp zig-zagging bullet trajectory bouncing off nodes with impact spark */
+    /* Ricochet: bullet flying in, sparking off a target/wall, and bouncing sharply to a 2nd target */
     case 'hp_ricochet':
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          {/* Zig-zag bounce trajectory */}
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Angled impact barrier / deflector plate at top-left bounce point */}
           <path
-            d="M3.2 19L9.8 6.5L15.2 15.8L20.5 5.4"
+            d="M10.5 5.2L18.8 7.6"
+            stroke="currentColor"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+            opacity="0.48"
+          />
+          {/* Incoming trajectory trail (bottom-left -> bounce point) */}
+          <path
+            d="M4.5 24.5L13.6 9.8"
             stroke="currentColor"
             strokeWidth="2.1"
             strokeLinecap="round"
-            strokeLinejoin="round"
+            strokeDasharray="3.2 2.4"
+            opacity="0.6"
           />
-          {/* Arrowhead at terminal bounce */}
+          {/* Bounce impact spark burst at (14.2, 8.8) */}
+          <circle cx="14.2" cy="9.2" r="2.2" fill="currentColor" />
           <path
-            d="M17.1 5.7L20.7 5.1L21 8.8"
+            d="M14.2 3.2V5.4M10.2 5.2L11.6 6.8M18.6 4.8L17 6.6"
             stroke="currentColor"
-            strokeWidth="2"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            opacity="0.85"
+          />
+          {/* Ricocheted path (bounce -> 2nd bounce -> flying bullet) */}
+          <path
+            d="M14.6 9.8L19.2 20.6L25.4 13.8"
+            stroke="currentColor"
+            strokeWidth="2.3"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          {/* Bounce node 1 & impact spark */}
-          <circle cx="9.8" cy="6.5" r="2.1" fill="currentColor" />
+          {/* Secondary bounce spark at (19.2, 20.6) */}
+          <circle cx="19.2" cy="20.6" r="2" fill="currentColor" opacity="0.85" />
           <path
-            d="M9.8 2.4V3.6M6.4 4.4L7.4 5.2M13.2 4.4L12.2 5.2"
+            d="M19.2 24.2V26.2M15.8 22.8L17.2 22M22.6 22.8L21.2 22"
             stroke="currentColor"
             strokeWidth="1.5"
+            strokeLinecap="round"
+            opacity="0.6"
+          />
+          {/* Bold ricocheting bullet head shooting toward top-right ↗ */}
+          <g transform="rotate(42 26.2 12.8)">
+            <path
+              d="M26.2 6.8C27.9 8.7 28.6 10.6 28.6 12.8V16.6H23.8V12.8C23.8 10.6 24.5 8.7 26.2 6.8Z"
+              fill="currentColor"
+            />
+          </g>
+        </svg>
+      );
+
+    /* Piercing Sabot: sleek bullet punching cleanly through two target silhouettes with exit sparks */
+    case 'piercing_sabot':
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Target 1 (pierced plate with center gap) */}
+          <rect x="8.5" y="5.5" width="3.4" height="7.4" rx="1" fill="currentColor" opacity="0.42" />
+          <rect x="8.5" y="19.1" width="3.4" height="7.4" rx="1" fill="currentColor" opacity="0.42" />
+          {/* Target 2 (pierced plate with center gap) */}
+          <rect x="16.5" y="5.5" width="3.4" height="7.4" rx="1" fill="currentColor" opacity="0.68" />
+          <rect x="16.5" y="19.1" width="3.4" height="7.4" rx="1" fill="currentColor" opacity="0.68" />
+          {/* High-velocity piercing trail */}
+          <path
+            d="M2.8 16H22.5"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+          />
+          {/* Sharp sabot bullet tip exiting right */}
+          <path d="M29.5 16L21.8 11.4V20.6L29.5 16Z" fill="currentColor" />
+          {/* Exit sparks */}
+          <path
+            d="M21.2 9.5L23.2 7.5M21.2 22.5L23.2 24.5M13.2 11.2L14.6 9.8M13.2 20.8L14.6 22.2"
+            stroke="currentColor"
+            strokeWidth="1.6"
             strokeLinecap="round"
             opacity="0.7"
           />
-          {/* Bounce node 2 */}
-          <circle cx="15.2" cy="15.8" r="2.1" fill="currentColor" />
         </svg>
       );
 
-    /* Drum Magazine: heavy tactical magazine silhouette with stacked rounds and + badge */
-    case 'extended_mag':
+    /* Hyper-Burst: 3 rapid-fire bullets streaming diagonally in tight succession */
+    case 'multishot_burst':
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          {/* Curved tactical magazine body */}
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Speed streak lines */}
           <path
-            d="M6.2 4.5H13.2L12.6 12.2L14.8 19.5H6.8L5.2 12.2L6.2 4.5Z"
+            d="M4 21.5L11.5 14M10.5 28L18 20.5"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            opacity="0.45"
+          />
+          {/* Trailing bullet 3 */}
+          <g transform="rotate(45 9.2 22.8)" opacity="0.58">
+            <path d="M9.2 17.5C10.8 19.2 11.5 21 11.5 23V26.2H6.9V23C6.9 21 7.6 19.2 9.2 17.5Z" fill="currentColor" />
+          </g>
+          {/* Middle bullet 2 */}
+          <g transform="rotate(45 16.2 15.8)" opacity="0.82">
+            <path d="M16.2 10.2C17.9 12 18.7 13.8 18.7 16V19.4H13.7V16C13.7 13.8 14.5 12 16.2 10.2Z" fill="currentColor" />
+          </g>
+          {/* Lead bullet 1 */}
+          <g transform="rotate(45 23.2 8.8)">
+            <path d="M23.2 2.8C25.1 4.8 25.9 6.8 25.9 9.1V12.8H20.5V9.1C20.5 6.8 21.3 4.8 23.2 2.8Z" fill="currentColor" />
+          </g>
+        </svg>
+      );
+
+    /* EMP Shockwave: concentric 360° electric pulse rings with sharp center lightning bolt */
+    case 'emp_shockwave':
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          <circle
+            cx="16"
+            cy="16"
+            r="12.5"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeDasharray="5.5 3"
+            opacity="0.55"
+          />
+          <circle
+            cx="16"
+            cy="16"
+            r="8.4"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            opacity="0.85"
+          />
+          {/* Bold electric bolt */}
+          <path
+            d="M17.5 6.8L10.8 16.8H15.8L14.2 25.2L21.2 15.2H16.2L17.5 6.8Z"
             fill="currentColor"
-            fillOpacity="0.22"
+          />
+        </svg>
+      );
+
+    /* Bio-Siphon: healing blood/bio droplet with crisp medical + cross & upward drain arrows */
+    case 'vampiric_siphon':
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          <path
+            d="M14.2 4.5C14.2 4.5 6.5 13.2 6.5 19C6.5 23.4 10 27 14.2 27C18.5 27 22 23.4 22 19C22 13.2 14.2 4.5 14.2 4.5Z"
+            fill="currentColor"
+            fillOpacity="0.25"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+          />
+          {/* Bold medical + cross */}
+          <path
+            d="M14.2 14.5V22.5M10.2 18.5H18.2"
+            stroke="currentColor"
+            strokeWidth="2.8"
+            strokeLinecap="round"
+          />
+          {/* Double upward siphon chevrons */}
+          <path
+            d="M21.5 10.8L24.8 7.5L28.1 10.8M22.2 15.4L24.8 12.8L27.4 15.4"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    /* AP Rounds: heavy shield cracked in half by a sharp armor-piercing bullet */
+    case 'ap_rounds':
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Left broken shield half */}
+          <path
+            d="M13 5.5L5.5 8.2V15.4C5.5 20.8 8.8 24.8 13.4 27L11.8 19.2L13.8 14.8L13 5.5Z"
+            fill="currentColor"
+            fillOpacity="0.26"
             stroke="currentColor"
             strokeWidth="2"
             strokeLinejoin="round"
           />
-          {/* Stacked rounds inside mag */}
+          {/* Right broken shield half */}
           <path
-            d="M7.6 8.2H11.4M7.4 11.6H11.2M8.1 15.2H12.2"
+            d="M19 5.5L26.5 8.2V15.4C26.5 20.8 23.2 24.8 18.6 27L20.2 19.2L18.2 14.8L19 5.5Z"
+            fill="currentColor"
+            fillOpacity="0.26"
             stroke="currentColor"
-            strokeWidth="1.8"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          {/* Heavy tungsten AP bullet splitting the shield */}
+          <path
+            d="M16 3C17.8 5.4 18.8 7.8 18.8 10.8V21.5L16 28.5L13.2 21.5V10.8C13.2 7.8 14.2 5.4 16 3Z"
+            fill="currentColor"
+          />
+        </svg>
+      );
+
+    /* Cryo Grenade: tactical grenade silhouette with crisp snowflake core & freeze ring */
+    case 'cryo_grenade':
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Outer frost blast ring */}
+          <circle
+            cx="16"
+            cy="17.5"
+            r="11.2"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeDasharray="3.5 3"
+            opacity="0.45"
+          />
+          {/* Grenade fuse & spoon lever on top */}
+          <rect x="13.2" y="4.2" width="5.6" height="3.2" rx="0.8" fill="currentColor" />
+          <path
+            d="M18.8 5.2H22.2C23.2 5.2 23.8 6 23.8 7V10.5"
+            stroke="currentColor"
+            strokeWidth="2"
             strokeLinecap="round"
           />
-          {/* Bold + capacity badge */}
+          {/* 6-point frost crystal */}
           <path
-            d="M18.2 5.2V11.2M15.2 8.2H21.2"
+            d="M16 9.5V25.5M9.1 13.5L22.9 21.5M22.9 13.5L9.1 21.5"
             stroke="currentColor"
             strokeWidth="2.3"
             strokeLinecap="round"
           />
+          {/* Crisp ice crystal barbs */}
+          <path
+            d="M13.6 11.4L16 13.5L18.4 11.4M13.6 23.6L16 21.5L18.4 23.6M10 16.4L12.4 15.4L11.6 12.8M22 18.6L19.6 19.6L20.4 22.2M20.4 12.8L19.6 15.4L22 16.4M11.6 22.2L12.4 19.6L10 18.6"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="16" cy="17.5" r="2.6" fill="currentColor" />
         </svg>
       );
 
-    /* Reactive Flak: heavy tactical armored plate vest with chevron armor plates */
-    case 'flak_vest':
+    /* Orbital Drone: clear top-down quad-rotor tactical drone with glowing sensor & orbit ring */
+    case 'orbital_drone':
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          {/* Plate carrier / vest silhouette */}
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* 4 spinning rotor shrouds */}
+          <circle cx="7.5" cy="7.5" r="4" stroke="currentColor" strokeWidth="2.1" fill="currentColor" fillOpacity="0.16" />
+          <circle cx="24.5" cy="7.5" r="4" stroke="currentColor" strokeWidth="2.1" fill="currentColor" fillOpacity="0.16" />
+          <circle cx="7.5" cy="24.5" r="4" stroke="currentColor" strokeWidth="2.1" fill="currentColor" fillOpacity="0.16" />
+          <circle cx="24.5" cy="24.5" r="4" stroke="currentColor" strokeWidth="2.1" fill="currentColor" fillOpacity="0.16" />
+          {/* X-frame arms */}
           <path
-            d="M7.2 3.5H9.8L12 6.2L14.2 3.5H16.8L19.6 7.5V19.6C19.6 20.1 19.2 20.5 18.7 20.5H5.3C4.8 20.5 4.4 20.1 4.4 19.6V7.5L7.2 3.5Z"
+            d="M10.4 10.4L21.6 21.6M21.6 10.4L10.4 21.6"
+            stroke="currentColor"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          />
+          {/* Armored center chassis */}
+          <rect x="11.5" y="11.5" width="9" height="9" rx="2" fill="currentColor" />
+          {/* Forward optical sensor core */}
+          <circle cx="16" cy="16" r="2.1" fill="#0b0e0d" />
+          <circle cx="16" cy="16" r="0.9" fill="currentColor" />
+        </svg>
+      );
+
+    /* Adrenaline Stim: clear angled stim-shot syringe + speed lightning bolt */
+    case 'adrenaline_stim':
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Plunger handle */}
+          <path
+            d="M19.5 4.8L27.2 12.5M23.4 8.6L20.5 11.5"
+            stroke="currentColor"
+            strokeWidth="2.3"
+            strokeLinecap="round"
+          />
+          {/* Syringe barrel */}
+          <path
+            d="M16.2 8.2L23.8 15.8L14 25.6L6.4 18L16.2 8.2Z"
+            fill="currentColor"
+            fillOpacity="0.2"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+          />
+          {/* Glowing serum inside lower half */}
+          <path d="M12.2 14.8L17.2 19.8L14 23L9 18L12.2 14.8Z" fill="currentColor" opacity="0.72" />
+          {/* Sharp needle */}
+          <path d="M10.2 21.8L4.2 27.8" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+          {/* Speed lightning bolt badge */}
+          <path d="M24.8 17.5L20.5 23.2H24L22.6 28.6L27.4 22.2H24L24.8 17.5Z" fill="currentColor" />
+        </svg>
+      );
+
+    /* Extended Mag: unmistakable rifle magazine with visible stacked bullets + bold '+' badge */
+    case 'extended_mag':
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Curved rifle magazine silhouette */}
+          <path
+            d="M7.5 5.5H17.5L16.6 16.5L19.6 26.5H8.6L6 16.5L7.5 5.5Z"
             fill="currentColor"
             fillOpacity="0.22"
             stroke="currentColor"
-            strokeWidth="1.9"
+            strokeWidth="2.2"
             strokeLinejoin="round"
           />
-          {/* Layered chevron reactive armor plates */}
+          {/* Visible brass rounds stacked inside magazine */}
+          <rect x="8.8" y="9" width="6.2" height="2.4" rx="1" fill="currentColor" />
+          <rect x="8.6" y="13.8" width="6.2" height="2.4" rx="1" fill="currentColor" />
+          <rect x="9.4" y="18.6" width="6.4" height="2.4" rx="1" fill="currentColor" />
+          <rect x="10.4" y="22.8" width="6.2" height="1.8" rx="0.8" fill="currentColor" opacity="0.75" />
+          {/* Bold '+' capacity boost badge */}
           <path
-            d="M7.8 10.4L12 13L16.2 10.4"
+            d="M24.5 6.8V14.8M20.5 10.8H28.5"
             stroke="currentColor"
-            strokeWidth="2.1"
+            strokeWidth="3"
             strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    /* Flak Vest: bold tactical plate carrier vest with layered armor plates */
+    case 'flak_vest':
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Tactical vest silhouette */}
+          <path
+            d="M9.5 4.5H13.2L16 8.2L18.8 4.5H22.5L26.5 10V26.2C26.5 27 25.9 27.6 25.1 27.6H6.9C6.1 27.6 5.5 27 5.5 26.2V10L9.5 4.5Z"
+            fill="currentColor"
+            fillOpacity="0.24"
+            stroke="currentColor"
+            strokeWidth="2.2"
             strokeLinejoin="round"
           />
+          {/* Chest armored plate */}
+          <rect x="10.2" y="11.2" width="11.6" height="5.4" rx="1" fill="currentColor" opacity="0.85" />
+          {/* Lower ballistic chevron plate */}
           <path
-            d="M7.8 14.8L12 17.4L16.2 14.8"
+            d="M9.8 19.8L16 23.4L22.2 19.8"
             stroke="currentColor"
-            strokeWidth="2.1"
+            strokeWidth="2.8"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
         </svg>
       );
 
-    /* Thermite Tracers: crisp stylized flame engulfing a speeding bullet */
+    /* Incendiary Tracers: blazing flaming bullet flying diagonally with ember sparks */
     case 'incendiary_tracers':
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          {/* Outer flame */}
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Outer fire aura */}
           <path
-            d="M12.2 2.4C14.8 5.6 18.4 8.6 18.4 13.6C18.4 17.5 15.6 20.8 12 20.8C8.4 20.8 5.6 17.5 5.6 13.6C5.6 11.2 6.8 9.2 8.2 7.6C8.2 9.4 9.1 10.5 9.8 10.8C9.8 7.6 10.8 4.8 12.2 2.4Z"
+            d="M16.4 3.5C20 7.8 24.8 11.8 24.8 18.2C24.8 23.4 21 27.8 16 27.8C11 27.8 7.2 23.4 7.2 18.2C7.2 15 8.8 12.2 10.8 10.2C10.8 12.6 12 14 13 14.5C13 10.4 14.4 6.6 16.4 3.5Z"
             fill="currentColor"
-            fillOpacity="0.26"
+            fillOpacity="0.28"
             stroke="currentColor"
-            strokeWidth="1.9"
+            strokeWidth="2.2"
             strokeLinejoin="round"
           />
-          {/* Inner speeding bullet core */}
+          {/* Solid speeding bullet core inside flame */}
           <path
-            d="M12 9.5C13.3 11 13.8 12.5 13.8 14.4V17.4H10.2V14.4C10.2 12.5 10.7 11 12 9.5Z"
+            d="M16 12.2C17.8 14.2 18.6 16.2 18.6 18.8V23.4H13.4V18.8C13.4 16.2 14.2 14.2 16 12.2Z"
             fill="currentColor"
           />
+          {/* Floating sparks */}
+          <circle cx="7" cy="8.5" r="1.3" fill="currentColor" opacity="0.7" />
+          <circle cx="25.2" cy="7.5" r="1.4" fill="currentColor" opacity="0.75" />
         </svg>
       );
 
-    /* IR Laser Targeter: precision optic crosshair reticle with bright 4-point crit star */
+    /* Laser Targeter: precision sniper crosshair with glowing crit starburst dead-center */
     case 'laser_targeter':
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <circle cx="12" cy="12" r="7.6" stroke="currentColor" strokeWidth="1.8" opacity="0.82" />
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          <circle cx="16" cy="16" r="10.2" stroke="currentColor" strokeWidth="2.1" opacity="0.82" />
           {/* 4 Cardinal crosshair ticks */}
           <path
-            d="M12 2.2V5.8M12 18.2V21.8M2.2 12H5.8M18.2 12H21.8"
+            d="M16 2.8V7.8M16 24.2V29.2M2.8 16H7.8M24.2 16H29.2"
             stroke="currentColor"
-            strokeWidth="2"
+            strokeWidth="2.4"
             strokeLinecap="round"
           />
-          {/* Bright 4-point critical star in center */}
+          {/* Bright 4-point critical hit starburst in center */}
           <path
-            d="M12 7.4L13.3 10.7L16.6 12L13.3 13.3L12 16.6L10.7 13.3L7.4 12L10.7 10.7L12 7.4Z"
+            d="M16 9.2L17.9 14.1L22.8 16L17.9 17.9L16 22.8L14.1 17.9L9.2 16L14.1 14.1L16 9.2Z"
             fill="currentColor"
           />
         </svg>
