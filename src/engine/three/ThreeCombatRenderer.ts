@@ -52,7 +52,39 @@ const MAX_ICHOR_DROPLETS = 180;
 const MAX_SMOKE_PUFFS = 120;
 const MAX_SMOKE_TRAILS = 36;
 const MAX_EMP_PULSES = 8;
-const DUST_COUNT = 140;
+const DUST_COUNT = 180;
+
+const SECTOR_MAP_URLS = [
+  '/assets/maps/sector_03_perimeter.jpg',
+  '/assets/maps/sector_01_courtyard.jpg',
+  '/assets/maps/sector_02_hangar.jpg',
+] as const;
+
+const WRECK_POS_X = -15.2;
+const WRECK_POS_Z = -24.5;
+const WRECK_EMBER_COUNT = 28;
+const WRECK_SMOKE_COUNT = 8;
+
+interface WreckFlameSlot {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  baseX: number;
+  baseY: number;
+  baseZ: number;
+  baseW: number;
+  baseH: number;
+  phase: number;
+  speed: number;
+}
+
+interface WreckSmokeSlot {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  phase: number;
+  speed: number;
+  driftX: number;
+  driftZ: number;
+}
 
 type TracerKind = RenderTracerStreak['kind'];
 
@@ -230,10 +262,37 @@ export class ThreeCombatRenderer {
   // Perimeter beacons (animated dim amber pulse)
   private beaconMaterials: THREE.MeshStandardMaterial[] = [];
 
-  // Drifting battlefield dust
+  // Drifting battlefield snow/ash & windblown embers
   private dustPoints: THREE.Points;
   private dustPositions: Float32Array;
   private dustVelocities: Float32Array;
+
+  // Baked sector map floor (Waves 1-5 / 6-10 / 11+)
+  private sectorTextureLoader = new THREE.TextureLoader();
+  private sectorTextures: (THREE.Texture | null)[] = [null, null, null];
+  private sectorLoading: boolean[] = [false, false, false];
+  private sectorFailed: boolean[] = [false, false, false];
+  private activeSectorIndex = -1;
+  private bakedFloorMesh!: THREE.Mesh;
+  private bakedFloorMat!: THREE.MeshStandardMaterial;
+
+  // Burning supply pod / ruined wreck + warm firelight contrast
+  private fireLight!: THREE.PointLight;
+  private perimeterAccentLight!: THREE.PointLight;
+  private wreckCoreMat!: THREE.MeshStandardMaterial;
+  private wreckFlames: WreckFlameSlot[] = [];
+  private wreckEmberPoints!: THREE.Points;
+  private wreckEmberPositions!: Float32Array;
+  private wreckEmberVelocities!: Float32Array;
+  private wreckSmokeSlots: WreckSmokeSlot[] = [];
+
+  // Custom 60fps WebGL Post-Processing Pipeline (HD-2D Pixel-Dither + Edge + Bloom + Filmic Grading)
+  private postRT: THREE.WebGLRenderTarget | null = null;
+  private postScene!: THREE.Scene;
+  private postCamera!: THREE.OrthographicCamera;
+  private postQuad!: THREE.Mesh;
+  private postMaterial!: THREE.ShaderMaterial;
+  private postEnabled = true;
 
   // Player & Diegetic Rings
   private operatorRig: OperatorRig;
@@ -314,10 +373,10 @@ export class ThreeCombatRenderer {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    // 2. Scene & Gritty MilSim Atmosphere
+    // 2. Scene & Cinematic Moonlit Indigo Atmosphere
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0d1011);
-    this.fog = new THREE.FogExp2(0x111516, 0.0082);
+    this.scene.background = new THREE.Color(0x0c1016);
+    this.fog = new THREE.FogExp2(0x101620, 0.0082);
     this.scene.fog = this.fog;
 
     // 3. Perspective Tactical Camera
@@ -365,19 +424,20 @@ export class ThreeCombatRenderer {
     this.scene.environment = this.envRT.texture;
     this.scene.environmentIntensity = 0.65;
 
-    this.hemiLight = new THREE.HemisphereLight(0x748a96, 0x2f2a22, 1.15);
+    this.hemiLight = new THREE.HemisphereLight(0x4b6382, 0x261f1a, 0.95);
     this.scene.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight(0xc2d4e2, 1.95);
-    this.dirLight.position.set(-22, 46, -16);
+    // Low-angle dramatic cold moonlit indigo-blue sun for crisp long shadows across baked maps
+    this.dirLight = new THREE.DirectionalLight(0x8eb4df, 2.05);
+    this.dirLight.position.set(-28, 30, -20);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(2048, 2048);
-    this.dirLight.shadow.camera.left = -26;
-    this.dirLight.shadow.camera.right = 26;
-    this.dirLight.shadow.camera.top = 40;
-    this.dirLight.shadow.camera.bottom = -40;
-    this.dirLight.shadow.camera.near = 8;
-    this.dirLight.shadow.camera.far = 120;
+    this.dirLight.shadow.camera.left = -30;
+    this.dirLight.shadow.camera.right = 30;
+    this.dirLight.shadow.camera.top = 44;
+    this.dirLight.shadow.camera.bottom = -44;
+    this.dirLight.shadow.camera.near = 6;
+    this.dirLight.shadow.camera.far = 130;
     this.dirLight.shadow.bias = -0.0004;
     this.dirLight.shadow.normalBias = 0.03;
     this.scene.add(this.dirLight);
@@ -468,8 +528,13 @@ export class ThreeCombatRenderer {
     this.laserDot.renderOrder = 4;
     this.scene.add(this.laserDot);
 
-    // 7. 3D Battlefield Environment
+    // 7. 3D Battlefield Environment, Baked Sector Map & Burning Wreck Prop
     this.buildEnvironment();
+    this.buildBurningWreck();
+    this.syncSectorMap(1);
+
+    // 7b. Custom 60fps WebGL Post-Processing Pipeline (HD-2D Pixel-Dither + Edge + Warm Bloom)
+    this.initPostProcessing();
 
     // 8. Ambient Drifting Battlefield Dust Motes
     const { points, positions, velocities } = this.createDustField();
@@ -700,7 +765,7 @@ export class ThreeCombatRenderer {
     const halfW = arenaWorldW * 0.5; // 19.5
     const halfH = arenaWorldH * 0.5; // 34.5
 
-    // 1. Expansive PBR Ground Plane (64 x 96+ extends cleanly past perimeter walls)
+    // 1. Expansive PBR Ground Plane (64 x 96+ extends cleanly past perimeter walls — seamless fallback)
     const groundGeom = new THREE.PlaneGeometry(76, 108);
     groundGeom.rotateX(-Math.PI * 0.5);
     const groundMat = new THREE.MeshStandardMaterial({
@@ -714,6 +779,23 @@ export class ThreeCombatRenderer {
     const ground = new THREE.Mesh(groundGeom, groundMat);
     ground.receiveShadow = true;
     this.scene.add(ground);
+
+    // 1b. Dedicated Baked Sector Map Arena Floor (39.6 x 69.6 at Y = 0.01)
+    const bakedFloorGeom = new THREE.PlaneGeometry(39.6, 69.6);
+    bakedFloorGeom.rotateX(-Math.PI * 0.5);
+    this.bakedFloorMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      bumpMap: this.groundTextures.bumpMap,
+      bumpScale: 0.12,
+      roughnessMap: this.groundTextures.roughnessMap,
+      roughness: 0.78,
+      metalness: 0.08,
+    });
+    this.bakedFloorMesh = new THREE.Mesh(bakedFloorGeom, this.bakedFloorMat);
+    this.bakedFloorMesh.position.y = 0.01;
+    this.bakedFloorMesh.receiveShadow = true;
+    this.bakedFloorMesh.visible = false; // Revealed seamlessly once baked sector texture loads
+    this.scene.add(this.bakedFloorMesh);
 
     // 2. Subtle Tactical Sector Boundary Strips & Grid Markings
     const stripMat = new THREE.MeshBasicMaterial({
@@ -828,6 +910,427 @@ export class ThreeCombatRenderer {
       lens.position.set(cx, 2.35, cz);
       this.scene.add(lens);
     }
+
+    // 5. Subtle Warm Hangar / Perimeter Accent PointLight (Upper-Right Rim Contrast)
+    this.perimeterAccentLight = new THREE.PointLight(0xffa438, 10, 24, 1.5);
+    this.perimeterAccentLight.position.set(17.5, 3.8, -22.0);
+    this.scene.add(this.perimeterAccentLight);
+  }
+
+  /**
+   * Lazily loads and activates the baked sector map for the current wave band:
+   * - Sector 0 (Waves 1-5, 16-20...): Courtyard
+   * - Sector 1 (Waves 6-10, 21-25...): Hangar
+   * - Sector 2 (Waves 11-15, 26-30...): Perimeter
+   */
+  private syncSectorMap(wave: number): void {
+    const sectorIndex = Math.floor(Math.max(0, wave - 1) / 5) % 3;
+    if (sectorIndex === this.activeSectorIndex) return;
+    this.activeSectorIndex = sectorIndex;
+
+    const cached = this.sectorTextures[sectorIndex];
+    if (cached) {
+      this.bakedFloorMat.map = cached;
+      this.bakedFloorMat.needsUpdate = true;
+      this.bakedFloorMesh.visible = true;
+      return;
+    }
+
+    // Keep procedural ground visible cleanly while loading or if previously failed
+    if (this.sectorFailed[sectorIndex]) {
+      this.bakedFloorMesh.visible = false;
+      return;
+    }
+
+    if (this.sectorLoading[sectorIndex]) return;
+    this.sectorLoading[sectorIndex] = true;
+
+    const url = SECTOR_MAP_URLS[sectorIndex];
+    this.sectorTextureLoader.load(
+      url,
+      (tex) => {
+        this.sectorLoading[sectorIndex] = false;
+        if (this.destroyed) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.needsUpdate = true;
+        this.sectorTextures[sectorIndex] = tex;
+
+        if (this.activeSectorIndex === sectorIndex) {
+          this.bakedFloorMat.map = tex;
+          this.bakedFloorMat.needsUpdate = true;
+          this.bakedFloorMesh.visible = true;
+        }
+      },
+      undefined,
+      () => {
+        this.sectorLoading[sectorIndex] = false;
+        this.sectorFailed[sectorIndex] = true;
+        if (this.activeSectorIndex === sectorIndex) {
+          this.bakedFloorMesh.visible = false;
+        }
+      }
+    );
+  }
+
+  /**
+   * Builds a grounded 3D Burning Supply Pod / Ruined Wreck at upper-left perimeter edge
+   * with charred gunmetal geometry, flickering additive flames, rising orange embers,
+   * dark rising smoke puffs, and a flickering warm amber-orange PointLight.
+   */
+  private buildBurningWreck(): void {
+    const wreckGroup = new THREE.Group();
+    wreckGroup.position.set(WRECK_POS_X, 0, WRECK_POS_Z);
+
+    const charredMetalMat = new THREE.MeshStandardMaterial({
+      color: 0x26292d,
+      roughness: 0.72,
+      metalness: 0.56,
+    });
+    const scorchArmorMat = new THREE.MeshStandardMaterial({
+      color: 0x3b3834,
+      roughness: 0.82,
+      metalness: 0.34,
+    });
+    this.wreckCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xff6b1a,
+      emissive: 0xff5a12,
+      emissiveIntensity: 2.4,
+      roughness: 0.35,
+      metalness: 0.1,
+    });
+
+    // Ground scorch ring underneath the wreck
+    const scorchMat = new THREE.MeshStandardMaterial({
+      map: this.scorchDecalTex,
+      transparent: true,
+      opacity: 0.85,
+      roughness: 0.95,
+      metalness: 0.0,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const scorchPlane = new THREE.Mesh(new THREE.PlaneGeometry(6.8, 6.8).rotateX(-Math.PI * 0.5), scorchMat);
+    scorchPlane.position.y = 0.024;
+    scorchPlane.receiveShadow = true;
+    wreckGroup.add(scorchPlane);
+
+    // Main angled crashed supply pod fuselage (octagonal tapered hull pitched into the ground)
+    const hull = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.55, 3.6, 7), charredMetalMat);
+    hull.position.set(0, 1.05, 0);
+    hull.rotation.set(0.42, 0.35, -0.78);
+    hull.castShadow = true;
+    hull.receiveShadow = true;
+    wreckGroup.add(hull);
+
+    // Shattered angular cockpit / bulkhead collar
+    const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.15, 1.65), scorchArmorMat);
+    bulkhead.position.set(-0.75, 0.58, -0.55);
+    bulkhead.rotation.set(0.18, 0.52, -0.25);
+    bulkhead.castShadow = true;
+    bulkhead.receiveShadow = true;
+    wreckGroup.add(bulkhead);
+
+    // Torn stabilizer fin & twisted debris armor plates
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.6, 1.25), charredMetalMat);
+    fin.position.set(1.25, 0.65, -0.3);
+    fin.rotation.set(-0.3, 0.2, 0.62);
+    fin.castShadow = true;
+    fin.receiveShadow = true;
+    wreckGroup.add(fin);
+
+    const doorPlate = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.16, 1.1), scorchArmorMat);
+    doorPlate.position.set(1.45, 0.14, 1.15);
+    doorPlate.rotation.set(0.12, -0.68, 0.08);
+    doorPlate.castShadow = true;
+    doorPlate.receiveShadow = true;
+    wreckGroup.add(doorPlate);
+
+    // Glowing molten core peeking out of cracked hull interior
+    const core = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68, 0), this.wreckCoreMat);
+    core.position.set(0.18, 0.72, 0.25);
+    core.scale.set(1.2, 0.72, 1.1);
+    wreckGroup.add(core);
+
+    this.scene.add(wreckGroup);
+
+    // Animated additive flickering flame billboards
+    const flameGeom = new THREE.PlaneGeometry(1, 1);
+    const flameConfigs: Array<{
+      x: number;
+      y: number;
+      z: number;
+      w: number;
+      h: number;
+      color: number;
+      phase: number;
+      speed: number;
+    }> = [
+      { x: 0.12, y: 1.35, z: 0.22, w: 1.7, h: 2.3, color: 0xff6e18, phase: 0.0, speed: 12.5 },
+      { x: 0.22, y: 1.15, z: 0.28, w: 1.15, h: 1.65, color: 0xffcf5c, phase: 1.7, speed: 16.2 },
+      { x: -0.45, y: 1.05, z: -0.15, w: 1.35, h: 1.85, color: 0xff5a12, phase: 3.1, speed: 13.8 },
+      { x: 0.65, y: 0.95, z: 0.42, w: 1.05, h: 1.45, color: 0xff942e, phase: 4.5, speed: 15.1 },
+      { x: 0.05, y: 1.55, z: 0.05, w: 1.25, h: 2.1, color: 0xffae3a, phase: 2.3, speed: 11.4 },
+    ];
+
+    for (const cfg of flameConfigs) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.softParticleTex,
+        color: cfg.color,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(flameGeom, mat);
+      mesh.position.set(WRECK_POS_X + cfg.x, cfg.y, WRECK_POS_Z + cfg.z);
+      mesh.renderOrder = 4;
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+      this.wreckFlames.push({
+        mesh,
+        material: mat,
+        baseX: WRECK_POS_X + cfg.x,
+        baseY: cfg.y,
+        baseZ: WRECK_POS_Z + cfg.z,
+        baseW: cfg.w,
+        baseH: cfg.h,
+        phase: cfg.phase,
+        speed: cfg.speed,
+      });
+    }
+
+    // Rising glowing orange ember particles
+    this.wreckEmberPositions = new Float32Array(WRECK_EMBER_COUNT * 3);
+    this.wreckEmberVelocities = new Float32Array(WRECK_EMBER_COUNT * 3);
+    for (let i = 0; i < WRECK_EMBER_COUNT; i++) {
+      this.wreckEmberPositions[i * 3] = WRECK_POS_X + (Math.random() - 0.5) * 2.2;
+      this.wreckEmberPositions[i * 3 + 1] = 0.6 + Math.random() * 5.6;
+      this.wreckEmberPositions[i * 3 + 2] = WRECK_POS_Z + (Math.random() - 0.5) * 2.2;
+
+      this.wreckEmberVelocities[i * 3] = 0.45 + Math.random() * 0.75;
+      this.wreckEmberVelocities[i * 3 + 1] = 1.45 + Math.random() * 1.65;
+      this.wreckEmberVelocities[i * 3 + 2] = 0.25 + Math.random() * 0.55;
+    }
+    const emberGeom = new THREE.BufferGeometry();
+    emberGeom.setAttribute('position', new THREE.BufferAttribute(this.wreckEmberPositions, 3));
+    const emberMat = new THREE.PointsMaterial({
+      map: this.softParticleTex,
+      color: 0xff9d38,
+      size: 0.42,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      sizeAttenuation: true,
+      toneMapped: false,
+    });
+    this.wreckEmberPoints = new THREE.Points(emberGeom, emberMat);
+    this.wreckEmberPoints.renderOrder = 5;
+    this.wreckEmberPoints.frustumCulled = false;
+    this.scene.add(this.wreckEmberPoints);
+
+    // Dark rising soot smoke puffs
+    const smokeGeom = new THREE.PlaneGeometry(1, 1);
+    for (let i = 0; i < WRECK_SMOKE_COUNT; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.softParticleTex,
+        color: 0x181615,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(smokeGeom, mat);
+      mesh.renderOrder = 3;
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+      this.wreckSmokeSlots.push({
+        mesh,
+        material: mat,
+        phase: i / WRECK_SMOKE_COUNT,
+        speed: 0.22 + (i % 3) * 0.04,
+        driftX: 1.5 + (i % 4) * 0.35,
+        driftZ: 0.8 + (i % 3) * 0.3,
+      });
+    }
+
+    // Dedicated flickering Warm Amber-Orange Firelight (bathes left flank of baked arena)
+    this.fireLight = new THREE.PointLight(0xff7f24, 23, 32, 1.4);
+    this.fireLight.position.set(WRECK_POS_X + 0.6, 2.6, WRECK_POS_Z + 0.5);
+    this.scene.add(this.fireLight);
+  }
+
+  private createPostRenderTarget(width: number, height: number): THREE.WebGLRenderTarget {
+    const safeW = Math.max(2, width);
+    const safeH = Math.max(2, height);
+    const supportsHalfFloat =
+      this.renderer.capabilities.isWebGL2 &&
+      (this.renderer.extensions.has('EXT_color_buffer_float') ||
+        this.renderer.extensions.has('EXT_color_buffer_half_float'));
+
+    return new THREE.WebGLRenderTarget(safeW, safeH, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      type: supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+  }
+
+  /**
+   * Initializes the lightweight single-pass WebGL Post-Processing pipeline:
+   * - Subtle HD-2D Hi-Bit pixel quantization (~1.65 CSS px) + 4x4 Bayer ordered shadow dither
+   * - 4-tap luminance ink edge accent (~0.18 strength)
+   * - 4-tap diagonal warm emissive bloom halo
+   * - ACES filmic tone mapping + dual-tone moonlit-indigo / tungsten-amber grading + vignette
+   */
+  private initPostProcessing(): void {
+    try {
+      this.postScene = new THREE.Scene();
+      this.postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+      this.postMaterial = new THREE.ShaderMaterial({
+        uniforms: {
+          tDiffuse: { value: null },
+          uResolution: { value: new THREE.Vector2(DEFAULT_ARENA_W, DEFAULT_ARENA_H) },
+          uTexelSize: { value: new THREE.Vector2(1 / DEFAULT_ARENA_W, 1 / DEFAULT_ARENA_H) },
+          uPixelStep: { value: 1.65 },
+          uExposure: { value: 1.15 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = vec4(position.xy, 0.0, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          precision highp float;
+          uniform sampler2D tDiffuse;
+          uniform vec2 uResolution;
+          uniform vec2 uTexelSize;
+          uniform float uPixelStep;
+          uniform float uExposure;
+          varying vec2 vUv;
+
+          float luma(vec3 c) {
+            return dot(c, vec3(0.2126, 0.7152, 0.0722));
+          }
+
+          vec3 acesFilmic(vec3 x) {
+            const float a = 2.51;
+            const float b = 0.03;
+            const float c = 2.43;
+            const float d = 0.59;
+            const float e = 0.14;
+            return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+          }
+
+          float bayer4x4(vec2 cell) {
+            int x = int(mod(cell.x, 4.0));
+            int y = int(mod(cell.y, 4.0));
+            int idx = y * 4 + x;
+            if (idx == 0)  return 0.0  / 16.0;
+            if (idx == 1)  return 8.0  / 16.0;
+            if (idx == 2)  return 2.0  / 16.0;
+            if (idx == 3)  return 10.0 / 16.0;
+            if (idx == 4)  return 12.0 / 16.0;
+            if (idx == 5)  return 4.0  / 16.0;
+            if (idx == 6)  return 14.0 / 16.0;
+            if (idx == 7)  return 6.0  / 16.0;
+            if (idx == 8)  return 3.0  / 16.0;
+            if (idx == 9)  return 11.0 / 16.0;
+            if (idx == 10) return 1.0  / 16.0;
+            if (idx == 11) return 9.0  / 16.0;
+            if (idx == 12) return 15.0 / 16.0;
+            if (idx == 13) return 7.0  / 16.0;
+            if (idx == 14) return 13.0 / 16.0;
+            return 5.0 / 16.0;
+          }
+
+          void main() {
+            // 1. Subtle Hi-Bit Crispness (HD-2D sub-pixel quantization)
+            vec2 stepUv = uPixelStep * uTexelSize;
+            vec2 snappedUv = (floor(vUv / stepUv) + 0.5) * stepUv;
+            vec3 baseLin = texture2D(tDiffuse, snappedUv).rgb;
+
+            // 2. Warm Emissive Bloom Halo (4-tap diagonal bright-pass)
+            vec2 bloomOff = stepUv * 2.15;
+            vec3 b0 = texture2D(tDiffuse, snappedUv + vec2( bloomOff.x,  bloomOff.y)).rgb;
+            vec3 b1 = texture2D(tDiffuse, snappedUv + vec2(-bloomOff.x,  bloomOff.y)).rgb;
+            vec3 b2 = texture2D(tDiffuse, snappedUv + vec2( bloomOff.x, -bloomOff.y)).rgb;
+            vec3 b3 = texture2D(tDiffuse, snappedUv + vec2(-bloomOff.x, -bloomOff.y)).rgb;
+
+            vec3 bloomSum =
+              b0 * smoothstep(0.68, 1.38, luma(b0)) +
+              b1 * smoothstep(0.68, 1.38, luma(b1)) +
+              b2 * smoothstep(0.68, 1.38, luma(b2)) +
+              b3 * smoothstep(0.68, 1.38, luma(b3));
+            vec3 bloom = (bloomSum * 0.25);
+            // Gently warm bright halo while preserving cyan/bio-green emissive hues
+            bloom = mix(bloom, bloom * vec3(1.12, 1.02, 0.90), 0.35);
+
+            vec3 hdr = baseLin + bloom * 0.44;
+
+            // 3. ACES Filmic Tone Mapping + Linear -> sRGB
+            vec3 mapped = acesFilmic(hdr * uExposure);
+            vec3 col = pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
+
+            // 4. Subtle Ink Edge Accent (4-tap cardinal luminance gradient)
+            float lL = luma(acesFilmic(texture2D(tDiffuse, snappedUv + vec2(-stepUv.x, 0.0)).rgb * uExposure));
+            float lR = luma(acesFilmic(texture2D(tDiffuse, snappedUv + vec2( stepUv.x, 0.0)).rgb * uExposure));
+            float lU = luma(acesFilmic(texture2D(tDiffuse, snappedUv + vec2(0.0,  stepUv.y)).rgb * uExposure));
+            float lD = luma(acesFilmic(texture2D(tDiffuse, snappedUv + vec2(0.0, -stepUv.y)).rgb * uExposure));
+            float grad = abs(lL - lR) + abs(lU - lD);
+            float edge = smoothstep(0.09, 0.30, grad);
+            col *= (1.0 - edge * 0.18);
+
+            // 5. 4x4 Bayer Ordered Dither in dark shadow midtones (Signalis / HD-2D grit)
+            float lum = luma(col);
+            float shadowMidMask = smoothstep(0.02, 0.18, lum) * (1.0 - smoothstep(0.28, 0.54, lum));
+            float dither = (bayer4x4(floor(gl_FragCoord.xy / max(1.0, uPixelStep))) - 0.5) * 0.045;
+            col = clamp(col + dither * shadowMidMask, 0.0, 1.0);
+
+            // 6. Dual-Tone Filmic Color Grading (moonlit slate-indigo shadows + warm tungsten highlights)
+            float shadowWeight = 1.0 - smoothstep(0.04, 0.46, lum);
+            float highWeight = smoothstep(0.52, 0.96, lum);
+            col += vec3(0.014, 0.024, 0.048) * shadowWeight;
+            col += vec3(0.032, 0.017, -0.008) * highWeight;
+
+            // 7. Subtle Cinematic Vignette
+            vec2 centered = vUv * 2.0 - 1.0;
+            float dist = length(centered * vec2(0.95, 0.85));
+            float vig = 1.0 - smoothstep(0.62, 1.32, dist) * 0.24;
+            col *= vig;
+
+            gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+          }
+        `,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+      });
+
+      const quadGeom = new THREE.PlaneGeometry(2, 2);
+      this.postQuad = new THREE.Mesh(quadGeom, this.postMaterial);
+      this.postQuad.frustumCulled = false;
+      this.postScene.add(this.postQuad);
+
+      this.postRT = this.createPostRenderTarget(DEFAULT_ARENA_W, DEFAULT_ARENA_H);
+      this.postEnabled = true;
+    } catch {
+      this.postEnabled = false;
+      this.postRT = null;
+    }
   }
 
   private createDustField(): {
@@ -837,26 +1340,45 @@ export class ThreeCombatRenderer {
   } {
     const positions = new Float32Array(DUST_COUNT * 3);
     const velocities = new Float32Array(DUST_COUNT * 3);
+    const colors = new Float32Array(DUST_COUNT * 3);
+    const c = new THREE.Color();
 
     for (let i = 0; i < DUST_COUNT; i++) {
       positions[i * 3] = (Math.random() - 0.5) * 48;
-      positions[i * 3 + 1] = 0.5 + Math.random() * 8.5;
+      positions[i * 3 + 1] = 0.5 + Math.random() * 9.0;
       positions[i * 3 + 2] = (Math.random() - 0.5) * 76;
 
-      velocities[i * 3] = 0.35 + Math.random() * 0.55;
-      velocities[i * 3 + 1] = (Math.random() - 0.5) * 0.14;
-      velocities[i * 3 + 2] = 0.12 + Math.random() * 0.3;
+      const isEmber = i % 6 === 0;
+      if (isEmber) {
+        // Faint glowing windblown warm ember
+        velocities[i * 3] = 1.85 + Math.random() * 1.15;
+        velocities[i * 3 + 1] = 0.14 + Math.random() * 0.34;
+        velocities[i * 3 + 2] = 0.85 + Math.random() * 0.55;
+        c.setHex(Math.random() < 0.5 ? 0xff9a3c : 0xffb862);
+      } else {
+        // Crisp drifting moonlit snow / ash flake
+        velocities[i * 3] = 1.35 + Math.random() * 1.05;
+        velocities[i * 3 + 1] = -(0.22 + Math.random() * 0.38);
+        velocities[i * 3 + 2] = 0.65 + Math.random() * 0.65;
+        c.setHex(Math.random() < 0.6 ? 0xcfdbe8 : 0xa5b4c4);
+      }
+
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
     }
 
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
     const mat = new THREE.PointsMaterial({
       map: this.softParticleTex,
-      color: 0xbcb5a2,
-      size: 0.65,
+      color: 0xffffff,
+      vertexColors: true,
+      size: 0.44,
       transparent: true,
-      opacity: 0.25,
+      opacity: 0.48,
       depthWrite: false,
       sizeAttenuation: true,
     });
@@ -955,6 +1477,16 @@ export class ThreeCombatRenderer {
       this.overlayCanvas.height = targetH;
     }
 
+    if (this.postEnabled && this.postRT) {
+      const rtW = Math.max(2, targetW);
+      const rtH = Math.max(2, targetH);
+      this.postRT.setSize(rtW, rtH);
+      const u = this.postMaterial.uniforms;
+      if (u.uResolution) (u.uResolution.value as THREE.Vector2).set(rtW, rtH);
+      if (u.uTexelSize) (u.uTexelSize.value as THREE.Vector2).set(1 / rtW, 1 / rtH);
+      if (u.uPixelStep) u.uPixelStep.value = 1.65 * dpr;
+    }
+
     this.calibrateCamera(cssW, cssH);
   }
 
@@ -1000,6 +1532,9 @@ export class ThreeCombatRenderer {
       this.calibrateCamera(this.cssWidth, this.cssHeight);
     }
 
+    // 0. Sync Baked Sector Map for current wave band (Waves 1-5 / 6-10 / 11+)
+    this.syncSectorMap(state.wave);
+
     const px = this.toWorldX(state.player.x, state.arenaW);
     const pz = this.toWorldZ(state.player.y, state.arenaH);
 
@@ -1028,13 +1563,27 @@ export class ThreeCombatRenderer {
     this.syncShells(state.shells, state.arenaW, state.arenaH);
     this.syncSparks(state.sparks, state.arenaW, state.arenaH);
 
-    // 6. Animate Environment Details (dust drift, corner beacons)
+    // 6. Animate Environment Details (snow/ash drift, burning wreck firelight, corner beacons)
     this.updateEnvironment(state.runTime, safeDt);
 
-    // 7. Render 3D WebGL PBR Scene
-    this.renderer.render(this.scene, this.camera);
+    // 7. Render 3D WebGL PBR Scene (through custom HD-2D post-process pass with safe fallback)
+    if (this.postEnabled && this.postRT) {
+      try {
+        this.renderer.setRenderTarget(this.postRT);
+        this.renderer.render(this.scene, this.camera);
+        this.renderer.setRenderTarget(null);
+        this.postMaterial.uniforms.tDiffuse.value = this.postRT.texture;
+        this.renderer.render(this.postScene, this.postCamera);
+      } catch {
+        this.postEnabled = false;
+        this.renderer.setRenderTarget(null);
+        this.renderer.render(this.scene, this.camera);
+      }
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
-    // 8. Render Crisp 2D Projected Tactical Overlay
+    // 8. Render Crisp 2D Projected Tactical Overlay & Diegetic Radar
     this.renderOverlay(state);
   }
 
@@ -1817,24 +2366,97 @@ export class ThreeCombatRenderer {
   }
 
   private updateEnvironment(runTime: number, dt: number): void {
-    // Drift ambient dust motes
+    // 1. Drift atmospheric snow/ash flakes & faint windblown embers diagonally
     const pos = this.dustPositions;
     const vel = this.dustVelocities;
     for (let i = 0; i < DUST_COUNT; i++) {
       const idx = i * 3;
-      pos[idx] += vel[idx] * dt;
+      const flutter = Math.sin(runTime * 1.9 + i * 0.7) * 0.28;
+      pos[idx] += (vel[idx] + flutter) * dt;
       pos[idx + 1] += vel[idx + 1] * dt;
       pos[idx + 2] += vel[idx + 2] * dt;
 
       if (pos[idx] > 24) pos[idx] = -24;
-      if (pos[idx + 1] > 9.5) pos[idx + 1] = 0.5;
-      if (pos[idx + 1] < 0.4) pos[idx + 1] = 9.0;
+      if (pos[idx] < -24) pos[idx] = 24;
+      if (pos[idx + 1] > 9.6) pos[idx + 1] = 0.5;
+      if (pos[idx + 1] < 0.35) pos[idx + 1] = 9.2;
       if (pos[idx + 2] > 38) pos[idx + 2] = -38;
+      if (pos[idx + 2] < -38) pos[idx + 2] = 38;
     }
     const attr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
     attr.needsUpdate = true;
 
-    // Subtle corner amber beacon pulse
+    // 2. Burning Supply Pod / Wreck: Flickering Firelight (18..28), Flames, Embers & Dark Smoke
+    const flicker =
+      23.0 +
+      Math.sin(runTime * 11.3) * 2.5 +
+      Math.sin(runTime * 23.7) * 1.6 +
+      Math.cos(runTime * 6.1) * 0.9;
+    this.fireLight.intensity = clamp(flicker, 18, 28);
+    this.fireLight.position.set(
+      WRECK_POS_X + 0.6 + Math.sin(runTime * 14.2) * 0.12,
+      2.6 + Math.cos(runTime * 17.5) * 0.08,
+      WRECK_POS_Z + 0.5 + Math.cos(runTime * 12.1) * 0.12
+    );
+
+    if (this.wreckCoreMat) {
+      this.wreckCoreMat.emissiveIntensity = 2.0 + Math.sin(runTime * 13.4) * 0.55;
+    }
+
+    this._camQuat.copy(this.camera.quaternion);
+    for (let i = 0; i < this.wreckFlames.length; i++) {
+      const f = this.wreckFlames[i];
+      const waveA = Math.sin(runTime * f.speed + f.phase);
+      const waveB = Math.cos(runTime * (f.speed * 1.47) + f.phase * 1.7);
+      const scaleW = f.baseW * (0.86 + waveA * 0.16);
+      const scaleH = f.baseH * (0.84 + waveB * 0.22);
+      f.mesh.quaternion.copy(this._camQuat);
+      f.mesh.position.set(
+        f.baseX + waveA * 0.08,
+        f.baseY + (scaleH - f.baseH) * 0.35,
+        f.baseZ + waveB * 0.06
+      );
+      f.mesh.scale.set(scaleW, scaleH, 1);
+      f.material.opacity = clamp(0.72 + waveA * 0.18 + waveB * 0.08, 0.45, 0.95);
+    }
+
+    // Rising glowing orange embers from wreck
+    const ePos = this.wreckEmberPositions;
+    const eVel = this.wreckEmberVelocities;
+    for (let i = 0; i < WRECK_EMBER_COUNT; i++) {
+      const idx = i * 3;
+      const swirl = Math.sin(runTime * 3.8 + i * 1.3) * 0.45;
+      ePos[idx] += (eVel[idx] + swirl) * dt;
+      ePos[idx + 1] += eVel[idx + 1] * dt;
+      ePos[idx + 2] += eVel[idx + 2] * dt;
+
+      if (ePos[idx + 1] > 6.4) {
+        ePos[idx] = WRECK_POS_X + (Math.random() - 0.5) * 1.8;
+        ePos[idx + 1] = 0.55 + Math.random() * 0.45;
+        ePos[idx + 2] = WRECK_POS_Z + (Math.random() - 0.5) * 1.8;
+      }
+    }
+    const emberAttr = this.wreckEmberPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+    emberAttr.needsUpdate = true;
+
+    // Dark rising soot smoke puffs
+    for (let i = 0; i < this.wreckSmokeSlots.length; i++) {
+      const s = this.wreckSmokeSlots[i];
+      const t = (runTime * s.speed + s.phase) % 1;
+      const puffScale = 1.15 + t * 2.65;
+      s.mesh.quaternion.copy(this._camQuat);
+      s.mesh.position.set(
+        WRECK_POS_X + 0.1 + t * s.driftX + Math.sin(runTime * 1.6 + i) * 0.22,
+        1.15 + t * 6.4,
+        WRECK_POS_Z + 0.1 + t * s.driftZ
+      );
+      s.mesh.scale.set(puffScale, puffScale, 1);
+      const fadeIn = clamp(t * 4.5, 0, 1);
+      const fadeOut = clamp((1 - t) * 1.35, 0, 1);
+      s.material.opacity = 0.46 * fadeIn * fadeOut;
+    }
+
+    // 3. Subtle corner amber beacon pulse
     const pulse = 1.0 + Math.sin(runTime * 2.8) * 0.45;
     for (let i = 0; i < this.beaconMaterials.length; i++) {
       this.beaconMaterials[i].emissiveIntensity = pulse;
@@ -2068,6 +2690,164 @@ export class ThreeCombatRenderer {
       ctx.fill();
       ctx.restore();
     }
+
+    // 6. Live Diegetic Circular Tactical Radar (Top-Left below CombatHUD bar)
+    this.renderTacticalRadar(ctx, state);
+  }
+
+  /**
+   * Renders a crisp olive-green translucent circular tactical radar at (46, 96) CSS px
+   * with rotating sweep wedge, operator directional view cone, and real-time entity blips.
+   */
+  private renderTacticalRadar(ctx: CanvasRenderingContext2D, state: CombatRenderState): void {
+    const cx = 46;
+    const cy = 132;
+    const r = 32;
+    // Map ~260 logical px around operator onto radar radius
+    const radarScale = (r - 3.5) / 260;
+
+    ctx.save();
+
+    // 1. Translucent dark olive radar body
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(16, 26, 18, 0.58)';
+    ctx.fill();
+
+    // Clip interior for sweep & grid
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 0.5, 0, Math.PI * 2);
+    ctx.clip();
+
+    // 2. Rotating radar sweep wedge (runTime * 1.6)
+    const sweepAngle = state.runTime * 1.6;
+    const trailArc = 0.72;
+    const wedgeSteps = 5;
+    for (let s = 0; s < wedgeSteps; s++) {
+      const a0 = sweepAngle - ((s + 1) / wedgeSteps) * trailArc;
+      const a1 = sweepAngle - (s / wedgeSteps) * trailArc;
+      const alpha = (1 - s / wedgeSteps) * 0.16;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, r, a0, a1);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(136, 198, 96, ${alpha.toFixed(3)})`;
+      ctx.fill();
+    }
+
+    // Leading phosphor sweep line
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(sweepAngle) * r, cy + Math.sin(sweepAngle) * r);
+    ctx.strokeStyle = 'rgba(166, 224, 114, 0.72)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // 3. Inner range ring & subtle crosshair lines
+    ctx.strokeStyle = 'rgba(136, 190, 92, 0.24)';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.52, 0, Math.PI * 2);
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx + r, cy);
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r);
+    ctx.stroke();
+
+    // 4. Operator directional view cone
+    const viewAngle = state.player.angle;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, 15, viewAngle - 0.4, viewAngle + 0.4);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(196, 232, 134, 0.22)';
+    ctx.fill();
+
+    const px = state.player.x;
+    const py = state.player.y;
+    const maxBlipDist = r - 3.2;
+
+    // 5. Dropped Supply Crates (chartreuse-green blips)
+    ctx.fillStyle = '#c9df42';
+    for (let i = 0; i < state.pickups.length; i++) {
+      const p = state.pickups[i];
+      if (p.kind !== 'crate') continue;
+      let bx = (p.x - px) * radarScale;
+      let by = (p.y - py) * radarScale;
+      const dist = Math.hypot(bx, by);
+      if (dist > maxBlipDist) {
+        const k = maxBlipDist / dist;
+        bx *= k;
+        by *= k;
+      }
+      ctx.beginPath();
+      ctx.arc(cx + bx, cy + by, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 6. Active Enemies (red dots) & Brood Mother Boss (pulsing large amber-red dot)
+    for (let i = 0; i < state.enemies.length; i++) {
+      const e = state.enemies[i];
+      let bx = (e.x - px) * radarScale;
+      let by = (e.y - py) * radarScale;
+      const dist = Math.hypot(bx, by);
+      if (dist > maxBlipDist) {
+        const k = maxBlipDist / dist;
+        bx *= k;
+        by *= k;
+      }
+
+      if (e.kind === 'boss') {
+        const pulse = 0.5 + 0.5 * Math.sin(state.runTime * 7.5);
+        const bossR = 3.4 + pulse * 1.1;
+        ctx.beginPath();
+        ctx.arc(cx + bx, cy + by, bossR + 2.2, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 170, 43, ${(0.35 + pulse * 0.45).toFixed(2)})`;
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx + bx, cy + by, bossR, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffaa2b';
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(cx + bx, cy + by, 2.1, 0, Math.PI * 2);
+        ctx.fillStyle = '#ff4b3e';
+        ctx.fill();
+      }
+    }
+
+    // 7. Center bright operator dot
+    ctx.beginPath();
+    ctx.arc(cx, cy, 2.3, 0, Math.PI * 2);
+    ctx.fillStyle = '#e8ffba';
+    ctx.fill();
+
+    ctx.restore();
+
+    // 8. Crisp thin tactical green perimeter ring & cardinal ticks
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(136, 190, 92, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r - 2);
+    ctx.lineTo(cx, cy - r + 3);
+    ctx.moveTo(cx, cy + r - 3);
+    ctx.lineTo(cx, cy + r + 2);
+    ctx.moveTo(cx - r - 2, cy);
+    ctx.lineTo(cx - r + 3, cy);
+    ctx.moveTo(cx + r - 3, cy);
+    ctx.lineTo(cx + r + 2, cy);
+    ctx.strokeStyle = 'rgba(156, 212, 108, 0.65)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    ctx.restore();
   }
 
   public destroy(): void {
@@ -2152,7 +2932,7 @@ export class ThreeCombatRenderer {
     this.tracerGeom.dispose();
     this.smokeTrailGeom.dispose();
 
-    // Dispose procedural textures
+    // Dispose procedural & baked sector textures
     this.groundTextures.map.dispose();
     this.groundTextures.bumpMap.dispose();
     this.groundTextures.roughnessMap.dispose();
@@ -2164,6 +2944,26 @@ export class ThreeCombatRenderer {
     this.ichorDecalTex.dispose();
     this.scorchDecalTex.dispose();
     this.envRT.dispose();
+
+    for (let i = 0; i < this.sectorTextures.length; i++) {
+      this.sectorTextures[i]?.dispose();
+      this.sectorTextures[i] = null;
+    }
+
+    // Dispose post-processing resources
+    if (this.postRT) {
+      this.postRT.dispose();
+      this.postRT = null;
+    }
+    if (this.postQuad) {
+      this.postQuad.geometry.dispose();
+    }
+    if (this.postMaterial) {
+      this.postMaterial.dispose();
+    }
+
+    this.wreckFlames.length = 0;
+    this.wreckSmokeSlots.length = 0;
 
     this.renderer.dispose();
   }
