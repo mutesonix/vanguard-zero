@@ -52,18 +52,18 @@ const MAX_ICHOR_DROPLETS = 180;
 const MAX_SMOKE_PUFFS = 120;
 const MAX_SMOKE_TRAILS = 36;
 const MAX_EMP_PULSES = 8;
-const DUST_COUNT = 180;
+const DUST_COUNT = 260;
 
 const SECTOR_MAP_URLS = [
-  '/assets/maps/sector_03_perimeter.jpg',
-  '/assets/maps/sector_01_courtyard.jpg',
-  '/assets/maps/sector_02_hangar.jpg',
+  '/assets/maps/sector_01_snow_perimeter.jpg',
+  '/assets/maps/sector_02_snow_airfield.jpg',
+  '/assets/maps/sector_03_snow_bunker.jpg',
 ] as const;
 
-const WRECK_POS_X = -15.2;
-const WRECK_POS_Z = -24.5;
-const WRECK_EMBER_COUNT = 28;
-const WRECK_SMOKE_COUNT = 8;
+const WRECK_POS_X = -14.5;
+const WRECK_POS_Z = -22.0;
+const WRECK_EMBER_COUNT = 38;
+const WRECK_SMOKE_COUNT = 12;
 
 interface WreckFlameSlot {
   mesh: THREE.Mesh;
@@ -216,10 +216,15 @@ export class ThreeCombatRenderer {
   private lastArenaW = DEFAULT_ARENA_W;
   private lastArenaH = DEFAULT_ARENA_H;
 
-  // Dynamically calibrated camera baseline
-  private baseCamY = 92;
-  private baseCamZ = 34;
-  private baseLookZ = 1.8;
+  // Dynamic low-angle 3/4 action chase camera state
+  private baseCamY = 28;
+  private camInitialized = false;
+  private camPosX = 0;
+  private camPosY = 28;
+  private camPosZ = 23.5;
+  private camLookX = 0;
+  private camLookZ = -8.5;
+  private camRecoilZ = 0;
 
   // Shared procedural textures
   private groundTextures: {
@@ -276,7 +281,7 @@ export class ThreeCombatRenderer {
   private bakedFloorMesh!: THREE.Mesh;
   private bakedFloorMat!: THREE.MeshStandardMaterial;
 
-  // Burning supply pod / ruined wreck + warm firelight contrast
+  // Burning armored tank wreck + mid-field fire braziers + warm firelight contrast
   private fireLight!: THREE.PointLight;
   private perimeterAccentLight!: THREE.PointLight;
   private wreckCoreMat!: THREE.MeshStandardMaterial;
@@ -285,6 +290,15 @@ export class ThreeCombatRenderer {
   private wreckEmberPositions!: Float32Array;
   private wreckEmberVelocities!: Float32Array;
   private wreckSmokeSlots: WreckSmokeSlot[] = [];
+  private brazierLights: Array<{
+    light: THREE.PointLight;
+    baseX: number;
+    baseZ: number;
+    phase: number;
+    emberPoints: THREE.Points;
+    emberPositions: Float32Array;
+    emberVelocities: Float32Array;
+  }> = [];
 
   // Custom 60fps WebGL Post-Processing Pipeline (HD-2D Pixel-Dither + Edge + Bloom + Filmic Grading)
   private postRT: THREE.WebGLRenderTarget | null = null;
@@ -379,10 +393,10 @@ export class ThreeCombatRenderer {
     this.fog = new THREE.FogExp2(0x101620, 0.0082);
     this.scene.fog = this.fog;
 
-    // 3. Perspective Tactical Camera
-    this.camera = new THREE.PerspectiveCamera(42, DEFAULT_ARENA_W / DEFAULT_ARENA_H, 1, 260);
-    this.camera.position.set(0, this.baseCamY, this.baseCamZ);
-    this.camera.lookAt(0, 0, this.baseLookZ);
+    // 3. Perspective Dynamic 3/4 Action Chase Camera (Concept C / Helldivers 2)
+    this.camera = new THREE.PerspectiveCamera(46, DEFAULT_ARENA_W / DEFAULT_ARENA_H, 0.8, 280);
+    this.camera.position.set(0, this.baseCamY, 23.5);
+    this.camera.lookAt(0, 0.4, -8.5);
 
     // 4. Procedural PBR Textures
     this.groundTextures = createGroundTextures();
@@ -419,16 +433,16 @@ export class ThreeCombatRenderer {
     this.smokeTrailGeom.rotateX(-Math.PI * 0.5);
     this.smokeTrailGeom.translate(0, 0, 0.5);
 
-    // 6. Tactical PBR Environment Reflections + 3-Point Lighting Rig
+    // 6. Tactical PBR Environment Reflections + Deep Moonlit Night Ambient & High-Impact Local Lights
     this.envRT = this.createCombatEnvMap();
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.65;
+    this.scene.environmentIntensity = 0.38;
 
-    this.hemiLight = new THREE.HemisphereLight(0x4b6382, 0x261f1a, 0.95);
+    this.hemiLight = new THREE.HemisphereLight(0x3a5278, 0x141216, 0.34);
     this.scene.add(this.hemiLight);
 
-    // Low-angle dramatic cold moonlit indigo-blue sun for crisp long shadows across baked maps
-    this.dirLight = new THREE.DirectionalLight(0x8eb4df, 2.05);
+    // Crisp cool moonlight directional key (subdued so local fire, flashlight & muzzle flashes dominate)
+    this.dirLight = new THREE.DirectionalLight(0x7ca2d6, 0.58);
     this.dirLight.position.set(-28, 30, -20);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(2048, 2048);
@@ -442,21 +456,21 @@ export class ThreeCombatRenderer {
     this.dirLight.shadow.normalBias = 0.03;
     this.scene.add(this.dirLight);
 
-    // Cool-olive rim/fill light from opposite azimuth so character & chitin silhouettes pop
-    this.rimLight = new THREE.DirectionalLight(0x9cb8a8, 0.72);
+    // Subtle cool rim/fill so chitin silhouettes remain readable in deep night shadows
+    this.rimLight = new THREE.DirectionalLight(0x7b98b8, 0.34);
     this.rimLight.position.set(26, 24, 24);
     this.scene.add(this.rimLight);
 
-    // Weapon-mounted tactical flashlight (SpotLight + Volumetric GLSL Cone)
+    // High-Impact Weapon-mounted tactical flashlight (Shadow-casting SpotLight + Volumetric GLSL Cone)
     this.flashlightTarget = new THREE.Object3D();
     this.scene.add(this.flashlightTarget);
 
-    this.flashlight = new THREE.SpotLight(0xfff1d6, 32, 36, 0.44, 0.65, 1.4);
+    this.flashlight = new THREE.SpotLight(0xfff4df, 78, 42, 0.46, 0.48, 1.35);
     this.flashlight.castShadow = true;
     this.flashlight.shadow.mapSize.set(512, 512);
     this.flashlight.shadow.camera.near = 1.0;
-    this.flashlight.shadow.camera.far = 38;
-    this.flashlight.shadow.bias = -0.0005;
+    this.flashlight.shadow.camera.far = 44;
+    this.flashlight.shadow.bias = -0.0006;
     this.flashlight.target = this.flashlightTarget;
     this.scene.add(this.flashlight);
 
@@ -473,8 +487,8 @@ export class ThreeCombatRenderer {
     this.flashlightCone.frustumCulled = false;
     this.scene.add(this.flashlightCone);
 
-    // Dynamic harsh muzzle flash PointLight + 3D spiky flash star
-    this.muzzleLight = new THREE.PointLight(0xffbe52, 0, 22, 1.5);
+    // High-Impact Dynamic Muzzle Flash PointLight (95..135 burst) + 3D spiky flash star
+    this.muzzleLight = new THREE.PointLight(0xffbe52, 0, 30, 1.45);
     this.scene.add(this.muzzleLight);
 
     const flashGeom = createCrossedTracerGeometry();
@@ -543,8 +557,9 @@ export class ThreeCombatRenderer {
     this.dustVelocities = velocities;
     this.scene.add(this.dustPoints);
 
-    // 9. Operator Rig & Diegetic Reload / Medkit Rings
+    // 9. Operator Rig (Hero-Scale 1.42x for close-up 3/4 impact) & Diegetic Reload / Medkit Rings
     this.operatorRig = createOperatorRig();
+    this.operatorRig.group.scale.setScalar(1.42);
     this.scene.add(this.operatorRig.group);
 
     this.reloadRingMat = createReloadArcMaterial();
@@ -915,13 +930,180 @@ export class ThreeCombatRenderer {
     this.perimeterAccentLight = new THREE.PointLight(0xffa438, 10, 24, 1.5);
     this.perimeterAccentLight.position.set(17.5, 3.8, -22.0);
     this.scene.add(this.perimeterAccentLight);
+
+    // 6. North Perimeter Horizon Silhouettes (Z = -35.2): Concrete Bunker Watchtower & Stadium Floodlights
+    const bunkerMat = new THREE.MeshStandardMaterial({
+      map: this.concreteTextures.map,
+      bumpMap: this.concreteTextures.bumpMap,
+      bumpScale: 0.2,
+      color: 0x5c646d,
+      roughness: 0.9,
+      metalness: 0.08,
+    });
+    const darkSteelMat = new THREE.MeshStandardMaterial({
+      color: 0x262c33,
+      roughness: 0.62,
+      metalness: 0.55,
+    });
+    const snowCapMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd8e6,
+      roughness: 0.85,
+      metalness: 0.04,
+    });
+
+    // Concrete Bunker Watchtower at (X = 9.5, Z = -35.2)
+    const towerGroup = new THREE.Group();
+    towerGroup.position.set(9.5, 0, -35.2);
+
+    const towerBase = new THREE.Mesh(new THREE.BoxGeometry(5.2, 2.4, 4.4), bunkerMat);
+    towerBase.position.set(0, 1.2, 0);
+    towerBase.castShadow = true;
+    towerBase.receiveShadow = true;
+    towerGroup.add(towerBase);
+
+    const towerShaft = new THREE.Mesh(new THREE.BoxGeometry(3.8, 5.2, 3.4), bunkerMat);
+    towerShaft.position.set(0, 5.0, 0);
+    towerShaft.castShadow = true;
+    towerShaft.receiveShadow = true;
+    towerGroup.add(towerShaft);
+
+    // Corner concrete buttress ribs
+    for (const sx of [-1.85, 1.85]) {
+      for (const sz of [-1.6, 1.6]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7.4, 0.45), bunkerMat);
+        rib.position.set(sx, 3.7, sz);
+        rib.castShadow = true;
+        rib.receiveShadow = true;
+        towerGroup.add(rib);
+      }
+    }
+
+    // Overhanging armored observation deck
+    const deckLower = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.9, 4.6), bunkerMat);
+    deckLower.position.set(0, 7.95, 0);
+    deckLower.castShadow = true;
+    deckLower.receiveShadow = true;
+    towerGroup.add(deckLower);
+
+    // Dark recessed observation slit + subtle warm amber interior glow
+    const slitCore = new THREE.Mesh(new THREE.BoxGeometry(4.7, 0.72, 3.9), darkSteelMat);
+    slitCore.position.set(0, 8.75, 0);
+    slitCore.castShadow = true;
+    towerGroup.add(slitCore);
+
+    const slitGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xffa642,
+      emissive: 0xff8b24,
+      emissiveIntensity: 1.55,
+      roughness: 0.3,
+    });
+    const slitGlow = new THREE.Mesh(new THREE.BoxGeometry(4.82, 0.22, 0.14), slitGlowMat);
+    slitGlow.position.set(0, 8.72, 1.98);
+    towerGroup.add(slitGlow);
+
+    // Blast roof + snow drift cap + comms antenna with blinking amber warning beacon
+    const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.75, 5.0), bunkerMat);
+    roofSlab.position.set(0, 9.48, 0);
+    roofSlab.castShadow = true;
+    roofSlab.receiveShadow = true;
+    towerGroup.add(roofSlab);
+
+    const roofSnow = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.18, 4.8), snowCapMat);
+    roofSnow.position.set(0, 9.94, 0);
+    roofSnow.receiveShadow = true;
+    towerGroup.add(roofSnow);
+
+    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.12, 3.6, 6), darkSteelMat);
+    antenna.position.set(1.6, 11.6, -0.6);
+    towerGroup.add(antenna);
+
+    const towerBeaconMat = new THREE.MeshStandardMaterial({
+      color: 0xff5a2b,
+      emissive: 0xff461a,
+      emissiveIntensity: 1.8,
+      roughness: 0.2,
+    });
+    this.beaconMaterials.push(towerBeaconMat);
+    const towerBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), towerBeaconMat);
+    towerBeacon.position.set(1.6, 13.45, -0.6);
+    towerGroup.add(towerBeacon);
+
+    this.scene.add(towerGroup);
+
+    // 2 Tall Military Stadium Floodlight Poles at (X = -8, Z = -35.2) and (X = 15, Z = -35.2)
+    const ledHeadMat = new THREE.MeshStandardMaterial({
+      color: 0xf0f8ff,
+      emissive: 0xd8eeff,
+      emissiveIntensity: 3.2,
+      roughness: 0.15,
+    });
+    const ledHaloMat = new THREE.MeshBasicMaterial({
+      map: this.softParticleTex,
+      color: 0xcce8ff,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+
+    const floodlightXs = [-8, 15];
+    for (const fx of floodlightXs) {
+      const poleGroup = new THREE.Group();
+      poleGroup.position.set(fx, 0, -35.2);
+
+      const footing = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.3, 1.4), bunkerMat);
+      footing.position.set(0, 0.65, 0);
+      footing.castShadow = true;
+      footing.receiveShadow = true;
+      poleGroup.add(footing);
+
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 12.2, 8), darkSteelMat);
+      mast.position.set(0, 6.8, 0);
+      mast.castShadow = true;
+      mast.receiveShadow = true;
+      poleGroup.add(mast);
+
+      // Upper steel crossbar rack tilted slightly toward the courtyard
+      const rack = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.32, 0.42), darkSteelMat);
+      rack.position.set(0, 12.6, 0.35);
+      rack.rotation.x = 0.28;
+      rack.castShadow = true;
+      poleGroup.add(rack);
+
+      // Bank of 3 cold-white LED floodlight heads
+      for (const lx of [-1.1, 0, 1.1]) {
+        const housing = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.48, 0.45), darkSteelMat);
+        housing.position.set(lx, 12.72, 0.48);
+        housing.rotation.x = 0.36;
+        poleGroup.add(housing);
+
+        const face = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.38, 0.08), ledHeadMat);
+        face.position.set(lx, 12.66, 0.72);
+        face.rotation.x = 0.36;
+        poleGroup.add(face);
+      }
+
+      // Soft atmospheric halo around LED bank
+      const halo = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 3.2), ledHaloMat);
+      halo.position.set(0, 12.6, 0.95);
+      halo.renderOrder = 4;
+      poleGroup.add(halo);
+
+      // Cold-white atmospheric rim pool illuminating the north snow perimeter
+      const rimPool = new THREE.PointLight(0xcbe6ff, 14, 28, 1.5);
+      rimPool.position.set(0, 11.2, 2.8);
+      poleGroup.add(rimPool);
+
+      this.scene.add(poleGroup);
+    }
   }
 
   /**
-   * Lazily loads and activates the baked sector map for the current wave band:
-   * - Sector 0 (Waves 1-5, 16-20...): Courtyard
-   * - Sector 1 (Waves 6-10, 21-25...): Hangar
-   * - Sector 2 (Waves 11-15, 26-30...): Perimeter
+   * Lazily loads and activates the unified Snow-Ash baked sector map for the current wave band:
+   * - Sector 0 (Waves 1-5, 16-20...): Snow Perimeter
+   * - Sector 1 (Waves 6-10, 21-25...): Snow Airfield
+   * - Sector 2 (Waves 11-15, 26-30...): Snow Bunker
    */
   private syncSectorMap(wave: number): void {
     const sectorIndex = Math.floor(Math.max(0, wave - 1) / 5) % 3;
@@ -979,88 +1161,186 @@ export class ThreeCombatRenderer {
   }
 
   /**
-   * Builds a grounded 3D Burning Supply Pod / Ruined Wreck at upper-left perimeter edge
-   * with charred gunmetal geometry, flickering additive flames, rising orange embers,
-   * dark rising smoke puffs, and a flickering warm amber-orange PointLight.
+   * Builds a grounded, recognizable 3D Burning Armored Tank Wreck at (-14.5, 0, -22.0)
+   * with sloped armored hull, dual track sponsons + roadwheels, angled turret (~25 deg right)
+   * with long gun barrel pointing across the snowy courtyard, charred scorch base,
+   * roaring multi-layered additive flames, rising glowing embers, dark billowing smoke puffs,
+   * and a flickering warm amber-orange PointLight (intensity 24..36, distance 38).
    */
   private buildBurningWreck(): void {
     const wreckGroup = new THREE.Group();
     wreckGroup.position.set(WRECK_POS_X, 0, WRECK_POS_Z);
 
-    const charredMetalMat = new THREE.MeshStandardMaterial({
-      color: 0x26292d,
-      roughness: 0.72,
-      metalness: 0.56,
+    const hullArmorMat = new THREE.MeshStandardMaterial({
+      color: 0x303638,
+      roughness: 0.74,
+      metalness: 0.48,
     });
-    const scorchArmorMat = new THREE.MeshStandardMaterial({
-      color: 0x3b3834,
-      roughness: 0.82,
-      metalness: 0.34,
+    const charredArmorMat = new THREE.MeshStandardMaterial({
+      color: 0x202225,
+      roughness: 0.84,
+      metalness: 0.36,
+    });
+    const trackMat = new THREE.MeshStandardMaterial({
+      color: 0x17181a,
+      roughness: 0.92,
+      metalness: 0.25,
+    });
+    const barrelSteelMat = new THREE.MeshStandardMaterial({
+      color: 0x282d31,
+      roughness: 0.56,
+      metalness: 0.64,
     });
     this.wreckCoreMat = new THREE.MeshStandardMaterial({
-      color: 0xff6b1a,
+      color: 0xff701a,
       emissive: 0xff5a12,
-      emissiveIntensity: 2.4,
-      roughness: 0.35,
+      emissiveIntensity: 2.8,
+      roughness: 0.32,
       metalness: 0.1,
     });
 
-    // Ground scorch ring underneath the wreck
+    // Ground charred scorch base underneath the tank wreck
     const scorchMat = new THREE.MeshStandardMaterial({
       map: this.scorchDecalTex,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
       roughness: 0.95,
       metalness: 0.0,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     });
-    const scorchPlane = new THREE.Mesh(new THREE.PlaneGeometry(6.8, 6.8).rotateX(-Math.PI * 0.5), scorchMat);
+    const scorchPlane = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 9.6).rotateX(-Math.PI * 0.5), scorchMat);
     scorchPlane.position.y = 0.024;
     scorchPlane.receiveShadow = true;
     wreckGroup.add(scorchPlane);
 
-    // Main angled crashed supply pod fuselage (octagonal tapered hull pitched into the ground)
-    const hull = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.55, 3.6, 7), charredMetalMat);
-    hull.position.set(0, 1.05, 0);
-    hull.rotation.set(0.42, 0.35, -0.78);
-    hull.castShadow = true;
-    hull.receiveShadow = true;
-    wreckGroup.add(hull);
+    // Tank root angled slightly toward the snowy courtyard
+    const tankRoot = new THREE.Group();
+    tankRoot.rotation.y = 0.32;
+    wreckGroup.add(tankRoot);
 
-    // Shattered angular cockpit / bulkhead collar
-    const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.15, 1.65), scorchArmorMat);
-    bulkhead.position.set(-0.75, 0.58, -0.55);
-    bulkhead.rotation.set(0.18, 0.52, -0.25);
-    bulkhead.castShadow = true;
-    bulkhead.receiveShadow = true;
-    wreckGroup.add(bulkhead);
+    // Heavy armored lower chassis hull
+    const lowerHull = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.05, 6.2), hullArmorMat);
+    lowerHull.position.set(0, 0.82, 0);
+    lowerHull.castShadow = true;
+    lowerHull.receiveShadow = true;
+    tankRoot.add(lowerHull);
 
-    // Torn stabilizer fin & twisted debris armor plates
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.6, 1.25), charredMetalMat);
-    fin.position.set(1.25, 0.65, -0.3);
-    fin.rotation.set(-0.3, 0.2, 0.62);
-    fin.castShadow = true;
-    fin.receiveShadow = true;
-    wreckGroup.add(fin);
+    // Sloped upper glacis armor plate (front)
+    const glacis = new THREE.Mesh(new THREE.BoxGeometry(3.35, 0.32, 1.95), charredArmorMat);
+    glacis.position.set(0, 1.24, 2.35);
+    glacis.rotation.x = 0.38;
+    glacis.castShadow = true;
+    glacis.receiveShadow = true;
+    tankRoot.add(glacis);
 
-    const doorPlate = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.16, 1.1), scorchArmorMat);
-    doorPlate.position.set(1.45, 0.14, 1.15);
-    doorPlate.rotation.set(0.12, -0.68, 0.08);
-    doorPlate.castShadow = true;
-    doorPlate.receiveShadow = true;
-    wreckGroup.add(doorPlate);
+    // Rear engine deck & charred exhaust louvers
+    const engineDeck = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.36, 2.2), charredArmorMat);
+    engineDeck.position.set(0, 1.42, -1.85);
+    engineDeck.castShadow = true;
+    engineDeck.receiveShadow = true;
+    tankRoot.add(engineDeck);
 
-    // Glowing molten core peeking out of cracked hull interior
-    const core = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68, 0), this.wreckCoreMat);
-    core.position.set(0.18, 0.72, 0.25);
-    core.scale.set(1.2, 0.72, 1.1);
-    wreckGroup.add(core);
+    // Dual armored track sponsons + 5 cylindrical roadwheels per side
+    const wheelGeom = new THREE.CylinderGeometry(0.42, 0.42, 0.52, 10);
+    wheelGeom.rotateZ(Math.PI * 0.5);
+    for (const side of [-1, 1]) {
+      const sponsonX = side * 2.02;
+
+      const trackBand = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.92, 6.5), trackMat);
+      trackBand.position.set(sponsonX, 0.48, 0);
+      trackBand.castShadow = true;
+      trackBand.receiveShadow = true;
+      tankRoot.add(trackBand);
+
+      // Armored side skirt over tracks
+      const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.58, 6.35), hullArmorMat);
+      skirt.position.set(side * 2.48, 0.86, 0);
+      skirt.castShadow = true;
+      skirt.receiveShadow = true;
+      tankRoot.add(skirt);
+
+      for (let w = 0; w < 5; w++) {
+        const wz = -2.35 + w * 1.175;
+        const wheel = new THREE.Mesh(wheelGeom, charredArmorMat);
+        wheel.position.set(sponsonX + side * 0.22, 0.42, wz);
+        wheel.castShadow = true;
+        wheel.receiveShadow = true;
+        tankRoot.add(wheel);
+      }
+    }
+
+    // Angled Turret rotated ~25° right relative to hull, pointing gun barrel across the snowy courtyard
+    const turretGroup = new THREE.Group();
+    turretGroup.position.set(0, 1.48, 0.22);
+    turretGroup.rotation.y = 0.44; // ~25° right into the courtyard sightline
+    tankRoot.add(turretGroup);
+
+    const turretBody = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.96, 3.15), hullArmorMat);
+    turretBody.position.set(0, 0.46, -0.1);
+    turretBody.castShadow = true;
+    turretBody.receiveShadow = true;
+    turretGroup.add(turretBody);
+
+    // Sloped turret cheek armor blocks
+    for (const side of [-1, 1]) {
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.82, 1.45), charredArmorMat);
+      cheek.position.set(side * 1.32, 0.44, 0.72);
+      cheek.rotation.y = side * -0.26;
+      cheek.castShadow = true;
+      cheek.receiveShadow = true;
+      turretGroup.add(cheek);
+    }
+
+    // Commander cupola + blown-open hatch
+    const cupola = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, 0.28, 10), charredArmorMat);
+    cupola.position.set(-0.52, 1.06, -0.35);
+    cupola.castShadow = true;
+    cupola.receiveShadow = true;
+    turretGroup.add(cupola);
+
+    const hatchLid = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.08, 10), hullArmorMat);
+    hatchLid.position.set(-0.88, 1.34, -0.52);
+    hatchLid.rotation.z = 1.18;
+    hatchLid.castShadow = true;
+    hatchLid.receiveShadow = true;
+    turretGroup.add(hatchLid);
+
+    // Gun mantlet + long armored main cannon barrel + fume extractor + muzzle brake
+    const mantlet = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.62, 0.85), charredArmorMat);
+    mantlet.position.set(0, 0.48, 1.58);
+    mantlet.castShadow = true;
+    mantlet.receiveShadow = true;
+    turretGroup.add(mantlet);
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.19, 4.9, 10), barrelSteelMat);
+    barrel.rotation.x = Math.PI * 0.5 - 0.06;
+    barrel.position.set(0, 0.62, 4.05);
+    barrel.castShadow = true;
+    barrel.receiveShadow = true;
+    turretGroup.add(barrel);
+
+    const fumeExtractor = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.95, 10), charredArmorMat);
+    fumeExtractor.rotation.x = Math.PI * 0.5 - 0.06;
+    fumeExtractor.position.set(0, 0.61, 3.85);
+    fumeExtractor.castShadow = true;
+    turretGroup.add(fumeExtractor);
+
+    const muzzleBrake = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.58), charredArmorMat);
+    muzzleBrake.position.set(0, 0.76, 6.45);
+    muzzleBrake.castShadow = true;
+    turretGroup.add(muzzleBrake);
+
+    // Glowing molten breach core peeking from the ruptured engine deck & turret ring
+    const core = new THREE.Mesh(new THREE.DodecahedronGeometry(0.85, 0), this.wreckCoreMat);
+    core.position.set(-0.25, 1.52, -1.25);
+    core.scale.set(1.35, 0.68, 1.2);
+    tankRoot.add(core);
 
     this.scene.add(wreckGroup);
 
-    // Animated additive flickering flame billboards
+    // Roaring multi-layered additive flickering flame billboards
     const flameGeom = new THREE.PlaneGeometry(1, 1);
     const flameConfigs: Array<{
       x: number;
@@ -1072,11 +1352,13 @@ export class ThreeCombatRenderer {
       phase: number;
       speed: number;
     }> = [
-      { x: 0.12, y: 1.35, z: 0.22, w: 1.7, h: 2.3, color: 0xff6e18, phase: 0.0, speed: 12.5 },
-      { x: 0.22, y: 1.15, z: 0.28, w: 1.15, h: 1.65, color: 0xffcf5c, phase: 1.7, speed: 16.2 },
-      { x: -0.45, y: 1.05, z: -0.15, w: 1.35, h: 1.85, color: 0xff5a12, phase: 3.1, speed: 13.8 },
-      { x: 0.65, y: 0.95, z: 0.42, w: 1.05, h: 1.45, color: 0xff942e, phase: 4.5, speed: 15.1 },
-      { x: 0.05, y: 1.55, z: 0.05, w: 1.25, h: 2.1, color: 0xffae3a, phase: 2.3, speed: 11.4 },
+      { x: -0.45, y: 2.15, z: -1.15, w: 2.4, h: 3.3, color: 0xff6a14, phase: 0.0, speed: 12.2 },
+      { x: -0.25, y: 1.95, z: -0.95, w: 1.65, h: 2.4, color: 0xffd564, phase: 1.5, speed: 16.4 },
+      { x: -1.05, y: 1.85, z: -1.45, w: 1.9, h: 2.65, color: 0xff520e, phase: 3.1, speed: 13.6 },
+      { x: 0.42, y: 2.35, z: -0.25, w: 1.85, h: 2.75, color: 0xff8d28, phase: 4.4, speed: 14.8 },
+      { x: 0.15, y: 2.55, z: -0.85, w: 1.6, h: 2.95, color: 0xffae3a, phase: 2.3, speed: 11.4 },
+      { x: -0.62, y: 2.68, z: -0.42, w: 1.35, h: 2.1, color: 0xffe48a, phase: 5.2, speed: 17.8 },
+      { x: 0.85, y: 1.65, z: 0.55, w: 1.4, h: 1.95, color: 0xff6e18, phase: 0.9, speed: 14.1 },
     ];
 
     for (const cfg of flameConfigs) {
@@ -1084,7 +1366,7 @@ export class ThreeCombatRenderer {
         map: this.softParticleTex,
         color: cfg.color,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.88,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -1112,22 +1394,22 @@ export class ThreeCombatRenderer {
     this.wreckEmberPositions = new Float32Array(WRECK_EMBER_COUNT * 3);
     this.wreckEmberVelocities = new Float32Array(WRECK_EMBER_COUNT * 3);
     for (let i = 0; i < WRECK_EMBER_COUNT; i++) {
-      this.wreckEmberPositions[i * 3] = WRECK_POS_X + (Math.random() - 0.5) * 2.2;
-      this.wreckEmberPositions[i * 3 + 1] = 0.6 + Math.random() * 5.6;
-      this.wreckEmberPositions[i * 3 + 2] = WRECK_POS_Z + (Math.random() - 0.5) * 2.2;
+      this.wreckEmberPositions[i * 3] = WRECK_POS_X + (Math.random() - 0.5) * 3.4;
+      this.wreckEmberPositions[i * 3 + 1] = 1.1 + Math.random() * 7.8;
+      this.wreckEmberPositions[i * 3 + 2] = WRECK_POS_Z + (Math.random() - 0.5) * 3.4;
 
-      this.wreckEmberVelocities[i * 3] = 0.45 + Math.random() * 0.75;
-      this.wreckEmberVelocities[i * 3 + 1] = 1.45 + Math.random() * 1.65;
-      this.wreckEmberVelocities[i * 3 + 2] = 0.25 + Math.random() * 0.55;
+      this.wreckEmberVelocities[i * 3] = 0.55 + Math.random() * 0.95;
+      this.wreckEmberVelocities[i * 3 + 1] = 1.65 + Math.random() * 1.95;
+      this.wreckEmberVelocities[i * 3 + 2] = 0.3 + Math.random() * 0.65;
     }
     const emberGeom = new THREE.BufferGeometry();
     emberGeom.setAttribute('position', new THREE.BufferAttribute(this.wreckEmberPositions, 3));
     const emberMat = new THREE.PointsMaterial({
       map: this.softParticleTex,
-      color: 0xff9d38,
-      size: 0.42,
+      color: 0xffa038,
+      size: 0.46,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       sizeAttenuation: true,
@@ -1138,14 +1420,14 @@ export class ThreeCombatRenderer {
     this.wreckEmberPoints.frustumCulled = false;
     this.scene.add(this.wreckEmberPoints);
 
-    // Dark rising soot smoke puffs
+    // Dark billowing soot smoke puffs
     const smokeGeom = new THREE.PlaneGeometry(1, 1);
     for (let i = 0; i < WRECK_SMOKE_COUNT; i++) {
       const mat = new THREE.MeshBasicMaterial({
         map: this.softParticleTex,
-        color: 0x181615,
+        color: 0x161515,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.48,
         depthWrite: false,
       });
       const mesh = new THREE.Mesh(smokeGeom, mat);
@@ -1156,16 +1438,142 @@ export class ThreeCombatRenderer {
         mesh,
         material: mat,
         phase: i / WRECK_SMOKE_COUNT,
-        speed: 0.22 + (i % 3) * 0.04,
-        driftX: 1.5 + (i % 4) * 0.35,
-        driftZ: 0.8 + (i % 3) * 0.3,
+        speed: 0.2 + (i % 4) * 0.035,
+        driftX: 2.2 + (i % 4) * 0.45,
+        driftZ: 1.0 + (i % 3) * 0.35,
       });
     }
 
-    // Dedicated flickering Warm Amber-Orange Firelight (bathes left flank of baked arena)
-    this.fireLight = new THREE.PointLight(0xff7f24, 23, 32, 1.4);
-    this.fireLight.position.set(WRECK_POS_X + 0.6, 2.6, WRECK_POS_Z + 0.5);
+    // Shadow-Casting Blazing Tank Fire PointLight (casts long radial shadows across arena!)
+    this.fireLight = new THREE.PointLight(0xff8224, 78, 46, 1.5);
+    this.fireLight.position.set(WRECK_POS_X + 1.2, 3.4, WRECK_POS_Z + 1.2);
+    this.fireLight.castShadow = true;
+    this.fireLight.shadow.mapSize.set(512, 512);
+    this.fireLight.shadow.bias = -0.0015;
+    this.fireLight.shadow.camera.near = 0.8;
+    this.fireLight.shadow.camera.far = 48;
     this.scene.add(this.fireLight);
+
+    // 2 Mid-Field Tactical Burning Road Flares / Fire Braziers at cover flanks
+    const brazierPositions: Array<[number, number, number]> = [
+      [14.5, 0, -4.0],
+      [-14.5, 0, 12.0],
+    ];
+    const drumGeom = new THREE.CylinderGeometry(0.54, 0.58, 1.08, 10);
+    const rimGeom = new THREE.TorusGeometry(0.54, 0.06, 6, 12);
+    rimGeom.rotateX(Math.PI * 0.5);
+    const coalGeom = new THREE.DodecahedronGeometry(0.42, 0);
+
+    for (let b = 0; b < brazierPositions.length; b++) {
+      const [bx, , bz] = brazierPositions[b];
+      const brazierGroup = new THREE.Group();
+      brazierGroup.position.set(bx, 0, bz);
+
+      const drum = new THREE.Mesh(drumGeom, charredArmorMat);
+      drum.position.y = 0.54;
+      drum.castShadow = true;
+      drum.receiveShadow = true;
+      brazierGroup.add(drum);
+
+      const rim = new THREE.Mesh(rimGeom, barrelSteelMat);
+      rim.position.y = 1.08;
+      rim.castShadow = true;
+      brazierGroup.add(rim);
+
+      const coals = new THREE.Mesh(coalGeom, this.wreckCoreMat);
+      coals.position.y = 1.02;
+      coals.scale.set(1.05, 0.52, 1.05);
+      brazierGroup.add(coals);
+
+      const bScorch = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.4, 3.4).rotateX(-Math.PI * 0.5),
+        scorchMat
+      );
+      bScorch.position.y = 0.022;
+      bScorch.receiveShadow = true;
+      brazierGroup.add(bScorch);
+
+      this.scene.add(brazierGroup);
+
+      // Flickering layered flames on top of each brazier
+      const bFlames: Array<{ w: number; h: number; y: number; color: number; speed: number; phase: number }> = [
+        { w: 1.15, h: 1.75, y: 1.62, color: 0xff6b16, speed: 13.5, phase: b * 2.1 },
+        { w: 0.78, h: 1.25, y: 1.48, color: 0xffd25e, speed: 17.2, phase: b * 2.1 + 1.4 },
+      ];
+      for (const bf of bFlames) {
+        const fMat = new THREE.MeshBasicMaterial({
+          map: this.softParticleTex,
+          color: bf.color,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        });
+        const fMesh = new THREE.Mesh(flameGeom, fMat);
+        fMesh.position.set(bx, bf.y, bz);
+        fMesh.renderOrder = 4;
+        fMesh.frustumCulled = false;
+        this.scene.add(fMesh);
+        this.wreckFlames.push({
+          mesh: fMesh,
+          material: fMat,
+          baseX: bx,
+          baseY: bf.y,
+          baseZ: bz,
+          baseW: bf.w,
+          baseH: bf.h,
+          phase: bf.phase,
+          speed: bf.speed,
+        });
+      }
+
+      // Warm ember sparks rising from brazier
+      const bEmberCount = 14;
+      const bEmberPos = new Float32Array(bEmberCount * 3);
+      const bEmberVel = new Float32Array(bEmberCount * 3);
+      for (let i = 0; i < bEmberCount; i++) {
+        bEmberPos[i * 3] = bx + (Math.random() - 0.5) * 0.9;
+        bEmberPos[i * 3 + 1] = 1.1 + Math.random() * 3.8;
+        bEmberPos[i * 3 + 2] = bz + (Math.random() - 0.5) * 0.9;
+        bEmberVel[i * 3] = 0.28 + Math.random() * 0.45;
+        bEmberVel[i * 3 + 1] = 1.15 + Math.random() * 1.25;
+        bEmberVel[i * 3 + 2] = 0.15 + Math.random() * 0.35;
+      }
+      const bEmberGeom = new THREE.BufferGeometry();
+      bEmberGeom.setAttribute('position', new THREE.BufferAttribute(bEmberPos, 3));
+      const bEmberMat = new THREE.PointsMaterial({
+        map: this.softParticleTex,
+        color: 0xff942e,
+        size: 0.34,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        sizeAttenuation: true,
+        toneMapped: false,
+      });
+      const bEmberPoints = new THREE.Points(bEmberGeom, bEmberMat);
+      bEmberPoints.renderOrder = 5;
+      bEmberPoints.frustumCulled = false;
+      this.scene.add(bEmberPoints);
+
+      // Strong local warm firelight pool (intensity 36..48, distance 28, decay 1.55)
+      const bLight = new THREE.PointLight(0xff731c, 42, 28, 1.55);
+      bLight.position.set(bx, 2.25, bz);
+      this.scene.add(bLight);
+
+      this.brazierLights.push({
+        light: bLight,
+        baseX: bx,
+        baseZ: bz,
+        phase: b * 2.7 + 0.8,
+        emberPoints: bEmberPoints,
+        emberPositions: bEmberPos,
+        emberVelocities: bEmberVel,
+      });
+    }
   }
 
   private createPostRenderTarget(width: number, height: number): THREE.WebGLRenderTarget {
@@ -1344,23 +1752,23 @@ export class ThreeCombatRenderer {
     const c = new THREE.Color();
 
     for (let i = 0; i < DUST_COUNT; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 48;
-      positions[i * 3 + 1] = 0.5 + Math.random() * 9.0;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 76;
+      positions[i * 3] = (Math.random() - 0.5) * 52;
+      positions[i * 3 + 1] = 0.5 + Math.random() * 25.5;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 84;
 
-      const isEmber = i % 6 === 0;
+      const isEmber = i % 9 === 0 && positions[i * 3 + 1] < 11.0;
       if (isEmber) {
         // Faint glowing windblown warm ember
-        velocities[i * 3] = 1.85 + Math.random() * 1.15;
-        velocities[i * 3 + 1] = 0.14 + Math.random() * 0.34;
-        velocities[i * 3 + 2] = 0.85 + Math.random() * 0.55;
-        c.setHex(Math.random() < 0.5 ? 0xff9a3c : 0xffb862);
+        velocities[i * 3] = 1.9 + Math.random() * 1.2;
+        velocities[i * 3 + 1] = 0.2 + Math.random() * 0.42;
+        velocities[i * 3 + 2] = 0.85 + Math.random() * 0.6;
+        c.setHex(Math.random() < 0.5 ? 0xff9434 : 0xffb85e);
       } else {
-        // Crisp drifting moonlit snow / ash flake
-        velocities[i * 3] = 1.35 + Math.random() * 1.05;
-        velocities[i * 3 + 1] = -(0.22 + Math.random() * 0.38);
-        velocities[i * 3 + 2] = 0.65 + Math.random() * 0.65;
-        c.setHex(Math.random() < 0.6 ? 0xcfdbe8 : 0xa5b4c4);
+        // Crisp multi-depth falling moonlit snowflake / ash flake (foreground lens to ground)
+        velocities[i * 3] = 1.25 + Math.random() * 1.15;
+        velocities[i * 3 + 1] = -(1.15 + Math.random() * 1.45);
+        velocities[i * 3 + 2] = 0.55 + Math.random() * 0.7;
+        c.setHex(Math.random() < 0.65 ? 0xe6f0fc : 0xb4c7dc);
       }
 
       colors[i * 3] = c.r;
@@ -1376,9 +1784,9 @@ export class ThreeCombatRenderer {
       map: this.softParticleTex,
       color: 0xffffff,
       vertexColors: true,
-      size: 0.44,
+      size: 0.48,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.56,
       depthWrite: false,
       sizeAttenuation: true,
     });
@@ -1397,64 +1805,28 @@ export class ThreeCombatRenderer {
   }
 
   /**
-   * Calibrates camera height/distance dynamically so the entire 39x69 world arena
-   * fits cleanly inside any mobile portrait (9:16) or desktop viewport with dramatic
-   * Helldivers / Thunder Tier One oblique 3D depth and zero cut-off edges.
+   * Calibrates the dynamic low-angle 3/4 action chase camera for portrait (390x844)
+   * and desktop viewports: FOV 46, baseCamY ~ 28 on portrait so ~26-32 world units
+   * frame the operator with a sweeping downrange sightline toward incoming threats.
    */
   private calibrateCamera(width: number, height: number): void {
     const aspect = Math.max(0.25, width / Math.max(1, height));
     this.camera.aspect = aspect;
+    this.camera.fov = 46;
     this.camera.updateProjectionMatrix();
 
-    const halfW = this.lastArenaW * SCALE * 0.5 + 0.8;
-    const halfH = this.lastArenaH * SCALE * 0.5 + 0.6;
-    const lookZ = 1.2;
-    const pitchRatio = 0.44; // dramatic south-overhead 3D tactical angle
+    // Portrait 390x844 (~0.46 aspect) sits cleanly at 28; wider viewports gently lower to preserve framing
+    this.baseCamY = aspect <= 0.65 ? 28 : clamp(28 - (aspect - 0.65) * 4.5, 23.5, 28);
 
-    // Check if arena fits tightly inside mobile portrait bounds with dynamic follow
-    const corners = [
-      new THREE.Vector3(-halfW, 0, -halfH),
-      new THREE.Vector3( halfW, 0, -halfH),
-      new THREE.Vector3(-halfW, 0,  halfH),
-      new THREE.Vector3( halfW, 0,  halfH),
-      new THREE.Vector3(-halfW, 2.2, -halfH),
-      new THREE.Vector3( halfW, 2.2, -halfH),
-    ];
+    // Crisp dark indigo night fog tuned for low-angle 3/4 sightline depth
+    this.fog.density = 0.0068;
 
-    const fits = (camY: number): boolean => {
-      const camZ = lookZ + camY * pitchRatio;
-      this.camera.position.set(0, camY, camZ);
-      this.camera.lookAt(0, 0, lookZ);
+    if (!this.camInitialized) {
+      this.camPosY = this.baseCamY;
+      this.camera.position.set(this.camPosX, this.camPosY, this.camPosZ);
+      this.camera.lookAt(this.camLookX, 0.4, this.camLookZ);
       this.camera.updateMatrixWorld(true);
-      for (let i = 0; i < corners.length; i++) {
-        this._projVec.copy(corners[i]).project(this.camera);
-        if (Math.abs(this._projVec.x) > 1.06) return false;
-        if (this._projVec.y > 0.90 || this._projVec.y < -0.90) return false;
-      }
-      return true;
-    };
-
-    let lo = 46;
-    let hi = 155;
-    for (let i = 0; i < 16; i++) {
-      const mid = (lo + hi) * 0.5;
-      if (fits(mid)) {
-        hi = mid;
-      } else {
-        lo = mid;
-      }
     }
-
-    this.baseCamY = hi * 0.88;
-    this.baseLookZ = lookZ;
-    this.baseCamZ = lookZ + this.baseCamY * pitchRatio;
-
-    // Keep atmospheric fog crisp regardless of viewport-driven camera altitude
-    this.fog.density = 0.0058 * (64 / Math.max(54, this.baseCamY));
-
-    this.camera.position.set(0, this.baseCamY, this.baseCamZ);
-    this.camera.lookAt(0, 0, this.baseLookZ);
-    this.camera.updateMatrixWorld(true);
   }
 
   public resize(width: number, height: number): void {
@@ -1538,8 +1910,8 @@ export class ThreeCombatRenderer {
     const px = this.toWorldX(state.player.x, state.arenaW);
     const pz = this.toWorldZ(state.player.y, state.arenaH);
 
-    // 1. Update Tactical Camera with subtle operator tracking & impact shake
-    this.updateCamera(px, pz, state.shakeX, state.shakeY);
+    // 1. Update Dynamic Low-Angle 3/4 Action Chase Camera (aim-lead + recoil kick + shake)
+    this.updateCamera(state, px, pz, safeDt);
 
     // 2. Sync Operator, Flashlight, Muzzle Flash, IR Laser, Reload Ring
     this.syncPlayerAndLighting(state, px, pz, safeDt);
@@ -1587,21 +1959,67 @@ export class ThreeCombatRenderer {
     this.renderOverlay(state);
   }
 
-  private updateCamera(px: number, pz: number, shakeX: number, shakeY: number): void {
-    const trackX = px * 0.16;
-    const trackZ = pz * 0.12;
-    const shakeWX = shakeX * SCALE * 0.7;
-    const shakeWZ = shakeY * SCALE * 0.7;
+  private updateCamera(state: CombatRenderState, px: number, pz: number, dt: number): void {
+    // Subtle 2.0-world-unit aim-lead bias toward locked target so camera leans into line of fire
+    let aimLeadX = 0;
+    let aimLeadZ = 0;
+    if (state.player.targetX !== null && state.player.targetY !== null) {
+      const tx = this.toWorldX(state.player.targetX, state.arenaW);
+      const tz = this.toWorldZ(state.player.targetY, state.arenaH);
+      const dx = tx - px;
+      const dz = tz - pz;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.25) {
+        const leadMag = 2.0 * Math.min(1, dist / 6.0);
+        aimLeadX = (dx / dist) * leadMag;
+        aimLeadZ = (dz / dist) * leadMag;
+      }
+    }
+
+    const desiredCamY = this.baseCamY;
+    const desiredCamZ = pz + 23.5;
+    const desiredCamX = clamp(px * 0.72 + aimLeadX, -11.5, 11.5);
+    const desiredLookX = clamp(px * 0.82 + aimLeadX * 1.4, -13.5, 13.5);
+    const desiredLookZ = pz - 8.5 + aimLeadZ;
+
+    if (!this.camInitialized) {
+      this.camPosX = desiredCamX;
+      this.camPosY = desiredCamY;
+      this.camPosZ = desiredCamZ;
+      this.camLookX = desiredLookX;
+      this.camLookZ = desiredLookZ;
+      this.camInitialized = true;
+    } else {
+      const damp = 1 - Math.exp(-5.5 * dt);
+      this.camPosX += (desiredCamX - this.camPosX) * damp;
+      this.camPosY += (desiredCamY - this.camPosY) * damp;
+      this.camPosZ += (desiredCamZ - this.camPosZ) * damp;
+      this.camLookX += (desiredLookX - this.camLookX) * damp;
+      this.camLookZ += (desiredLookZ - this.camLookZ) * damp;
+    }
+
+    // Subtle dynamic recoil kick (-0.25 Z nudge on muzzle flash)
+    if (state.player.muzzleFlashTimer > 0) {
+      const flashRatio = clamp(state.player.muzzleFlashTimer / 0.06, 0, 1);
+      const targetRecoil = -0.25 * flashRatio;
+      this.camRecoilZ = Math.min(this.camRecoilZ, targetRecoil);
+    } else {
+      this.camRecoilZ *= Math.exp(-16 * dt);
+      if (Math.abs(this.camRecoilZ) < 0.001) this.camRecoilZ = 0;
+    }
+
+    const shakeWX = state.shakeX * SCALE * 0.65;
+    const shakeWZ = state.shakeY * SCALE * 0.65;
 
     this.camera.position.set(
-      trackX + shakeWX,
-      this.baseCamY,
-      this.baseCamZ + trackZ + shakeWZ
+      this.camPosX + shakeWX,
+      this.camPosY,
+      this.camPosZ + this.camRecoilZ + shakeWZ
     );
     this.camera.lookAt(
-      px * 0.12 + shakeWX * 0.35,
-      0,
-      this.baseLookZ + pz * 0.08 + shakeWZ * 0.35
+      this.camLookX + shakeWX * 0.35,
+      0.4,
+      this.camLookZ + this.camRecoilZ * 0.35 + shakeWZ * 0.35
     );
     this.camera.updateMatrixWorld();
   }
@@ -1626,35 +2044,36 @@ export class ThreeCombatRenderer {
     const dirX = Math.cos(player.angle);
     const dirZ = Math.sin(player.angle);
 
-    // Compute world muzzle position aligned with engine tracers
+    // Compute world muzzle position aligned with hero-scaled (1.42x) operator rifle & tracers
     const hasMuzzle = player.muzzleX !== 0 || player.muzzleY !== 0;
-    const muzzleReach = player.weaponKind === 'pistol' ? 0.95 : 1.45;
+    const muzzleReach = player.weaponKind === 'pistol' ? 1.25 : 1.85;
     const mx = hasMuzzle ? this.toWorldX(player.muzzleX, state.arenaW) : px + dirX * muzzleReach;
     const mz = hasMuzzle ? this.toWorldZ(player.muzzleY, state.arenaH) : pz + dirZ * muzzleReach;
-    const my = clamp(this.operatorRig.muzzleLocalPos?.y ?? 1.15, 0.9, 1.5);
+    const my = clamp((this.operatorRig.muzzleLocalPos?.y ?? 1.15) * 1.42, 1.15, 1.95);
 
-    // Weapon-mounted Tactical Flashlight (SpotLight + Volumetric Cone)
-    this.flashlight.position.set(mx, my + 0.12, mz);
-    this.flashlightTarget.position.set(mx + dirX * 18, 0.25, mz + dirZ * 18);
+    // High-Impact Weapon-mounted Tactical Flashlight (SpotLight + Volumetric Cone)
+    this.flashlight.position.set(mx, my + 0.14, mz);
+    this.flashlightTarget.position.set(mx + dirX * 20, 0.25, mz + dirZ * 20);
     this.flashlightTarget.updateMatrixWorld();
-    this.flashlight.intensity = player.reloading ? 22 : 32;
+    this.flashlight.intensity = player.reloading ? 48 : 78;
 
     this.flashlightCone.position.set(mx, my, mz);
     this.flashlightCone.lookAt(mx + dirX * 22, 0.3, mz + dirZ * 22);
     const fUniforms = this.flashlightConeMat.uniforms;
     if (fUniforms.uTime) fUniforms.uTime.value = state.runTime;
     if (fUniforms.uOpacity) {
-      const flashBoost = player.muzzleFlashTimer > 0 ? 0.12 : 0;
-      fUniforms.uOpacity.value = (player.reloading ? 0.16 : 0.24) + flashBoost;
+      const flashBoost = player.muzzleFlashTimer > 0 ? 0.14 : 0;
+      fUniforms.uOpacity.value = (player.reloading ? 0.18 : 0.28) + flashBoost;
     }
 
-    // Dynamic Harsh Muzzle Flash PointLight + 3D Flash Star
+    // High-Impact Dynamic Muzzle Flash PointLight (95..135 burst) + 3D Flash Star
     if (player.muzzleFlashTimer > 0) {
       const ratio = clamp(player.muzzleFlashTimer / 0.06, 0, 1);
       const isRail = player.weaponKind === 'railgun';
       this.muzzleLight.color.setHex(isRail ? 0x7ce8ff : 0xffbe52);
-      this.muzzleLight.position.set(mx + dirX * 0.35, my + 0.2, mz + dirZ * 0.35);
-      this.muzzleLight.intensity = (isRail ? 55 : 45) * ratio;
+      this.muzzleLight.position.set(mx + dirX * 0.45, my + 0.25, mz + dirZ * 0.45);
+      const burstPeak = isRail ? 135 : player.weaponKind === 'shotgun' ? 122 : 102;
+      this.muzzleLight.intensity = burstPeak * ratio;
 
       this.muzzleFlashMat.color.setHex(isRail ? 0x9cf3ff : 0xffdf8a);
       this.muzzleFlashMat.opacity = 0.85 * ratio;
@@ -1808,6 +2227,7 @@ export class ThreeCombatRenderer {
           disposeObject3D(entry.rig.group);
         }
         const rig = createEnemyRig(e.kind, e.radius * SCALE);
+        rig.group.scale.setScalar(1.32);
         this.scene.add(rig.group);
         entry = { kind: e.kind, rig };
         this.enemyMap.set(e.id, entry);
@@ -2366,37 +2786,37 @@ export class ThreeCombatRenderer {
   }
 
   private updateEnvironment(runTime: number, dt: number): void {
-    // 1. Drift atmospheric snow/ash flakes & faint windblown embers diagonally
+    // 1. Multi-depth falling snowflakes & windblown embers (Y = 0.5 .. 26, foreground lens to ground)
     const pos = this.dustPositions;
     const vel = this.dustVelocities;
     for (let i = 0; i < DUST_COUNT; i++) {
       const idx = i * 3;
-      const flutter = Math.sin(runTime * 1.9 + i * 0.7) * 0.28;
+      const flutter = Math.sin(runTime * 1.9 + i * 0.7) * 0.34;
       pos[idx] += (vel[idx] + flutter) * dt;
       pos[idx + 1] += vel[idx + 1] * dt;
       pos[idx + 2] += vel[idx + 2] * dt;
 
-      if (pos[idx] > 24) pos[idx] = -24;
-      if (pos[idx] < -24) pos[idx] = 24;
-      if (pos[idx + 1] > 9.6) pos[idx + 1] = 0.5;
-      if (pos[idx + 1] < 0.35) pos[idx + 1] = 9.2;
-      if (pos[idx + 2] > 38) pos[idx + 2] = -38;
-      if (pos[idx + 2] < -38) pos[idx + 2] = 38;
+      if (pos[idx] > 26) pos[idx] = -26;
+      if (pos[idx] < -26) pos[idx] = 26;
+      if (pos[idx + 1] > 26.5) pos[idx + 1] = 0.55;
+      if (pos[idx + 1] < 0.35) pos[idx + 1] = 26.0;
+      if (pos[idx + 2] > 42) pos[idx + 2] = -42;
+      if (pos[idx + 2] < -42) pos[idx + 2] = 42;
     }
     const attr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
     attr.needsUpdate = true;
 
-    // 2. Burning Supply Pod / Wreck: Flickering Firelight (18..28), Flames, Embers & Dark Smoke
+    // 2. Burning Armored Tank Wreck: Shadow-Casting Blazing Firelight (68..88), Flames, Embers & Dark Smoke
     const flicker =
-      23.0 +
-      Math.sin(runTime * 11.3) * 2.5 +
-      Math.sin(runTime * 23.7) * 1.6 +
-      Math.cos(runTime * 6.1) * 0.9;
-    this.fireLight.intensity = clamp(flicker, 18, 28);
+      78.0 +
+      Math.sin(runTime * 11.3) * 5.2 +
+      Math.sin(runTime * 23.7) * 3.1 +
+      Math.cos(runTime * 6.1) * 1.9;
+    this.fireLight.intensity = clamp(flicker, 68, 88);
     this.fireLight.position.set(
-      WRECK_POS_X + 0.6 + Math.sin(runTime * 14.2) * 0.12,
-      2.6 + Math.cos(runTime * 17.5) * 0.08,
-      WRECK_POS_Z + 0.5 + Math.cos(runTime * 12.1) * 0.12
+      WRECK_POS_X + 1.2 + Math.sin(runTime * 14.2) * 0.16,
+      3.4 + Math.cos(runTime * 17.5) * 0.12,
+      WRECK_POS_Z + 1.2 + Math.cos(runTime * 12.1) * 0.16
     );
 
     if (this.wreckCoreMat) {
@@ -2454,6 +2874,38 @@ export class ThreeCombatRenderer {
       const fadeIn = clamp(t * 4.5, 0, 1);
       const fadeOut = clamp((1 - t) * 1.35, 0, 1);
       s.material.opacity = 0.46 * fadeIn * fadeOut;
+    }
+
+    // 2b. Mid-Field Tactical Fire Braziers: Flickering PointLights (36..48) & Rising Embers
+    for (let b = 0; b < this.brazierLights.length; b++) {
+      const br = this.brazierLights[b];
+      const bFlicker =
+        42.0 +
+        Math.sin(runTime * 12.6 + br.phase) * 3.4 +
+        Math.cos(runTime * 21.3 + br.phase * 1.7) * 2.2;
+      br.light.intensity = clamp(bFlicker, 36, 48);
+      br.light.position.set(
+        br.baseX + Math.sin(runTime * 15.1 + br.phase) * 0.08,
+        2.25 + Math.cos(runTime * 18.4 + br.phase) * 0.06,
+        br.baseZ + Math.cos(runTime * 13.7 + br.phase) * 0.08
+      );
+
+      const bp = br.emberPositions;
+      const bv = br.emberVelocities;
+      const count = bp.length / 3;
+      for (let i = 0; i < count; i++) {
+        const idx = i * 3;
+        bp[idx] += (bv[idx] + Math.sin(runTime * 4.2 + i + br.phase) * 0.25) * dt;
+        bp[idx + 1] += bv[idx + 1] * dt;
+        bp[idx + 2] += bv[idx + 2] * dt;
+        if (bp[idx + 1] > 4.9) {
+          bp[idx] = br.baseX + (Math.random() - 0.5) * 0.7;
+          bp[idx + 1] = 1.05 + Math.random() * 0.35;
+          bp[idx + 2] = br.baseZ + (Math.random() - 0.5) * 0.7;
+        }
+      }
+      const bAttr = br.emberPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+      bAttr.needsUpdate = true;
     }
 
     // 3. Subtle corner amber beacon pulse
@@ -2519,7 +2971,7 @@ export class ThreeCombatRenderer {
 
       const ex = this.toWorldX(e.x, state.arenaW);
       const ez = this.toWorldZ(e.y, state.arenaH);
-      const barY = e.kind === 'charger' ? 2.85 : e.kind === 'spitter' ? 2.3 : 1.85;
+      const barY = (e.kind === 'charger' ? 2.85 : e.kind === 'spitter' ? 2.3 : 1.85) * 1.25;
       const pt = this.projectWorld(ex, barY, ez);
       if (!pt.visible) continue;
 
@@ -2964,6 +3416,7 @@ export class ThreeCombatRenderer {
 
     this.wreckFlames.length = 0;
     this.wreckSmokeSlots.length = 0;
+    this.brazierLights.length = 0;
 
     this.renderer.dispose();
   }
