@@ -1,4 +1,4 @@
-import type { CameraMode, GearTier, GraphicsQuality } from '../../types/game';
+import type { CameraMode, GearTier, GraphicsQuality, RenderStyle } from '../../types/game';
 
 export type RenderWeaponKind =
   | 'pistol'
@@ -239,5 +239,6 @@ export interface CombatRenderState {
   meleeSlashes?: RenderMeleeSlash[];
   cameraMode?: CameraMode;
   graphicsQuality?: GraphicsQuality;
+  renderStyle?: RenderStyle;
   joystick: RenderJoystickState;
 }

@@ -185,6 +185,7 @@ export function normalizeSaveData(raw: unknown): PlayerSaveData {
     soundEnabled: typeof obj.soundEnabled === 'boolean' ? obj.soundEnabled : true,
     cameraMode: obj.cameraMode === 'archero' ? 'archero' : 'tactical',
     graphicsQuality: obj.graphicsQuality === 'low' ? 'low' : 'high',
+    renderStyle: obj.renderStyle === 'hd3d' ? 'hd3d' : 'pixel',
     updatedAt,
   };
 }

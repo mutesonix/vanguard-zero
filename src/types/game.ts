@@ -31,6 +31,7 @@ export type GearTier = 1 | 2 | 3 | 4 | 5;
 export type OperatorId = 'vanguard' | 'ghost' | 'ironclad' | 'valkyrie';
 export type CameraMode = 'tactical' | 'archero';
 export type GraphicsQuality = 'high' | 'low';
+export type RenderStyle = 'pixel' | 'hd3d';
 
 export interface GearItem {
   id: string;
@@ -92,6 +93,7 @@ export interface PlayerSaveData {
   soundEnabled: boolean;
   cameraMode: CameraMode;
   graphicsQuality: GraphicsQuality;
+  renderStyle: RenderStyle;
   updatedAt: string;
 }
 

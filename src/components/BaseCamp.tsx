@@ -17,6 +17,7 @@ import {
   Medal,
   Play,
   RefreshCw,
+  Settings,
   Shield,
   ShoppingBag,
   Sparkles,
@@ -57,6 +58,7 @@ import {
 import { ArmoryModal } from './ArmoryModal';
 import { GearTile } from './GearTile';
 import { LobbyBackdrop3D } from './LobbyBackdrop3D';
+import { SettingsModal } from './SettingsModal';
 import { ShopPanel } from './ShopPanel';
 
 export interface BaseCampProps {
@@ -174,6 +176,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
   const [activeTab, setActiveTab] = useState<BaseTab>('play');
   const [lastUpgradedTalent, setLastUpgradedTalent] = useState<TalentId | null>(null);
   const [leaderboardOpen, setLeaderboardOpen] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [opsToast, setOpsToast] = useState<string | null>(null);
   const flashTimerRef = useRef<number | null>(null);
   const opsToastTimerRef = useRef<number | null>(null);
@@ -407,6 +410,19 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
           >
             <Wrench className="w-3 h-3 text-[#7ec8ff] shrink-0" />
             <span>{saveData.parts}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              setSettingsOpen(true);
+            }}
+            aria-label="Open Settings"
+            title="Settings (Audio / Pixel / Graphics / Camera)"
+            className="cod-pill vz-press hover:border-[#c9df42]/60 rounded-full w-7 h-7 inline-flex items-center justify-center text-white/80 hover:text-[#c9df42] cursor-pointer transition-colors shrink-0"
+          >
+            <Settings className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
@@ -1135,6 +1151,15 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
           </span>
         </button>
       </nav>
+
+      {settingsOpen && (
+        <SettingsModal
+          saveData={saveData}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setSettingsOpen(false)}
+          isAdmin={user?.username?.toLowerCase() === 'mutesonix'}
+        />
+      )}
     </div>
   );
 };

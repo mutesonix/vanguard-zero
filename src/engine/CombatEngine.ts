@@ -2032,6 +2032,7 @@ export class CombatEngine {
       damageVignette: this.damageVignette,
       cameraMode: this.saveData?.cameraMode ?? 'tactical',
       graphicsQuality: this.saveData?.graphicsQuality ?? 'high',
+      renderStyle: this.saveData?.renderStyle ?? 'pixel',
       player: {
         x: p.x,
         y: p.y,

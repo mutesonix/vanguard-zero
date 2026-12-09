@@ -3,6 +3,7 @@ import { BaseCamp } from './components/BaseCamp';
 import { CombatCanvas } from './components/CombatCanvas';
 import { LoadingScreen } from './components/LoadingScreen';
 import { PerkModal } from './components/PerkModal';
+import { SettingsModal } from './components/SettingsModal';
 import { TacticalTerminalAuth } from './components/TacticalTerminalAuth';
 import { RunOverModal, WaveClearModal } from './components/WaveSummaryModal';
 import { preloadAllGameAssets } from './utils/preloader';
@@ -51,6 +52,7 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [bindModalOpen, setBindModalOpen] = useState(false);
+  const [combatSettingsOpen, setCombatSettingsOpen] = useState(false);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
 
   // Active combat run state
@@ -494,7 +496,7 @@ export default function App() {
     );
   }, [commitSave]);
 
-  const combatPaused = Boolean(perkChoices || waveSummary || runOverSummary);
+  const combatPaused = Boolean(perkChoices || waveSummary || runOverSummary || combatSettingsOpen);
 
   return (
     <div className="w-full h-[100dvh] bg-[#07090a] flex items-center justify-center overflow-hidden select-none">
@@ -548,6 +550,10 @@ export default function App() {
               onToggleSound={handleToggleSound}
               cameraMode={saveData.cameraMode}
               onToggleCameraMode={handleToggleCameraMode}
+              onOpenSettings={() => {
+                soundEngine.playUiClick();
+                setCombatSettingsOpen(true);
+              }}
             />
 
             {perkChoices && (
@@ -576,6 +582,17 @@ export default function App() {
                 summary={runOverSummary}
                 onReturnBase={handleRetreatToBase}
                 onRedeploy={startFreshCombatRun}
+              />
+            )}
+
+            {combatSettingsOpen && (
+              <SettingsModal
+                saveData={saveData}
+                onUpdateSave={handleUpdateSave}
+                onClose={() => setCombatSettingsOpen(false)}
+                inCombat
+                isAdmin={user?.username?.toLowerCase() === 'mutesonix'}
+                onRetreatToBase={handleRetreatToBase}
               />
             )}
           </div>

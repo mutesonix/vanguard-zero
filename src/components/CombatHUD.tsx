@@ -4,6 +4,7 @@ import {
   Crosshair,
   LogOut,
   Radio,
+  Settings,
   ShieldAlert,
   Skull,
   Volume2,
@@ -26,6 +27,7 @@ export interface CombatHUDProps {
   selectedSector?: number;
   onToggleSound: () => void;
   onToggleCameraMode?: () => void;
+  onOpenSettings?: () => void;
   onRetreatToBase: () => void;
 }
 
@@ -39,6 +41,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
   selectedSector = 0,
   onToggleSound,
   onToggleCameraMode,
+  onOpenSettings,
   onRetreatToBase,
 }) => {
   const hpPct = Math.max(0, Math.min(100, (snapshot.hp / Math.max(1, snapshot.maxHp)) * 100));
@@ -156,6 +159,18 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
                 <VolumeX className="h-3.5 w-3.5 text-white/45" />
               )}
             </button>
+
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="Open In-Game Settings"
+                title="Settings (Audio / Pixel / Graphics / Camera)"
+                className="cod-pill vz-press flex h-8 w-8 items-center justify-center rounded-full text-white/85 hover:bg-white/12 hover:text-[#c9df42] active:bg-white/20 cursor-pointer"
+              >
+                <Settings className="h-3.5 w-3.5" />
+              </button>
+            )}
 
             <button
               type="button"

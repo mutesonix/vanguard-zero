@@ -4,6 +4,24 @@
 
 ---
 
+## [2026-12-09] 2.5D Pixel-Art Render Mode, Wide Archero Top Camera & In/Out-Game Settings Modal
+
+### Summary
+- **2.5D Pixel-Art Game Style (`ThreeCombatRenderer.ts`, `CombatEngine.ts`, `types/game.ts`, `storage.ts`):**
+  - Added `renderStyle: 'pixel' | 'hd3d'` (default `'pixel'`) without changing any core simulation/3D models.
+  - Renders the 3D scene to a `0.46×` virtual pixel-resolution `WebGLRenderTarget` with `THREE.NearestFilter` upscaling, 1-texel dark charcoal ink edge outlines, 4×4 Bayer ordered dither, and 22-level palette quantization for a true 2.5D pixel-art look.
+- **Wider `ARCHERO TOP` Camera (`ThreeCombatRenderer.ts`):**
+  - Increased Archero Top FOV (`42° → 56°`), camera altitude (`~31 → ~45.5`), and centered X-tracking so players see ~2.4× more horizontal arena width for easier kiting and hazard dodging.
+- **Unified Settings Modal (`SettingsModal.tsx`, `BaseCamp.tsx`, `CombatHud.tsx`, `CombatCanvas.tsx`, `App.tsx`):**
+  - Added a `⚙` Settings button in both Base Camp's Top Bar (out-of-game) and Combat HUD (in-game pause + `RTB`), exposing **Audio SFX (`ON`/`OFF`)**, **Visual Style (`2.5D PIXEL`/`HD-3D`)**, **Graphics (`HIGH`/`LOW (ECO)`)**, and **Camera (`ARCHERO TOP`/`TACTICAL 3D`)**.
+
+### Files Modified
+- `src/types/game.ts`, `src/data/gameData.ts`, `src/utils/storage.ts`, `src/engine/three/types.ts`
+- `src/engine/CombatEngine.ts`, `src/engine/three/ThreeCombatRenderer.ts`
+- `src/components/SettingsModal.tsx`, `src/components/BaseCamp.tsx`, `src/components/CombatHud.tsx`, `src/components/CombatCanvas.tsx`, `src/App.tsx`, `CHANGELOG.md`
+
+---
+
 ## [2026-12-09] Spectacular Acid/Cryo/EMP Shaders, Archero Camera, Low-GFX Battery Mode, 10-Wave Sectors, 3 New Aliens, 3 Bosses, Procedural Wave Arenas & Custom Artwork
 
 ### Summary

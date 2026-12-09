@@ -35,6 +35,7 @@ export interface CombatCanvasProps {
   onToggleSound: () => void;
   cameraMode: CameraMode;
   onToggleCameraMode: () => void;
+  onOpenSettings?: () => void;
 }
 
 const JOYSTICK_MAX_RADIUS = 44;
@@ -86,6 +87,7 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
   onToggleSound,
   cameraMode,
   onToggleCameraMode,
+  onOpenSettings,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -248,7 +250,7 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
       | (CombatEngine & { updateSaveData?: (save: PlayerSaveData) => void })
       | null;
     engine?.updateSaveData?.(saveDataRef.current);
-  }, [saveData.cameraMode, saveData.graphicsQuality]);
+  }, [saveData.cameraMode, saveData.graphicsQuality, saveData.renderStyle]);
 
   // Apply selected field perk from parent modal
   useEffect(() => {
@@ -423,6 +425,7 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
         selectedSector={saveData.selectedSector}
         onToggleSound={onToggleSound}
         onToggleCameraMode={onToggleCameraMode}
+        onOpenSettings={onOpenSettings}
         onRetreatToBase={onRetreatToBase}
       />
     </div>

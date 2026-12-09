@@ -643,6 +643,7 @@ export function createDefaultSaveData(): PlayerSaveData {
     soundEnabled: true,
     cameraMode: 'tactical',
     graphicsQuality: 'high',
+    renderStyle: 'pixel',
     updatedAt: new Date().toISOString(),
   };
 }

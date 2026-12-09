@@ -268,6 +268,7 @@ export class ThreeCombatRenderer {
   private readonly activeDustCount: number;
   private readonly maxDynamicLights: number;
   private lowGraphics = false;
+  private renderStyle: 'pixel' | 'hd3d' = 'pixel';
 
   // Viewport sizing
   private cssWidth = DEFAULT_ARENA_W;
@@ -1736,10 +1737,11 @@ export class ThreeCombatRenderer {
       this.renderer.capabilities.isWebGL2 &&
       (this.renderer.extensions.has('EXT_color_buffer_float') ||
         this.renderer.extensions.has('EXT_color_buffer_half_float'));
+    const filter = this.renderStyle === 'pixel' ? THREE.NearestFilter : THREE.LinearFilter;
 
     return new THREE.WebGLRenderTarget(safeW, safeH, {
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
+      minFilter: filter,
+      magFilter: filter,
       format: THREE.RGBAFormat,
       type: supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
       depthBuffer: true,
@@ -1766,6 +1768,8 @@ export class ThreeCombatRenderer {
           uTexelSize: { value: new THREE.Vector2(1 / DEFAULT_ARENA_W, 1 / DEFAULT_ARENA_H) },
           uPixelStep: { value: 1.65 },
           uExposure: { value: 1.15 },
+          uPixelMode: { value: 1.0 },
+          uLowQuality: { value: 0.0 },
         },
         vertexShader: /* glsl */ `
           varying vec2 vUv;
@@ -1781,6 +1785,8 @@ export class ThreeCombatRenderer {
           uniform vec2 uTexelSize;
           uniform float uPixelStep;
           uniform float uExposure;
+          uniform float uPixelMode;
+          uniform float uLowQuality;
           varying vec2 vUv;
 
           float luma(vec3 c) {
@@ -1819,58 +1825,70 @@ export class ThreeCombatRenderer {
           }
 
           void main() {
-            // 1. Subtle Hi-Bit Crispness (HD-2D sub-pixel quantization)
-            vec2 stepUv = uPixelStep * uTexelSize;
-            vec2 snappedUv = (floor(vUv / stepUv) + 0.5) * stepUv;
+            bool isPixel = uPixelMode > 0.5;
+            vec2 stepUv = isPixel ? uTexelSize : (uPixelStep * uTexelSize);
+            vec2 snappedUv = isPixel
+              ? (floor(vUv * uResolution) + 0.5) * uTexelSize
+              : (floor(vUv / stepUv) + 0.5) * stepUv;
             vec3 baseLin = texture2D(tDiffuse, snappedUv).rgb;
 
-            // 2. Warm Emissive Bloom Halo (4-tap diagonal bright-pass)
-            vec2 bloomOff = stepUv * 2.15;
-            vec3 b0 = texture2D(tDiffuse, snappedUv + vec2( bloomOff.x,  bloomOff.y)).rgb;
-            vec3 b1 = texture2D(tDiffuse, snappedUv + vec2(-bloomOff.x,  bloomOff.y)).rgb;
-            vec3 b2 = texture2D(tDiffuse, snappedUv + vec2( bloomOff.x, -bloomOff.y)).rgb;
-            vec3 b3 = texture2D(tDiffuse, snappedUv + vec2(-bloomOff.x, -bloomOff.y)).rgb;
+            // Warm Emissive Bloom Halo (skipped in lowQuality)
+            vec3 hdr = baseLin;
+            if (uLowQuality < 0.5) {
+              vec2 bloomOff = stepUv * (isPixel ? 1.5 : 2.15);
+              vec3 b0 = texture2D(tDiffuse, snappedUv + vec2( bloomOff.x,  bloomOff.y)).rgb;
+              vec3 b1 = texture2D(tDiffuse, snappedUv + vec2(-bloomOff.x,  bloomOff.y)).rgb;
+              vec3 b2 = texture2D(tDiffuse, snappedUv + vec2( bloomOff.x, -bloomOff.y)).rgb;
+              vec3 b3 = texture2D(tDiffuse, snappedUv + vec2(-bloomOff.x, -bloomOff.y)).rgb;
 
-            vec3 bloomSum =
-              b0 * smoothstep(0.68, 1.38, luma(b0)) +
-              b1 * smoothstep(0.68, 1.38, luma(b1)) +
-              b2 * smoothstep(0.68, 1.38, luma(b2)) +
-              b3 * smoothstep(0.68, 1.38, luma(b3));
-            vec3 bloom = (bloomSum * 0.25);
-            // Gently warm bright halo while preserving cyan/bio-green emissive hues
-            bloom = mix(bloom, bloom * vec3(1.12, 1.02, 0.90), 0.35);
+              vec3 bloomSum =
+                b0 * smoothstep(0.68, 1.38, luma(b0)) +
+                b1 * smoothstep(0.68, 1.38, luma(b1)) +
+                b2 * smoothstep(0.68, 1.38, luma(b2)) +
+                b3 * smoothstep(0.68, 1.38, luma(b3));
+              vec3 bloom = (bloomSum * 0.25);
+              bloom = mix(bloom, bloom * vec3(1.12, 1.02, 0.90), 0.35);
+              hdr += bloom * (isPixel ? 0.34 : 0.44);
+            }
 
-            vec3 hdr = baseLin + bloom * 0.44;
-
-            // 3. ACES Filmic Tone Mapping + Linear -> sRGB
+            // ACES Filmic Tone Mapping + Linear -> sRGB
             vec3 mapped = acesFilmic(hdr * uExposure);
             vec3 col = pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
 
-            // 4. Subtle Ink Edge Accent (4-tap cardinal luminance gradient)
-            float lL = luma(acesFilmic(texture2D(tDiffuse, snappedUv + vec2(-stepUv.x, 0.0)).rgb * uExposure));
-            float lR = luma(acesFilmic(texture2D(tDiffuse, snappedUv + vec2( stepUv.x, 0.0)).rgb * uExposure));
-            float lU = luma(acesFilmic(texture2D(tDiffuse, snappedUv + vec2(0.0,  stepUv.y)).rgb * uExposure));
-            float lD = luma(acesFilmic(texture2D(tDiffuse, snappedUv + vec2(0.0, -stepUv.y)).rgb * uExposure));
-            float grad = abs(lL - lR) + abs(lU - lD);
-            float edge = smoothstep(0.09, 0.30, grad);
-            col *= (1.0 - edge * 0.18);
+            // Crisp Ink Edge Accent (4-tap neighbor gradient; stronger & 1-texel crisp in 2.5D Pixel mode)
+            vec3 cL = pow(max(acesFilmic(texture2D(tDiffuse, snappedUv + vec2(-stepUv.x, 0.0)).rgb * uExposure), vec3(0.0)), vec3(1.0 / 2.2));
+            vec3 cR = pow(max(acesFilmic(texture2D(tDiffuse, snappedUv + vec2( stepUv.x, 0.0)).rgb * uExposure), vec3(0.0)), vec3(1.0 / 2.2));
+            vec3 cU = pow(max(acesFilmic(texture2D(tDiffuse, snappedUv + vec2(0.0,  stepUv.y)).rgb * uExposure), vec3(0.0)), vec3(1.0 / 2.2));
+            vec3 cD = pow(max(acesFilmic(texture2D(tDiffuse, snappedUv + vec2(0.0, -stepUv.y)).rgb * uExposure), vec3(0.0)), vec3(1.0 / 2.2));
+            float gradL = abs(luma(cL) - luma(cR)) + abs(luma(cU) - luma(cD));
+            float gradC = length(cL - cR) + length(cU - cD);
+            float grad = max(gradL, gradC * 0.72);
+            float edge = isPixel ? smoothstep(0.11, 0.34, grad) : smoothstep(0.09, 0.30, grad);
+            col = mix(col, vec3(0.045, 0.055, 0.065), edge * (isPixel ? 0.48 : 0.18));
 
-            // 5. 4x4 Bayer Ordered Dither in dark shadow midtones (Signalis / HD-2D grit)
+            // 4x4 Bayer Ordered Dither + Stepped Palette Quantization in 2.5D Pixel Mode
             float lum = luma(col);
-            float shadowMidMask = smoothstep(0.02, 0.18, lum) * (1.0 - smoothstep(0.28, 0.54, lum));
-            float dither = (bayer4x4(floor(gl_FragCoord.xy / max(1.0, uPixelStep))) - 0.5) * 0.045;
-            col = clamp(col + dither * shadowMidMask, 0.0, 1.0);
+            if (isPixel) {
+              vec2 pixCoord = floor(vUv * uResolution);
+              float dither = (bayer4x4(pixCoord) - 0.5) * 0.065;
+              col = clamp(col + dither, 0.0, 1.0);
+              col = floor(col * 22.0 + 0.5) / 22.0;
+            } else {
+              float shadowMidMask = smoothstep(0.02, 0.18, lum) * (1.0 - smoothstep(0.28, 0.54, lum));
+              float dither = (bayer4x4(floor(gl_FragCoord.xy / max(1.0, uPixelStep))) - 0.5) * 0.045;
+              col = clamp(col + dither * shadowMidMask, 0.0, 1.0);
+            }
 
-            // 6. Dual-Tone Filmic Color Grading (moonlit slate-indigo shadows + warm tungsten highlights)
+            // Dual-Tone Filmic Color Grading (moonlit slate-indigo shadows + warm tungsten highlights)
             float shadowWeight = 1.0 - smoothstep(0.04, 0.46, lum);
             float highWeight = smoothstep(0.52, 0.96, lum);
             col += vec3(0.014, 0.024, 0.048) * shadowWeight;
             col += vec3(0.032, 0.017, -0.008) * highWeight;
 
-            // 7. Subtle Cinematic Vignette
+            // Subtle Cinematic Vignette
             vec2 centered = vUv * 2.0 - 1.0;
             float dist = length(centered * vec2(0.95, 0.85));
-            float vig = 1.0 - smoothstep(0.62, 1.32, dist) * 0.24;
+            float vig = 1.0 - smoothstep(0.62, 1.32, dist) * 0.22;
             col *= vig;
 
             gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -2006,13 +2024,7 @@ export class ThreeCombatRenderer {
     }
 
     if (this.postEnabled && this.postRT) {
-      const rtW = Math.max(2, Math.round(cssW * dpr));
-      const rtH = Math.max(2, Math.round(cssH * dpr));
-      this.postRT.setSize(rtW, rtH);
-      const u = this.postMaterial.uniforms;
-      if (u.uResolution) (u.uResolution.value as THREE.Vector2).set(rtW, rtH);
-      if (u.uTexelSize) (u.uTexelSize.value as THREE.Vector2).set(1 / rtW, 1 / rtH);
-      if (u.uPixelStep) u.uPixelStep.value = 1.65 * dpr;
+      this.syncPostTargetSize();
     }
 
     this.calibrateCamera(cssW, cssH);
@@ -2048,6 +2060,35 @@ export class ThreeCombatRenderer {
       x: (localX - offsetX) / scale,
       y: (localY - offsetY) / scale,
     };
+  }
+
+  private syncPostTargetSize(): void {
+    if (!this.postEnabled || !this.postRT || !this.postMaterial) return;
+    const isPixel = this.renderStyle === 'pixel';
+    const rtW = isPixel
+      ? Math.max(120, Math.round(this.cssWidth * 0.46))
+      : Math.max(2, Math.round(this.cssWidth * this.dpr));
+    const rtH = isPixel
+      ? Math.max(240, Math.round(this.cssHeight * 0.46))
+      : Math.max(2, Math.round(this.cssHeight * this.dpr));
+
+    const filter = isPixel ? THREE.NearestFilter : THREE.LinearFilter;
+    if (this.postRT.texture.minFilter !== filter || this.postRT.texture.magFilter !== filter) {
+      this.postRT.texture.minFilter = filter;
+      this.postRT.texture.magFilter = filter;
+      this.postRT.texture.needsUpdate = true;
+    }
+
+    if (this.postRT.width !== rtW || this.postRT.height !== rtH) {
+      this.postRT.setSize(rtW, rtH);
+    }
+
+    const u = this.postMaterial.uniforms;
+    if (u.uResolution) (u.uResolution.value as THREE.Vector2).set(rtW, rtH);
+    if (u.uTexelSize) (u.uTexelSize.value as THREE.Vector2).set(1 / rtW, 1 / rtH);
+    if (u.uPixelStep) u.uPixelStep.value = isPixel ? 1.0 : 1.65 * this.dpr;
+    if (u.uPixelMode) u.uPixelMode.value = isPixel ? 1.0 : 0.0;
+    if (u.uLowQuality) u.uLowQuality.value = this.lowGraphics ? 1.0 : 0.0;
   }
 
   private applyGraphicsQuality(low: boolean): void {
@@ -2091,8 +2132,14 @@ export class ThreeCombatRenderer {
     const safeDt = Math.min(Math.max(dt, 0), 0.1);
 
     const wantLow = state.graphicsQuality === 'low';
+    const wantStyle = state.renderStyle ?? 'pixel';
     if (wantLow !== this.lowGraphics) {
       this.applyGraphicsQuality(wantLow);
+      this.syncPostTargetSize();
+    }
+    if (wantStyle !== this.renderStyle) {
+      this.renderStyle = wantStyle;
+      this.syncPostTargetSize();
     }
 
     if (state.arenaW !== this.lastArenaW || state.arenaH !== this.lastArenaH) {
@@ -2136,8 +2183,8 @@ export class ThreeCombatRenderer {
     // 6. Animate Environment Details (snow/ash drift, burning wreck firelight, corner beacons)
     this.updateEnvironment(state.runTime, safeDt);
 
-    // 7. Render 3D WebGL PBR Scene (skip post-processing in Low Graphics / Battery Saver mode)
-    if (!this.lowGraphics && this.postEnabled && this.postRT) {
+    // 7. Render 3D WebGL PBR Scene (in Pixel mode, 0.46x RT is always used & even faster on GPU; only bypass RT in Low HD-3D)
+    if (this.postEnabled && this.postRT && (!this.lowGraphics || this.renderStyle === 'pixel')) {
       try {
         this.renderer.setRenderTarget(this.postRT);
         this.renderer.render(this.scene, this.camera);
@@ -2192,12 +2239,12 @@ export class ThreeCombatRenderer {
     const tacLookX = clamp(px * 0.82 + aimLeadX * 1.4, -13.5, 13.5);
     const tacLookZ = pz - 8.5 + aimLeadZ;
 
-    // Mode B: Archero steep top-down overhead camera (high Y ~30-31.5, minimal Z tilt ~7.8, wide arena sightline)
-    const archCamY = clamp(this.baseCamY + 3.2, 29.0, 32.0);
-    const archCamZ = pz + 7.8;
-    const archCamX = clamp(px * 0.42 + aimLeadX * 0.25, -7.2, 7.2);
-    const archLookX = clamp(px * 0.45 + aimLeadX * 0.3, -7.8, 7.8);
-    const archLookZ = pz - 1.2 + aimLeadZ * 0.25;
+    // Mode B: Wide Archero overhead camera (high Y ~44-48, FOV 56 -> ~2.4x wider horizontal arena view)
+    const archCamY = clamp(this.baseCamY + 17.5, 44.0, 48.0);
+    const archCamZ = pz + 11.0;
+    const archCamX = clamp(px * 0.24 + aimLeadX * 0.18, -4.6, 4.6);
+    const archLookX = clamp(px * 0.28 + aimLeadX * 0.22, -5.0, 5.0);
+    const archLookZ = pz - 2.0 + aimLeadZ * 0.2;
 
     const b = this.camBlend;
     const desiredCamX = tacCamX + (archCamX - tacCamX) * b;
@@ -2206,7 +2253,7 @@ export class ThreeCombatRenderer {
     const desiredLookX = tacLookX + (archLookX - tacLookX) * b;
     const desiredLookZ = tacLookZ + (archLookZ - tacLookZ) * b;
 
-    const desiredFov = 46 + (42 - 46) * b;
+    const desiredFov = 46 + (56 - 46) * b;
     if (Math.abs(this.currentFov - desiredFov) > 0.02) {
       this.currentFov = desiredFov;
       this.camera.fov = desiredFov;
