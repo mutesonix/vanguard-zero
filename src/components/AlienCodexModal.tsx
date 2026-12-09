@@ -2,9 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { BookOpen, Lock, ShieldAlert, Skull, X } from 'lucide-react';
 import { ALIEN_CODEX } from '../data/gameData';
 import { soundEngine } from '../engine/sound';
+import { translate } from '../i18n/translations';
+import type { LanguageCode } from '../types/game';
 
 export interface AlienCodexModalProps {
   highestWave: number;
+  language?: LanguageCode;
   onClose: () => void;
 }
 
@@ -91,6 +94,7 @@ function renderSpecimenSilhouette(id: string, accent: string, locked: boolean) {
 
 export const AlienCodexModal: React.FC<AlienCodexModalProps> = ({
   highestWave,
+  language,
   onClose,
 }) => {
   const [filter, setFilter] = useState<CodexFilter>('ALL');
@@ -128,8 +132,8 @@ export const AlienCodexModal: React.FC<AlienCodexModalProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <BookOpen className="w-4 h-4 text-[#c9df42] shrink-0" />
             <div className="min-w-0">
-              <h2 className="font-display-tac text-[18px] font-extrabold tracking-[0.14em] text-white uppercase leading-none">
-                XENO INDEX // CODEX
+              <h2 className="font-display-tac text-[18px] font-extrabold tracking-[0.14em] text-white uppercase leading-none truncate">
+                {translate(language, 'codex_title')}
               </h2>
               <span className="font-mono-tac text-[9px] font-bold text-white/55 uppercase tracking-wider">
                 RECON DOSSIERS · {encounteredCount}/{ALIEN_CODEX.length} LOGGED
@@ -154,9 +158,9 @@ export const AlienCodexModal: React.FC<AlienCodexModalProps> = ({
         <div className="px-3 py-2 border-b border-white/10 bg-black/35 flex items-center gap-1.5 shrink-0">
           {(
             [
-              { id: 'ALL', label: `ALL (${ALIEN_CODEX.length})` },
-              { id: 'HOSTILE', label: 'HOSTILES (8)' },
-              { id: 'APEX BOSS', label: 'BOSSES (3)' },
+              { id: 'ALL', label: `${translate(language, 'codex_all')} (${ALIEN_CODEX.length})` },
+              { id: 'HOSTILE', label: `${translate(language, 'codex_hostiles')} (8)` },
+              { id: 'APEX BOSS', label: `${translate(language, 'codex_bosses')} (3)` },
             ] as const
           ).map((tab) => {
             const active = filter === tab.id;
@@ -169,7 +173,7 @@ export const AlienCodexModal: React.FC<AlienCodexModalProps> = ({
                   setFilter(tab.id);
                 }}
                 className={[
-                  'vz-press flex-1 py-1.5 px-2 rounded-[2px] font-mono-tac text-[10px] font-extrabold uppercase tracking-wider cursor-pointer transition-colors border',
+                  'vz-press flex-1 min-w-0 truncate py-1.5 px-2 rounded-[2px] font-mono-tac text-[10px] font-extrabold uppercase tracking-wider cursor-pointer transition-colors border',
                   active
                     ? 'bg-[#c9df42] border-[#e2f568] text-[#0c0f0a]'
                     : 'bg-black/45 border-white/10 text-white/60 hover:text-white/90',
@@ -272,7 +276,7 @@ export const AlienCodexModal: React.FC<AlienCodexModalProps> = ({
 
                   <div className="mt-1.5 px-2 py-1 rounded-[2px] bg-[#c9df42]/10 border border-[#c9df42]/28">
                     <span className="font-mono-tac text-[9px] font-bold text-[#d5ea60] leading-snug block">
-                      TIP: {entry.tacticalTip}
+                      {translate(language, 'codex_tip')}: {entry.tacticalTip}
                     </span>
                   </div>
                 </div>

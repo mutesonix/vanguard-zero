@@ -32,6 +32,7 @@ export type OperatorId = 'vanguard' | 'ghost' | 'ironclad' | 'valkyrie';
 export type CameraMode = 'tactical' | 'archero';
 export type GraphicsQuality = 'high' | 'low';
 export type RenderStyle = 'pixel' | 'hd3d';
+export type LanguageCode = 'en' | 'th' | 'zh' | 'ja';
 
 export interface GearItem {
   id: string;
@@ -94,6 +95,7 @@ export interface PlayerSaveData {
   cameraMode: CameraMode;
   graphicsQuality: GraphicsQuality;
   renderStyle: RenderStyle;
+  language: LanguageCode;
   updatedAt: string;
 }
 

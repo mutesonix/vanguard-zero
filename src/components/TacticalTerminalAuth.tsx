@@ -11,11 +11,15 @@ import {
   X,
 } from 'lucide-react';
 import { LobbyBackdrop3D } from './LobbyBackdrop3D';
+import { LANGUAGE_OPTIONS, translate } from '../i18n/translations';
+import type { LanguageCode } from '../types/game';
 
 export interface TacticalTerminalAuthProps {
   mode?: 'fullscreen' | 'bindModal';
   loading?: boolean;
   error?: string | null;
+  language?: LanguageCode;
+  onChangeLanguage?: (lang: LanguageCode) => void;
   onLogin: (username: string, password: string) => Promise<void>;
   onRegister: (username: string, password: string) => Promise<void>;
   onGuestContinue?: () => void;
@@ -28,6 +32,8 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
   mode = 'fullscreen',
   loading = false,
   error = null,
+  language = 'en',
+  onChangeLanguage,
   onLogin,
   onRegister,
   onGuestContinue,
@@ -89,7 +95,7 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
               </div>
               <div className="mt-1 flex items-center gap-2 flex-wrap">
                 <h2 className="font-display-tac text-[26px] font-extrabold tracking-wider text-white leading-none uppercase">
-                  BIND CLOUD OPS
+                  {translate(language, 'auth_bind_title')}
                 </h2>
                 <span className="cod-tag-yellow px-1.5 py-[2px] text-[10px] rounded-[2px] leading-none uppercase">
                   UPLINK
@@ -115,15 +121,38 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
         </div>
       ) : (
         <div className="px-4 py-2.5 border-b border-white/10 bg-black/25 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[#c9df42]">
-            <Radio className="w-3.5 h-3.5 animate-pulse" />
-            <span className="font-mono-tac text-[9.5px] font-semibold tracking-[0.2em] uppercase">
+          <div className="flex items-center gap-1.5 text-[#c9df42] min-w-0">
+            <Radio className="w-3.5 h-3.5 animate-pulse shrink-0" />
+            <span className="font-mono-tac text-[9.5px] font-semibold tracking-[0.16em] uppercase truncate">
               SEC-LINK // ENCRYPTED
             </span>
           </div>
-          <span className="font-mono-tac text-[9px] text-white/40 tracking-[0.18em] uppercase">
-            BUILD 0.9.4
-          </span>
+          {onChangeLanguage ? (
+            <div className="flex items-center gap-0.5 p-0.5 rounded-[2px] bg-black/50 border border-white/12 shrink-0">
+              {LANGUAGE_OPTIONS.map((opt) => {
+                const active = language === opt.code;
+                return (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    onClick={() => onChangeLanguage(opt.code)}
+                    className={[
+                      'px-1.5 py-1 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold leading-none cursor-pointer transition-colors',
+                      active
+                        ? 'bg-[#c9df42] text-[#0c0f0a]'
+                        : 'text-white/55 hover:text-white/85',
+                    ].join(' ')}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <span className="font-mono-tac text-[9px] text-white/40 tracking-[0.18em] uppercase">
+              BUILD 0.9.4
+            </span>
+          )}
         </div>
       )}
 
@@ -153,7 +182,7 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
               : 'text-white/45 hover:text-white/80 border-transparent',
           ].join(' ')}
         >
-          SIGN IN
+          {translate(language, 'auth_sign_in')}
         </button>
         <button
           type="button"
@@ -169,7 +198,7 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
               : 'text-white/45 hover:text-white/80 border-transparent',
           ].join(' ')}
         >
-          ENLIST (REGISTER)
+          {translate(language, 'auth_register')}
         </button>
       </div>
 
@@ -180,7 +209,7 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
             htmlFor="vz-callsign"
             className="font-mono-tac text-[9.5px] font-semibold tracking-[0.18em] text-white/60 uppercase"
           >
-            OPERATOR CALLSIGN
+            {translate(language, 'auth_username')}
           </label>
           <div className="relative flex items-center">
             <User className="w-4 h-4 text-white/40 absolute left-3 pointer-events-none" />
@@ -206,7 +235,7 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
             htmlFor="vz-passphrase"
             className="font-mono-tac text-[9.5px] font-semibold tracking-[0.18em] text-white/60 uppercase"
           >
-            ACCESS PASSPHRASE
+            {translate(language, 'auth_password')}
           </label>
           <div className="relative flex items-center">
             <Lock className="w-4 h-4 text-white/40 absolute left-3 pointer-events-none" />
@@ -259,9 +288,9 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
               {tab === 'login' ? 'AUTHENTICATING UPLINK...' : 'ENLISTING OPERATOR...'}
             </>
           ) : tab === 'login' ? (
-            'ESTABLISH CLOUD UPLINK'
+            translate(language, 'auth_deploy')
           ) : (
-            'ENLIST & SYNC PROFILE'
+            translate(language, 'auth_create')
           )}
         </button>
 
@@ -282,7 +311,7 @@ export const TacticalTerminalAuth: React.FC<TacticalTerminalAuthProps> = ({
               disabled={loading}
               className="w-full h-11 px-4 cod-pill hover:bg-white/10 active:bg-white/15 disabled:opacity-50 text-white/90 font-display-tac text-[14px] font-bold tracking-[0.12em] uppercase rounded-full cursor-pointer transition-colors"
             >
-              CONTINUE AS GUEST (LOCAL OPS)
+              {translate(language, 'auth_guest')}
             </button>
             <p className="font-sans-tac italic text-[10.5px] text-center text-white/45 leading-snug px-1">
               Local progress can be bound to a cloud callsign at any time from Base Camp.

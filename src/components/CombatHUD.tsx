@@ -12,10 +12,12 @@ import {
   Zap,
 } from 'lucide-react';
 import { FIELD_PERKS, TIER_STYLES } from '../data/gameData';
+import { translate } from '../i18n/translations';
 import type {
   ActiveRunPerkState,
   CameraMode,
   CombatHudSnapshot,
+  LanguageCode,
   PerkId,
 } from '../types/game';
 import { getPerkAccent, PerkIcon } from './PerkIcon';
@@ -26,6 +28,7 @@ export interface CombatHUDProps {
   soundEnabled: boolean;
   cameraMode?: CameraMode;
   selectedSector?: number;
+  language?: LanguageCode;
   onToggleSound: () => void;
   onToggleCameraMode?: () => void;
   onOpenSettings?: () => void;
@@ -41,6 +44,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
   soundEnabled,
   cameraMode = 'tactical',
   selectedSector = 0,
+  language,
   onToggleSound,
   onToggleCameraMode,
   onOpenSettings,
@@ -101,8 +105,8 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
           <div className="min-w-0 flex flex-col leading-none">
             <div className="flex items-center gap-1.5">
               <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#c9df42] shadow-[0_0_6px_rgba(201,223,66,0.9)] shrink-0" />
-              <span className="font-display-tac text-[15px] font-extrabold tracking-wider text-white leading-none uppercase">
-                WAVE {waveFormatted}
+              <span className="font-display-tac text-[15px] font-extrabold tracking-wider text-white leading-none uppercase whitespace-nowrap">
+                {translate(language, 'hud_wave')} {waveFormatted}
               </span>
               <span className="cod-tag-yellow px-1.5 py-[1px] text-[9px] rounded-[1px] leading-none uppercase">
                 {sectorCode}
@@ -179,10 +183,10 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
               type="button"
               onClick={onRetreatToBase}
               title="Retreat to Base (RTB)"
-              className="cod-pill vz-press font-display-tac flex h-8 items-center gap-1 rounded-full px-2.5 text-[12px] font-bold tracking-wider text-white/90 uppercase hover:border-[#d94c3d]/65 hover:bg-[#d94c3d]/25 hover:text-[#ffb4ac] active:bg-[#d94c3d]/35 cursor-pointer"
+              className="cod-pill vz-press font-display-tac flex h-8 items-center gap-1 rounded-full px-2.5 text-[12px] font-bold tracking-wider text-white/90 uppercase whitespace-nowrap hover:border-[#d94c3d]/65 hover:bg-[#d94c3d]/25 hover:text-[#ffb4ac] active:bg-[#d94c3d]/35 cursor-pointer"
             >
-              <LogOut className="h-3 w-3 text-[#eb6a5b]" />
-              <span>RTB</span>
+              <LogOut className="h-3 w-3 text-[#eb6a5b] shrink-0" />
+              <span>{translate(language, 'hud_rtb')}</span>
             </button>
           </div>
         </div>
@@ -193,7 +197,9 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
             <div className="mb-1 flex items-center justify-between gap-2 leading-none">
               <span className="font-display-tac flex items-center gap-1.5 text-[13px] font-extrabold tracking-wider text-[#ff978b] uppercase min-w-0 truncate">
                 <ShieldAlert className="h-3.5 w-3.5 text-[#eb5d4e] shrink-0" />
-                <span className="truncate">PRIORITY TARGET // {snapshot.bossName}</span>
+                <span className="truncate">
+                  {translate(language, 'hud_priority')} // {snapshot.bossName}
+                </span>
               </span>
               <span className="font-mono-tac text-[9.5px] font-semibold text-white/85 shrink-0">
                 {snapshot.bossHp}/{snapshot.bossMaxHp}
@@ -314,9 +320,9 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
                     ].join(' ')}
                   >
                     {isUltActive
-                      ? `ACTIVE · ${snapshot.ultimateActiveTimer.toFixed(1)}s`
+                      ? `${translate(language, 'hud_active')} · ${snapshot.ultimateActiveTimer.toFixed(1)}s`
                       : isUltReady
-                        ? 'READY'
+                        ? translate(language, 'hud_ready')
                         : `${Math.ceil(snapshot.ultimateCooldown)}s`}
                   </span>
                 </div>

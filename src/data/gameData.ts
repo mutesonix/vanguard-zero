@@ -900,6 +900,7 @@ export function createDefaultSaveData(): PlayerSaveData {
     cameraMode: 'tactical',
     graphicsQuality: 'high',
     renderStyle: 'pixel',
+    language: 'en',
     updatedAt: new Date().toISOString(),
   };
 }

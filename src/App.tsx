@@ -509,6 +509,8 @@ export default function App() {
             mode="fullscreen"
             loading={authLoading}
             error={authError}
+            language={saveData.language}
+            onChangeLanguage={(language) => commitSave((prev) => ({ ...prev, language }), false)}
             onLogin={handleLogin}
             onRegister={handleRegister}
             onGuestContinue={handleGuestContinue}
@@ -561,6 +563,7 @@ export default function App() {
                 choices={perkChoices}
                 activePerks={activePerks}
                 runLevel={runLevel}
+                language={saveData.language}
                 onSelect={handleSelectPerk}
               />
             )}
@@ -570,6 +573,7 @@ export default function App() {
                 summary={waveSummary}
                 claimedRoulette={waveRouletteClaimed}
                 bargainStatus={waveBargainStatus}
+                language={saveData.language}
                 onNextWave={handleDeployNextWave}
                 onClaimRoulette={handleClaimRoulette}
                 onAcceptBargain={handleAcceptBargain}
@@ -580,6 +584,7 @@ export default function App() {
             {runOverSummary && (
               <RunOverModal
                 summary={runOverSummary}
+                language={saveData.language}
                 onReturnBase={handleRetreatToBase}
                 onRedeploy={startFreshCombatRun}
               />
@@ -603,6 +608,8 @@ export default function App() {
             mode="bindModal"
             loading={authLoading}
             error={authError}
+            language={saveData.language}
+            onChangeLanguage={(language) => commitSave((prev) => ({ ...prev, language }), false)}
             onLogin={handleLogin}
             onRegister={handleRegister}
             onClose={() => setBindModalOpen(false)}

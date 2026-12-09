@@ -2,6 +2,7 @@ import React from 'react';
 import {
   BatteryCharging,
   Camera,
+  Globe,
   LogOut,
   Monitor,
   Settings,
@@ -11,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { soundEngine } from '../engine/sound';
+import { LANGUAGE_OPTIONS, translate } from '../i18n/translations';
 import type {
   CameraMode,
   GraphicsQuality,
@@ -35,6 +37,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   isAdmin = false,
   onRetreatToBase,
 }) => {
+  const lang = saveData.language ?? 'en';
   const renderStyle: RenderStyle = saveData.renderStyle ?? 'pixel';
   const cameraMode: CameraMode = saveData.cameraMode ?? 'tactical';
   const graphicsQuality: GraphicsQuality = saveData.graphicsQuality ?? 'high';
@@ -69,7 +72,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex items-center gap-2">
             <Settings className="w-4 h-4 text-[#c9df42] shrink-0" />
             <h2 className="font-display-tac text-[18px] font-extrabold tracking-[0.14em] text-white uppercase leading-none">
-              {inCombat ? 'PAUSED // SETTINGS' : 'SYSTEM SETTINGS'}
+              {inCombat ? translate(lang, 'settings_paused') : translate(lang, 'settings_title')}
             </h2>
           </div>
 
@@ -88,6 +91,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Settings Controls */}
         <div className="p-3.5 flex flex-col gap-3">
+          {/* Language Selector */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono-tac text-[10.5px] font-bold uppercase tracking-wider text-white/75 flex items-center gap-1.5 shrink-0">
+              <Globe className="w-3.5 h-3.5 text-[#c9df42]" />
+              {translate(lang, 'settings_language')}
+            </span>
+            <div className="grid grid-cols-4 gap-1 p-0.5 rounded-[3px] bg-black/55 border border-white/12 min-w-[184px]">
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.code}
+                  type="button"
+                  onClick={() => updateField('language', opt.code)}
+                  className={[
+                    'vz-press py-1.5 px-1 rounded-[2px] font-mono-tac text-[10px] font-extrabold cursor-pointer transition-colors whitespace-nowrap',
+                    lang === opt.code
+                      ? 'bg-[#c9df42] text-[#0c0f0a] shadow-[0_0_10px_rgba(201,223,66,0.35)]'
+                      : 'text-white/55 hover:text-white/85',
+                  ].join(' ')}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Audio SFX */}
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono-tac text-[10.5px] font-bold uppercase tracking-wider text-white/75 flex items-center gap-1.5">
@@ -96,7 +124,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ) : (
                 <VolumeX className="w-3.5 h-3.5 text-white/45" />
               )}
-              AUDIO SFX
+              {translate(lang, 'settings_audio')}
             </span>
             <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[3px] bg-black/55 border border-white/12 min-w-[152px]">
               <button
@@ -112,7 +140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     : 'text-white/55 hover:text-white/85',
                 ].join(' ')}
               >
-                ON
+                {translate(lang, 'settings_on')}
               </button>
               <button
                 type="button"
@@ -124,7 +152,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     : 'text-white/55 hover:text-white/85',
                 ].join(' ')}
               >
-                OFF
+                {translate(lang, 'settings_off')}
               </button>
             </div>
           </div>
@@ -134,7 +162,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono-tac text-[10.5px] font-bold uppercase tracking-wider text-white/75 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-[#c9df42]" />
-                VISUAL STYLE
+                {translate(lang, 'settings_visual')}
               </span>
               <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[3px] bg-black/55 border border-white/12 min-w-[152px]">
                 <button
@@ -147,7 +175,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'text-white/55 hover:text-white/85',
                   ].join(' ')}
                 >
-                  2.5D PIXEL
+                  {translate(lang, 'settings_pixel')}
                 </button>
                 <button
                   type="button"
@@ -159,7 +187,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'text-white/55 hover:text-white/85',
                   ].join(' ')}
                 >
-                  HD-3D
+                  {translate(lang, 'settings_hd3d')}
                 </button>
               </div>
             </div>
@@ -173,7 +201,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ) : (
                 <Monitor className="w-3.5 h-3.5 text-[#c9df42]" />
               )}
-              GRAPHICS
+              {translate(lang, 'settings_graphics')}
             </span>
             <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[3px] bg-black/55 border border-white/12 min-w-[152px]">
               <button
@@ -186,7 +214,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     : 'text-white/55 hover:text-white/85',
                 ].join(' ')}
               >
-                HIGH
+                {translate(lang, 'settings_high')}
               </button>
               <button
                 type="button"
@@ -198,7 +226,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     : 'text-white/55 hover:text-white/85',
                 ].join(' ')}
               >
-                LOW (ECO)
+                {translate(lang, 'settings_low')}
               </button>
             </div>
           </div>
@@ -207,7 +235,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono-tac text-[10.5px] font-bold uppercase tracking-wider text-white/75 flex items-center gap-1.5">
               <Camera className="w-3.5 h-3.5 text-[#c9df42]" />
-              CAMERA
+              {translate(lang, 'settings_camera')}
             </span>
             <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[3px] bg-black/55 border border-white/12 min-w-[152px]">
               <button
@@ -220,7 +248,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     : 'text-white/55 hover:text-white/85',
                 ].join(' ')}
               >
-                ARCHERO TOP
+                {translate(lang, 'settings_archero')}
               </button>
               <button
                 type="button"
@@ -232,7 +260,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     : 'text-white/55 hover:text-white/85',
                 ].join(' ')}
               >
-                TACTICAL 3D
+                {translate(lang, 'settings_tactical')}
               </button>
             </div>
           </div>
@@ -251,7 +279,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className="vz-press flex-1 h-10 px-3 rounded-[2px] border border-[#d94c3d]/55 bg-[#d94c3d]/20 hover:bg-[#d94c3d]/32 text-[#ffb4ac] font-display-tac text-[13px] font-extrabold tracking-[0.12em] uppercase flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" />
-              <span>RETREAT (RTB)</span>
+              <span>{translate(lang, 'settings_rtb')}</span>
             </button>
           )}
           <button
@@ -262,7 +290,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }}
             className="vz-btn-sheen vz-press flex-1 h-10 px-3 rounded-[2px] bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[14px] font-extrabold tracking-[0.14em] uppercase cursor-pointer"
           >
-            {inCombat ? 'RESUME' : 'DONE'}
+            {inCombat ? translate(lang, 'settings_resume') : translate(lang, 'settings_done')}
           </button>
         </div>
       </div>

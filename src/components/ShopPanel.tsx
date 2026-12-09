@@ -18,6 +18,7 @@ import {
   getGearStatSummary,
 } from '../data/gameData';
 import { soundEngine } from '../engine/sound';
+import { translate } from '../i18n/translations';
 import type { GearItem, GearKind, PlayerSaveData } from '../types/game';
 import {
   GOLDEN_CHEST_GEMS,
@@ -135,6 +136,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   onUpdateSave,
   onOpenArmory,
 }) => {
+  const lang = save.language ?? 'en';
   const [crateReveal, setCrateReveal] = useState<CrateRevealState | null>(null);
   const [soldDirectIds, setSoldDirectIds] = useState<string[]>([]);
   const [toast, setToast] = useState<ShopToast | null>(null);
@@ -198,7 +200,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
     onUpdateSave(withLoot.save);
     soundEngine.playJackpotChime();
     setCrateReveal({
-      title: 'VANGUARD STARTER PACK',
+      title: translate(lang, 'shop_starter'),
       subtitle: '+300 CR · +150 GEMS · +40 PT',
       items: [blade, armor],
       hitPity: false,
@@ -227,7 +229,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
     onUpdateSave(withLoot.save);
     soundEngine.playJackpotChime();
     setCrateReveal({
-      title: 'GOLDEN CRATE',
+      title: translate(lang, 'shop_golden'),
       items: [rolled],
       hitPity: false,
     });
@@ -259,7 +261,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
     onUpdateSave(withLoot.save);
     soundEngine.playJackpotChime();
     setCrateReveal({
-      title: 'OBSIDIAN CRATE',
+      title: translate(lang, 'shop_obsidian'),
       items: [result.item],
       hitPity: result.hitPity,
     });
@@ -391,8 +393,8 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
               <Sparkles className="w-3.5 h-3.5 text-[#ffd966] shrink-0" />
             </div>
 
-            <h2 className="font-display-tac text-[19px] font-extrabold uppercase tracking-wider text-white leading-none">
-              VANGUARD STARTER PACK
+            <h2 className="font-display-tac text-[19px] font-extrabold uppercase tracking-wider text-white leading-none truncate">
+              {translate(lang, 'shop_starter')}
             </h2>
 
             {/* Contents Preview */}
@@ -436,7 +438,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
               ].join(' ')}
             >
               <Gem className="w-3.5 h-3.5 shrink-0" />
-              <span>CLAIM · {STARTER_PACK_GEMS} GEMS</span>
+              <span>{translate(lang, 'shop_claim')} · {STARTER_PACK_GEMS} GEMS</span>
             </button>
           </section>
         )}
@@ -446,7 +448,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
           <div className="flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 bg-[#c9df42] rounded-[0.5px] shrink-0" />
             <h2 className="font-display-tac text-[14px] font-bold uppercase tracking-[0.12em] text-white/90">
-              SUPPLY CRATES
+              {translate(lang, 'shop_crates')}
             </h2>
           </div>
 
@@ -464,7 +466,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                 </div>
 
                 <h3 className="font-display-tac text-[16px] font-extrabold uppercase tracking-wide text-[#ffebb0] leading-tight truncate">
-                  GOLDEN CRATE
+                  {translate(lang, 'shop_golden')}
                 </h3>
                 <p className="font-mono-tac text-[9px] text-white/55 uppercase leading-tight">
                   COMMON – GREAT GEAR
@@ -514,13 +516,13 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                 </div>
 
                 <h3 className="font-display-tac text-[16px] font-extrabold uppercase tracking-wide text-[#e3c7ff] leading-tight truncate">
-                  OBSIDIAN CRATE
+                  {translate(lang, 'shop_obsidian')}
                 </h3>
 
                 {/* Pity Progress Bar */}
                 <div>
                   <div className="flex items-center justify-between font-mono-tac text-[9px] font-bold text-[#cfa3ff]">
-                    <span className="truncate">EPIC IN {pullsRemaining} PULLS</span>
+                    <span className="truncate">{translate(lang, 'shop_epic_pity', { n: pullsRemaining })}</span>
                   </div>
                   <div className="w-full h-1.5 mt-0.5 bg-black/65 border border-[#9c5ce6]/35 rounded-full overflow-hidden">
                     <div
@@ -568,7 +570,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
           <div className="flex items-center gap-1.5">
             <ShoppingBag className="w-3.5 h-3.5 text-[#c9df42] shrink-0" />
             <h2 className="font-display-tac text-[14px] font-bold uppercase tracking-[0.12em] text-white/90">
-              TACTICAL STOCK
+              {translate(lang, 'shop_stock')}
             </h2>
           </div>
 
@@ -693,11 +695,11 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
             <div className="flex items-center gap-1.5">
               <Gem className="w-3.5 h-3.5 text-[#5eead4] shrink-0" />
               <h2 className="font-display-tac text-[14px] font-bold uppercase tracking-[0.12em] text-white/90">
-                SUPPLY PACKS
+                {translate(lang, 'shop_packs')}
               </h2>
             </div>
-            <span className="font-mono-tac text-[9px] text-white/45 uppercase">
-              SIMULATED STORE
+            <span className="font-mono-tac text-[9px] text-white/45 uppercase shrink-0">
+              {translate(lang, 'shop_simulated')}
             </span>
           </div>
 
@@ -876,7 +878,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                 }}
                 className="vz-btn-sheen vz-press w-full py-2.5 px-4 bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[17px] font-extrabold tracking-[0.18em] uppercase rounded-[2px] shadow-[0_0_24px_rgba(201,223,66,0.38)] cursor-pointer transition-colors"
               >
-                CLAIM
+                {translate(lang, 'shop_claim')}
               </button>
 
               {onOpenArmory && (

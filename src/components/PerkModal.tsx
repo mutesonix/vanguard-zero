@@ -1,8 +1,10 @@
 import React from 'react';
 import { ChevronRight } from 'lucide-react';
+import { translate } from '../i18n/translations';
 import type {
   ActiveRunPerkState,
   FieldPerkDefinition,
+  LanguageCode,
   PerkId,
 } from '../types/game';
 import { getPerkAccent, PerkIcon } from './PerkIcon';
@@ -11,6 +13,7 @@ export interface PerkModalProps {
   choices: FieldPerkDefinition[];
   activePerks: ActiveRunPerkState;
   runLevel: number;
+  language?: LanguageCode;
   onSelect: (perkId: PerkId) => void;
 }
 
@@ -64,6 +67,7 @@ export const PerkModal: React.FC<PerkModalProps> = ({
   choices,
   activePerks,
   runLevel,
+  language,
   onSelect,
 }) => {
   const levelCode = String(runLevel).padStart(2, '0');
@@ -85,10 +89,10 @@ export const PerkModal: React.FC<PerkModalProps> = ({
           <div className="relative flex items-center justify-between gap-2">
             <div>
               <span className="inline-block font-mono-tac text-[11px] font-extrabold tracking-[0.14em] text-[#c9df42] uppercase leading-none">
-                LEVEL {levelCode}
+                {translate(language, 'perk_level')} {levelCode}
               </span>
               <h2 className="font-display-tac text-[26px] font-extrabold tracking-wider text-white leading-none uppercase mt-1">
-                CHOOSE UPGRADE
+                {translate(language, 'perk_choose')}
               </h2>
             </div>
           </div>

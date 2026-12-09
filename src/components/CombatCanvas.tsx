@@ -434,6 +434,7 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
         soundEnabled={saveData.soundEnabled}
         cameraMode={cameraMode}
         selectedSector={saveData.selectedSector}
+        language={saveData.language}
         onToggleSound={onToggleSound}
         onToggleCameraMode={onToggleCameraMode}
         onOpenSettings={onOpenSettings}

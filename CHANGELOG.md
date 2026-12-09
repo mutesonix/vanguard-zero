@@ -4,6 +4,23 @@
 
 ---
 
+## [2026-12-09] 4-Language Localization (`EN / ไทย / 中文 / 日本語`)
+
+### Summary
+- **Multi-Language i18n System (`src/i18n/translations.ts`, `types/game.ts`, `gameData.ts`, `storage.ts`):**
+  - Added persisted `language: 'en' | 'th' | 'zh' | 'ja'` field with full translations across **English**, **Thai (`ภาษาไทย`)**, **Chinese (`简体中文`)**, and **Japanese (`日本語`)**.
+- **Language Switcher & Full UI Coverage:**
+  - Added 4-language selector pills (`EN | ไทย | 中文 | 日本語`) in both `TacticalTerminalAuth.tsx` (pre-login) and `SettingsModal.tsx` (out-of-game & in-game).
+  - Translated all navigation tabs, BaseCamp `PLAY`/`TALENTS`/`OPS` views, `ShopPanel`, `ArmoryModal` (Stash/Fuse/Operators), `AlienCodexModal`, `CombatHud`, `PerkModal`, and `WaveSummaryModal`.
+
+### Files Modified
+- `src/i18n/translations.ts`, `src/types/game.ts`, `src/data/gameData.ts`, `src/utils/storage.ts`, `src/App.tsx`
+- `src/components/SettingsModal.tsx`, `src/components/TacticalTerminalAuth.tsx`, `src/components/BaseCamp.tsx`, `src/components/ArmoryModal.tsx`
+- `src/components/ShopPanel.tsx`, `src/components/AlienCodexModal.tsx`, `src/components/CombatCanvas.tsx`, `src/components/CombatHud.tsx`
+- `src/components/PerkModal.tsx`, `src/components/WaveSummaryModal.tsx`, `CHANGELOG.md`
+
+---
+
 ## [2026-12-09] Xeno Index Codex, Operator Cutout + Sector Backdrop Lobby, Sector Progression Locks, Last-Breath Ultimates & Revamped Operator Showcase
 
 ### Summary

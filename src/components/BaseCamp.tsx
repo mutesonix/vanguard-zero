@@ -43,6 +43,7 @@ import {
   isSectorUnlocked,
 } from '../data/gameData';
 import { soundEngine } from '../engine/sound';
+import { translate } from '../i18n/translations';
 import type { AuthUser, LeaderboardEntry } from '../types/api';
 import type {
   CameraMode,
@@ -178,6 +179,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
   onLogout,
   onManualSync,
 }) => {
+  const lang = saveData.language ?? 'en';
   const [activeTab, setActiveTab] = useState<BaseTab>('play');
   const [lastUpgradedTalent, setLastUpgradedTalent] = useState<TalentId | null>(null);
   const [leaderboardOpen, setLeaderboardOpen] = useState(true);
@@ -506,9 +508,9 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
 
                 <div className="flex items-center gap-1.5">
                   <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-black/50 border border-white/10 font-mono-tac text-[10px] font-bold text-[#c9df42] tracking-wider uppercase">
-                    <span>BEST WAVE: {saveData.highestWave}</span>
+                    <span>{translate(lang, 'play_best_wave')}: {saveData.highestWave}</span>
                     <span className="text-white/25">·</span>
-                    <span className="text-white/70">{saveData.totalKills} KILLS</span>
+                    <span className="text-white/70">{saveData.totalKills} {translate(lang, 'play_kills')}</span>
                   </div>
                   <button
                     type="button"
@@ -518,8 +520,8 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                     }}
                     className="vz-press inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/60 hover:bg-white/12 border border-white/15 font-mono-tac text-[9.5px] font-extrabold text-white/85 hover:text-[#c9df42] uppercase cursor-pointer transition-colors"
                   >
-                    <BookOpen className="w-3 h-3 text-[#c9df42]" />
-                    <span>INDEX</span>
+                    <BookOpen className="w-3 h-3 text-[#c9df42] shrink-0" />
+                    <span>{translate(lang, 'play_index')}</span>
                   </button>
                 </div>
               </div>
@@ -530,7 +532,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                   <div className="cod-glass-dark px-3 py-1.5 rounded-[3px] border border-[#d94c3d]/60 bg-[#24100f]/85 flex items-center gap-1.5 shadow-[0_6px_20px_rgba(0,0,0,0.75)]">
                     <Lock className="w-3.5 h-3.5 text-[#ff8d7a] shrink-0" />
                     <span className="font-mono-tac text-[10px] font-extrabold text-[#ffb4ac] uppercase tracking-wider">
-                      CLEAR WAVE {sector.unlockWave} TO UNLOCK SECTOR
+                      {translate(lang, 'play_clear_wave', { w: sector.unlockWave })}
                     </span>
                   </div>
                 )}
@@ -584,12 +586,12 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                   {sectorUnlocked ? (
                     <>
                       <Play className="w-5 h-5 fill-current shrink-0" />
-                      <span className="leading-none">PLAY</span>
+                      <span className="leading-none">{translate(lang, 'play_cta')}</span>
                     </>
                   ) : (
                     <>
                       <Lock className="w-4 h-4 shrink-0" />
-                      <span className="leading-none">LOCKED · CLEAR W{sector.unlockWave}</span>
+                      <span className="leading-none">{translate(lang, 'play_locked')} · W{sector.unlockWave}</span>
                     </>
                   )}
                 </button>
@@ -625,12 +627,12 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
               <div className="flex items-center justify-between shrink-0 px-0.5">
                 <div className="flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-[#c9df42]" />
-                  <h2 className="font-display-tac text-[18px] font-extrabold uppercase tracking-[0.12em] text-white leading-none">
-                    COMBAT TALENTS
+                  <h2 className="font-display-tac text-[18px] font-extrabold uppercase tracking-[0.12em] text-white leading-none truncate">
+                    {translate(lang, 'talents_title')}
                   </h2>
                 </div>
-                <span className="cod-pill px-2 py-0.5 rounded-full font-mono-tac text-[10px] font-bold text-[#c9df42]">
-                  TOTAL LV.{totalTalentLevels}
+                <span className="cod-pill px-2 py-0.5 rounded-full font-mono-tac text-[10px] font-bold text-[#c9df42] shrink-0">
+                  {translate(lang, 'talents_total_lv')} {totalTalentLevels}
                 </span>
               </div>
 
@@ -754,11 +756,16 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                   ].join(' ')}
                 >
                   {allTalentsMaxed ? (
-                    <span>ALL TALENTS MAXED</span>
+                    <span>{translate(lang, 'talents_maxed')}</span>
+                  ) : !canAffordTalentRoll ? (
+                    <>
+                      <Zap className="w-4 h-4 shrink-0" />
+                      <span>{translate(lang, 'talents_need_cr', { n: talentRollCost })}</span>
+                    </>
                   ) : (
                     <>
                       <Zap className="w-4 h-4 shrink-0" />
-                      <span>UPGRADE ·</span>
+                      <span>{translate(lang, 'talents_upgrade')} ·</span>
                       <Coins className="w-4 h-4 shrink-0" />
                       <span>{talentRollCost} CR</span>
                     </>
@@ -784,13 +791,13 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                     {renderSyncIcon()}
                     <div className="min-w-0">
                       <div className="font-display-tac text-[15px] font-extrabold uppercase text-white leading-none truncate">
-                        {user?.username ?? 'GUEST OPERATOR'}
+                        {user?.username ?? translate(lang, 'ops_guest')}
                       </div>
-                      <div className="font-mono-tac text-[9.5px] text-white/50 uppercase mt-0.5">
+                      <div className="font-mono-tac text-[9.5px] text-white/50 uppercase mt-0.5 truncate">
                         {!user
-                          ? 'LOCAL SAVE ONLY'
+                          ? translate(lang, 'ops_guest')
                           : syncStatus === 'synced'
-                            ? 'CLOUD SYNCED'
+                            ? translate(lang, 'ops_cloud_active')
                             : syncStatus === 'syncing'
                               ? 'SYNCING...'
                               : syncStatus === 'error'
@@ -835,17 +842,17 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                         className="vz-press py-1.5 px-2 rounded-[2px] bg-white/[0.06] hover:bg-white/12 border border-white/15 font-mono-tac text-[10px] font-bold uppercase text-white/85 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                       >
                         <RefreshCw
-                          className={`w-3 h-3 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+                          className={`w-3 h-3 shrink-0 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
                         />
-                        <span>SYNC CLOUD</span>
+                        <span className="truncate">{translate(lang, 'ops_sync_cloud')}</span>
                       </button>
                       <button
                         type="button"
                         onClick={onLogout}
                         className="vz-press py-1.5 px-2 rounded-[2px] bg-[#3d1c18]/65 hover:bg-[#52241f]/80 border border-[#d94c3d]/45 font-mono-tac text-[10px] font-bold uppercase text-[#f29589] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <LogOut className="w-3 h-3" />
-                        <span>SIGN OUT</span>
+                        <LogOut className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{translate(lang, 'ops_sign_out')}</span>
                       </button>
                     </>
                   ) : (
@@ -854,8 +861,8 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                       onClick={onOpenBindAccount}
                       className="col-span-2 vz-press py-1.5 px-2 rounded-[2px] bg-[#e3b330]/18 hover:bg-[#e3b330]/30 border border-[#e3b330]/55 font-mono-tac text-[10.5px] font-bold uppercase text-[#ffd966] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Link2 className="w-3.5 h-3.5" />
-                      <span>LINK CLOUD ACCOUNT</span>
+                      <Link2 className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{translate(lang, 'ops_link_account')}</span>
                     </button>
                   )}
                 </div>
@@ -865,40 +872,40 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
               <section className="cod-glass rounded-[3px] p-2.5 flex flex-col gap-2">
                 <div className="flex items-center gap-1.5">
                   <Camera className="w-3.5 h-3.5 text-[#c9df42] shrink-0" />
-                  <span className="font-display-tac text-[14px] font-extrabold uppercase tracking-[0.12em] text-white leading-none">
-                    DISPLAY & CAMERA
+                  <span className="font-display-tac text-[14px] font-extrabold uppercase tracking-[0.12em] text-white leading-none truncate">
+                    {translate(lang, 'ops_display_camera')}
                   </span>
                 </div>
 
                 {/* CAMERA 2-Way Toggle */}
                 <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
                   <span className="font-mono-tac text-[10px] font-bold uppercase tracking-wider text-white/70 shrink-0">
-                    CAMERA
+                    {translate(lang, 'settings_camera')}
                   </span>
                   <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[3px] bg-black/50 border border-white/12 w-[214px] shrink-0">
                     <button
                       type="button"
                       onClick={() => handleSetCameraMode('tactical')}
                       className={[
-                        'vz-press py-1 px-1.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-tight transition-colors cursor-pointer whitespace-nowrap',
+                        'vz-press py-1 px-1.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-tight transition-colors cursor-pointer whitespace-nowrap truncate',
                         saveData.cameraMode === 'tactical'
                           ? 'bg-[#c9df42] text-[#0c0f0a] shadow-[0_0_10px_rgba(201,223,66,0.35)]'
                           : 'text-white/55 hover:text-white/85',
                       ].join(' ')}
                     >
-                      TACTICAL 3D
+                      {translate(lang, 'settings_tactical')}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleSetCameraMode('archero')}
                       className={[
-                        'vz-press py-1 px-1.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-tight transition-colors cursor-pointer whitespace-nowrap',
+                        'vz-press py-1 px-1.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-tight transition-colors cursor-pointer whitespace-nowrap truncate',
                         saveData.cameraMode === 'archero'
                           ? 'bg-[#c9df42] text-[#0c0f0a] shadow-[0_0_10px_rgba(201,223,66,0.35)]'
                           : 'text-white/55 hover:text-white/85',
                       ].join(' ')}
                     >
-                      ARCHERO TOP
+                      {translate(lang, 'settings_archero')}
                     </button>
                   </div>
                 </div>
@@ -907,32 +914,32 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono-tac text-[10px] font-bold uppercase tracking-wider text-white/70 inline-flex items-center gap-1 shrink-0">
                     <Cpu className="w-3 h-3 text-white/50 shrink-0" />
-                    GRAPHICS
+                    {translate(lang, 'settings_graphics')}
                   </span>
                   <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[3px] bg-black/50 border border-white/12 w-[214px] shrink-0">
                     <button
                       type="button"
                       onClick={() => handleSetGraphicsQuality('high')}
                       className={[
-                        'vz-press py-1 px-1.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-tight transition-colors cursor-pointer whitespace-nowrap',
+                        'vz-press py-1 px-1.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-tight transition-colors cursor-pointer whitespace-nowrap truncate',
                         saveData.graphicsQuality === 'high'
                           ? 'bg-[#c9df42] text-[#0c0f0a] shadow-[0_0_10px_rgba(201,223,66,0.35)]'
                           : 'text-white/55 hover:text-white/85',
                       ].join(' ')}
                     >
-                      HIGH
+                      {translate(lang, 'settings_high')}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleSetGraphicsQuality('low')}
                       className={[
-                        'vz-press py-1 px-1.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-tight transition-colors cursor-pointer whitespace-nowrap',
+                        'vz-press py-1 px-1.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-tight transition-colors cursor-pointer whitespace-nowrap truncate',
                         saveData.graphicsQuality === 'low'
                           ? 'bg-[#c9df42] text-[#0c0f0a] shadow-[0_0_10px_rgba(201,223,66,0.35)]'
                           : 'text-white/55 hover:text-white/85',
                       ].join(' ')}
                     >
-                      LOW (BATTERY)
+                      {translate(lang, 'settings_low')}
                     </button>
                   </div>
                 </div>
@@ -950,11 +957,11 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                 <div className="flex items-center gap-2">
                   <BookOpen className="w-4 h-4 text-[#c9df42] shrink-0" />
                   <div className="text-left">
-                    <div className="font-display-tac text-[14px] font-extrabold uppercase tracking-[0.12em] text-white leading-none">
-                      XENO INDEX // ALIEN CODEX
+                    <div className="font-display-tac text-[14px] font-extrabold uppercase tracking-[0.12em] text-white leading-none truncate">
+                      {translate(lang, 'ops_xeno_index')}
                     </div>
-                    <div className="font-mono-tac text-[9px] text-white/55 mt-0.5 uppercase">
-                      8 HOSTILES · 3 APEX BOSSES · TACTICAL TIPS
+                    <div className="font-mono-tac text-[9px] text-white/55 mt-0.5 uppercase truncate">
+                      {translate(lang, 'ops_xeno_sub')}
                     </div>
                   </div>
                 </div>
@@ -973,8 +980,8 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                 >
                   <div className="flex items-center gap-1.5">
                     <Trophy className="w-3.5 h-3.5 text-[#ffd966]" />
-                    <span className="font-display-tac text-[14px] font-extrabold uppercase tracking-[0.12em] text-white">
-                      SECTOR LEADERBOARD
+                    <span className="font-display-tac text-[14px] font-extrabold uppercase tracking-[0.12em] text-white truncate">
+                      {translate(lang, 'ops_leaderboard')}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 text-white/55">
@@ -1050,8 +1057,8 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                 <div className="flex items-center justify-between px-0.5">
                   <div className="flex items-center gap-1.5">
                     <Medal className="w-3.5 h-3.5 text-[#c9df42]" />
-                    <h2 className="font-display-tac text-[14px] font-extrabold uppercase tracking-[0.12em] text-white">
-                      OPERATION MILESTONES
+                    <h2 className="font-display-tac text-[14px] font-extrabold uppercase tracking-[0.12em] text-white truncate">
+                      {translate(lang, 'ops_milestones')}
                     </h2>
                   </div>
                   {claimableMilestones > 0 && (
@@ -1138,7 +1145,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                         {progress.claimed ? (
                           <span className="inline-flex items-center gap-1 px-2 py-1 rounded-[2px] bg-white/10 text-white/55 font-mono-tac text-[9.5px] font-bold uppercase shrink-0">
                             <CheckCircle2 className="w-3 h-3 text-[#c9df42]" />
-                            DONE
+                            {translate(lang, 'ops_done')}
                           </span>
                         ) : claimable ? (
                           <button
@@ -1146,11 +1153,11 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                             onClick={() => handleClaimMilestone(def)}
                             className="vz-btn-sheen vz-press px-3 py-1 rounded-[2px] bg-[#c9df42] hover:bg-[#d8ee52] text-[#0c100a] font-display-tac text-[13px] font-extrabold tracking-[0.12em] uppercase shadow-[0_0_14px_rgba(201,223,66,0.35)] cursor-pointer shrink-0"
                           >
-                            CLAIM
+                            {translate(lang, 'ops_claim')}
                           </button>
                         ) : (
                           <span className="px-2 py-1 rounded-[2px] bg-white/[0.04] border border-white/10 font-mono-tac text-[9.5px] text-white/40 uppercase shrink-0">
-                            LOCKED
+                            {translate(lang, 'ops_locked')}
                           </span>
                         )}
                       </div>
@@ -1186,8 +1193,8 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
               <span className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full bg-[#ffd966] shadow-[0_0_8px_rgba(255,217,102,0.9)]" />
             )}
           </span>
-          <span className="font-display-tac text-[10.5px] font-extrabold uppercase tracking-[0.1em] mt-0.5 leading-none">
-            SHOP
+          <span className="font-display-tac text-[10.5px] font-extrabold uppercase tracking-[0.1em] mt-0.5 leading-none truncate max-w-full px-0.5">
+            {translate(lang, 'tab_shop')}
           </span>
         </button>
 
@@ -1211,8 +1218,8 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
               </span>
             )}
           </span>
-          <span className="font-display-tac text-[10.5px] font-extrabold uppercase tracking-[0.1em] mt-0.5 leading-none">
-            GEAR
+          <span className="font-display-tac text-[10.5px] font-extrabold uppercase tracking-[0.1em] mt-0.5 leading-none truncate max-w-full px-0.5">
+            {translate(lang, 'tab_gear')}
           </span>
         </button>
 
@@ -1229,8 +1236,8 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
           ].join(' ')}
         >
           <Crosshair className="w-5 h-5" />
-          <span className="font-display-tac text-[11px] font-extrabold uppercase tracking-[0.14em] mt-0.5 leading-none">
-            PLAY
+          <span className="font-display-tac text-[11px] font-extrabold uppercase tracking-[0.14em] mt-0.5 leading-none truncate max-w-full px-0.5">
+            {translate(lang, 'tab_play')}
           </span>
         </button>
 
@@ -1252,8 +1259,8 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
               <span className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full bg-[#c9df42] shadow-[0_0_8px_rgba(201,223,66,0.9)]" />
             )}
           </span>
-          <span className="font-display-tac text-[10.5px] font-extrabold uppercase tracking-[0.1em] mt-0.5 leading-none">
-            TALENTS
+          <span className="font-display-tac text-[10.5px] font-extrabold uppercase tracking-[0.1em] mt-0.5 leading-none truncate max-w-full px-0.5">
+            {translate(lang, 'tab_talents')}
           </span>
         </button>
 
@@ -1277,8 +1284,8 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
               </span>
             )}
           </span>
-          <span className="font-display-tac text-[10.5px] font-extrabold uppercase tracking-[0.1em] mt-0.5 leading-none">
-            OPS
+          <span className="font-display-tac text-[10.5px] font-extrabold uppercase tracking-[0.1em] mt-0.5 leading-none truncate max-w-full px-0.5">
+            {translate(lang, 'tab_ops')}
           </span>
         </button>
       </nav>
@@ -1286,6 +1293,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
       {codexOpen && (
         <AlienCodexModal
           highestWave={saveData.highestWave}
+          language={lang}
           onClose={() => setCodexOpen(false)}
         />
       )}

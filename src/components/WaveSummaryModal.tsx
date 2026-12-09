@@ -19,7 +19,9 @@ import {
 } from 'lucide-react';
 import { GEAR_META, TIER_STYLES } from '../data/gameData';
 import { soundEngine } from '../engine/sound';
+import { translate } from '../i18n/translations';
 import type {
+  LanguageCode,
   RiskBargainOffer,
   RouletteRewardOption,
   RunOverSummary,
@@ -32,6 +34,7 @@ export interface WaveClearModalProps {
   summary: WaveClearSummary;
   claimedRoulette?: RouletteRewardOption | null;
   bargainStatus?: 'pending' | 'accepted' | 'declined';
+  language?: LanguageCode;
   onOpenArmory?: () => void;
   onNextWave: () => void;
   onClaimRoulette: (option: RouletteRewardOption) => void;
@@ -126,6 +129,7 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
   summary,
   claimedRoulette = null,
   bargainStatus: controlledBargainStatus,
+  language,
   onNextWave,
   onClaimRoulette,
   onAcceptBargain,
@@ -263,18 +267,18 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
         <div className="px-4 py-3 border-b border-white/12 relative overflow-hidden shrink-0">
           <div className="pointer-events-none absolute inset-0 cod-olive-wash opacity-90" />
           <div className="relative flex items-center justify-between gap-2">
-            <h2 className="font-display-tac text-[26px] font-extrabold tracking-wider text-white leading-none uppercase">
-              WAVE {waveCode} CLEAR
+            <h2 className="font-display-tac text-[26px] font-extrabold tracking-wider text-white leading-none uppercase truncate">
+              {translate(language, 'hud_wave')} {waveCode} {translate(language, 'wave_clear')}
             </h2>
             <div className="flex items-center gap-1.5 shrink-0">
               {summary.flawlessWave && (
-                <span className="font-mono-tac text-[11px] font-bold px-2 py-0.5 rounded-[2px] bg-[#c9df42]/18 border border-[#c9df42]/50 text-[#c9df42] tracking-wider uppercase leading-none">
-                  FLAWLESS
+                <span className="font-mono-tac text-[11px] font-bold px-2 py-0.5 rounded-[2px] bg-[#c9df42]/18 border border-[#c9df42]/50 text-[#c9df42] tracking-wider uppercase leading-none whitespace-nowrap">
+                  {translate(language, 'wave_flawless')}
                 </span>
               )}
               {summary.wasBossWave && (
-                <span className="cod-tag-yellow font-display-tac text-[12px] font-extrabold tracking-[0.12em] px-2 py-0.5 rounded-[2px] leading-none uppercase shadow-[0_0_12px_rgba(227,204,46,0.35)]">
-                  BOSS DOWN
+                <span className="cod-tag-yellow font-display-tac text-[12px] font-extrabold tracking-[0.12em] px-2 py-0.5 rounded-[2px] leading-none uppercase whitespace-nowrap shadow-[0_0_12px_rgba(227,204,46,0.35)]">
+                  {translate(language, 'wave_boss_down')}
                 </span>
               )}
             </div>
@@ -337,13 +341,13 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
               <div className="flex items-center justify-between gap-2 mb-2">
                 <div className="flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-[#c9df42]" />
-                  <span className="font-display-tac text-[14px] font-extrabold tracking-[0.12em] text-white uppercase leading-none">
-                    SUPPLY WHEEL
+                  <span className="font-display-tac text-[14px] font-extrabold tracking-[0.12em] text-white uppercase leading-none truncate">
+                    {translate(language, 'wave_wheel')}
                   </span>
                 </div>
                 <span
                   className={[
-                    'font-mono-tac text-[11px] font-bold px-2 py-0.5 rounded-[2px] tracking-wider uppercase leading-none',
+                    'font-mono-tac text-[11px] font-bold px-2 py-0.5 rounded-[2px] tracking-wider uppercase leading-none shrink-0 whitespace-nowrap',
                     wonOption
                       ? 'bg-[#c9df42]/20 border border-[#c9df42]/50 text-[#c9df42]'
                       : isSpinning
@@ -351,7 +355,11 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
                         : 'bg-[#e3cc2e] text-[#0c100a]',
                   ].join(' ')}
                 >
-                  {wonOption ? 'CLAIMED' : isSpinning ? 'SPINNING' : 'FREE SPIN'}
+                  {wonOption
+                    ? translate(language, 'wave_claimed')
+                    : isSpinning
+                      ? translate(language, 'wave_spinning')
+                      : translate(language, 'wave_free_spin')}
                 </span>
               </div>
 
@@ -423,7 +431,7 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
                       </span>
                     </div>
                     <span className="cod-tag-equipped font-mono-tac text-[11px] font-extrabold px-2 py-0.5 rounded-[2px] shrink-0 leading-none">
-                      CLAIMED
+                      {translate(language, 'wave_claimed')}
                     </span>
                   </div>
                 ) : (
@@ -439,7 +447,11 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
                     ].join(' ')}
                   >
                     <Sparkles className={`w-4 h-4 shrink-0 ${isSpinning ? 'animate-spin' : ''}`} />
-                    <span>{isSpinning ? 'SPINNING...' : 'SPIN WHEEL'}</span>
+                    <span>
+                      {isSpinning
+                        ? `${translate(language, 'wave_spinning')}...`
+                        : translate(language, 'wave_spin_btn')}
+                    </span>
                   </button>
                 )}
               </div>
@@ -452,8 +464,8 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <Flame className="w-4 h-4 text-[#f0816f] shrink-0" />
-                  <span className="font-display-tac text-[14px] font-extrabold tracking-[0.12em] text-[#ffaa94] uppercase leading-none">
-                    RISK DEAL
+                  <span className="font-display-tac text-[14px] font-extrabold tracking-[0.12em] text-[#ffaa94] uppercase leading-none truncate">
+                    {translate(language, 'wave_bargain')}
                   </span>
                 </div>
                 {bargainStatus === 'accepted' && (
@@ -501,16 +513,16 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
                       <button
                         type="button"
                         onClick={handleAcceptRiskBargain}
-                        className="vz-press h-9 px-2 rounded-[2px] bg-gradient-to-r from-[#c84632] to-[#d48b28] hover:from-[#da523c] hover:to-[#e39b32] text-white font-display-tac text-[13px] font-extrabold tracking-[0.12em] uppercase cursor-pointer shadow-[0_0_12px_rgba(217,76,61,0.28)]"
+                        className="vz-press h-9 px-2 rounded-[2px] bg-gradient-to-r from-[#c84632] to-[#d48b28] hover:from-[#da523c] hover:to-[#e39b32] text-white font-display-tac text-[13px] font-extrabold tracking-[0.12em] uppercase cursor-pointer shadow-[0_0_12px_rgba(217,76,61,0.28)] truncate"
                       >
-                        ACCEPT
+                        {translate(language, 'wave_accept')}
                       </button>
                       <button
                         type="button"
                         onClick={handleDeclineRiskBargain}
-                        className="vz-press h-9 px-2 rounded-[2px] cod-glass hover:bg-white/10 text-white/80 font-display-tac text-[13px] font-bold tracking-[0.12em] uppercase cursor-pointer"
+                        className="vz-press h-9 px-2 rounded-[2px] cod-glass hover:bg-white/10 text-white/80 font-display-tac text-[13px] font-bold tracking-[0.12em] uppercase cursor-pointer truncate"
                       >
-                        SKIP
+                        {translate(language, 'wave_decline')}
                       </button>
                     </div>
                   </>
@@ -590,8 +602,8 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
           {summary.nextWaveIsBoss && (
             <div className="px-3 py-2 bg-gradient-to-r from-[#3c1412]/85 to-[#2b1a10]/80 border border-[#d94c3d]/55 border-l-[3px] border-l-[#e3cc2e] rounded-[2px] flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-[#f0816f] shrink-0 animate-pulse" />
-              <span className="font-display-tac text-[14px] font-extrabold tracking-wider text-[#ff9b8e] leading-none uppercase">
-                BOSS INBOUND · WAVE {nextWaveCode}
+              <span className="font-display-tac text-[14px] font-extrabold tracking-wider text-[#ff9b8e] leading-none uppercase truncate">
+                {translate(language, 'wave_boss_inbound')} · {translate(language, 'hud_wave')} {nextWaveCode}
               </span>
             </div>
           )}
@@ -615,7 +627,7 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
             className="vz-btn-sheen vz-press w-full h-11 px-3 flex items-center justify-center gap-2 bg-[#c9df42] hover:bg-[#d7ed52] active:bg-[#b8ce35] disabled:opacity-45 disabled:cursor-not-allowed text-[#0c100a] font-display-tac text-[16px] font-extrabold tracking-[0.14em] uppercase rounded-[2px] shadow-[0_0_22px_rgba(201,223,66,0.24)] cursor-pointer"
           >
             <Play className="w-4 h-4 fill-current shrink-0" />
-            <span>DEPLOY WAVE {nextWaveCode}</span>
+            <span>{translate(language, 'wave_deploy_next')} {nextWaveCode}</span>
           </button>
         </div>
       </div>
@@ -625,12 +637,14 @@ export const WaveClearModal: React.FC<WaveClearModalProps> = ({
 
 export interface RunOverModalProps {
   summary: RunOverSummary;
+  language?: LanguageCode;
   onReturnBase: () => void;
   onRedeploy: () => void;
 }
 
 export const RunOverModal: React.FC<RunOverModalProps> = ({
   summary,
+  language,
   onReturnBase,
   onRedeploy,
 }) => {
@@ -661,7 +675,7 @@ export const RunOverModal: React.FC<RunOverModalProps> = ({
             <div className="flex items-center gap-2">
               <Skull className="w-5 h-5 text-[#eb6a5b] shrink-0" />
               <h2 className="font-display-tac text-[26px] font-extrabold tracking-wider text-white leading-none uppercase">
-                MISSION ENDED
+                {translate(language, 'run_ended')}
               </h2>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -685,8 +699,8 @@ export const RunOverModal: React.FC<RunOverModalProps> = ({
             <div className="cod-tile rounded-[2px] px-3 py-2.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-white/70">
                 <Crosshair className="w-4 h-4 text-[#eb6a5b] shrink-0" />
-                <span className="font-mono-tac text-[11px] font-semibold tracking-wider uppercase">
-                  WAVE
+                <span className="font-mono-tac text-[11px] font-semibold tracking-wider uppercase truncate">
+                  {translate(language, 'hud_wave')}
                 </span>
               </div>
               <span className="font-display-tac text-[22px] font-extrabold text-white leading-none">
@@ -697,8 +711,8 @@ export const RunOverModal: React.FC<RunOverModalProps> = ({
             <div className="cod-tile rounded-[2px] px-3 py-2.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-white/70">
                 <Skull className="w-4 h-4 text-white/75 shrink-0" />
-                <span className="font-mono-tac text-[11px] font-semibold tracking-wider uppercase">
-                  KILLS
+                <span className="font-mono-tac text-[11px] font-semibold tracking-wider uppercase truncate">
+                  {translate(language, 'play_kills')}
                 </span>
               </div>
               <span className="font-display-tac text-[22px] font-extrabold text-white leading-none">
@@ -753,7 +767,7 @@ export const RunOverModal: React.FC<RunOverModalProps> = ({
               className="vz-press h-11 px-3 cod-glass hover:bg-white/10 active:bg-white/15 text-white/95 font-display-tac text-[14.5px] font-bold tracking-widest uppercase rounded-[2px] flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Home className="w-4 h-4 text-white/80 shrink-0" />
-              <span>BASE CAMP</span>
+              <span className="truncate">{translate(language, 'run_return_base')}</span>
             </button>
 
             <button
@@ -762,7 +776,7 @@ export const RunOverModal: React.FC<RunOverModalProps> = ({
               className="vz-btn-sheen vz-press h-11 px-3 bg-[#c9df42] hover:bg-[#d7ed52] active:bg-[#b8ce35] text-[#0c100a] font-display-tac text-[14.5px] font-extrabold tracking-widest uppercase rounded-[2px] shadow-[0_0_22px_rgba(201,223,66,0.22)] flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4 shrink-0" />
-              <span>REDEPLOY</span>
+              <span className="truncate">{translate(language, 'run_redeploy')}</span>
             </button>
           </div>
         </div>

@@ -30,6 +30,7 @@ import {
   getGearUpgradeCost,
   getOperatorDef,
 } from '../data/gameData';
+import { translate, type TranslationKey } from '../i18n/translations';
 import type {
   GearCategory,
   GearItem,
@@ -63,11 +64,11 @@ type SlotRef =
 
 type StashFilter = 'all' | 'weapon' | 'armor' | 'tech';
 
-const STASH_FILTERS: { id: StashFilter; label: string }[] = [
-  { id: 'all', label: 'ALL' },
-  { id: 'weapon', label: 'WPN' },
-  { id: 'armor', label: 'ARMOR' },
-  { id: 'tech', label: 'TECH' },
+const STASH_FILTERS: { id: StashFilter; labelKey: TranslationKey }[] = [
+  { id: 'all', labelKey: 'gear_all' },
+  { id: 'weapon', labelKey: 'gear_wpn' },
+  { id: 'armor', labelKey: 'gear_armor' },
+  { id: 'tech', labelKey: 'gear_tech' },
 ];
 
 interface OwnedGearEntry {
@@ -138,6 +139,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   onClose,
   embedded = false,
 }) => {
+  const lang = save.language ?? 'en';
   const [view, setView] = useState<'gear' | 'fuse'>('gear');
   const [stashFilter, setStashFilter] = useState<StashFilter>('all');
   const [showOperators, setShowOperators] = useState(false);
@@ -781,9 +783,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 }}
                 className="vz-press flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-[4px] bg-[#0d1113]/90 hover:bg-[#151c20] border border-white/18 text-white cursor-pointer transition-colors"
               >
-                <Users className="w-3.5 h-3.5 text-[#c9df42]" />
-                <span className="font-display-tac text-[13.5px] font-extrabold uppercase tracking-wider leading-none">
-                  OPERATORS
+                <Users className="w-3.5 h-3.5 text-[#c9df42] shrink-0" />
+                <span className="font-display-tac text-[13.5px] font-extrabold uppercase tracking-wider leading-none truncate">
+                  {translate(lang, 'gear_operators')}
                 </span>
                 <span className="font-mono-tac text-[9px] font-bold text-white/50">
                   {save.unlockedOperators.length}/{OPERATORS.length}
@@ -804,9 +806,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     : 'bg-[#0d1113]/90 hover:bg-[#151c20] border-white/18 text-white',
                 ].join(' ')}
               >
-                <Layers className="w-3.5 h-3.5" />
-                <span className="font-display-tac text-[13.5px] font-extrabold uppercase tracking-wider leading-none">
-                  FUSE
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span className="font-display-tac text-[13.5px] font-extrabold uppercase tracking-wider leading-none truncate">
+                  {translate(lang, 'gear_fuse')}
                 </span>
                 {availableMerges > 0 && (
                   <span className="inline-flex items-center justify-center min-w-[18px] h-[16px] px-1 rounded-full bg-[#c9df42] text-[#0c0f0a] font-mono-tac text-[9.5px] font-extrabold leading-none">
@@ -820,18 +822,18 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           {/* Unlimited Stash Grid (5 columns) — Unified Scroll with Sticky Category Filter */}
           <div className="flex-1 flex flex-col bg-[#0d1113]/60">
             <div className="sticky top-0 z-10 bg-[#0d1113]/95 backdrop-blur-md border-y border-white/10 px-2.5 py-1.5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span className="w-1.5 h-1.5 bg-[#c9df42] rounded-[0.5px]" />
-                <span className="font-display-tac text-[12px] font-bold uppercase tracking-[0.12em] text-white/85 leading-none">
-                  STASH
+              <div className="flex items-center gap-1.5 min-w-0 shrink">
+                <span className="w-1.5 h-1.5 bg-[#c9df42] rounded-[0.5px] shrink-0" />
+                <span className="font-display-tac text-[12px] font-bold uppercase tracking-[0.12em] text-white/85 leading-none truncate">
+                  {translate(lang, 'gear_stash')}
                 </span>
-                <span className="font-mono-tac text-[9.5px] text-white/45">
+                <span className="font-mono-tac text-[9.5px] text-white/45 shrink-0">
                   ({filteredStashEntries.length})
                 </span>
               </div>
 
               {/* Category Filter Bar */}
-              <div className="flex items-center gap-1" role="tablist" aria-label="Filter Stash Category">
+              <div className="flex items-center gap-1 shrink-0" role="tablist" aria-label="Filter Stash Category">
                 {STASH_FILTERS.map((f) => {
                   const active = stashFilter === f.id;
                   return (
@@ -842,13 +844,13 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                       aria-selected={active}
                       onClick={() => setStashFilter(f.id)}
                       className={[
-                        'px-1.5 py-0.5 rounded-[2px] font-mono-tac text-[9px] font-extrabold tracking-wider uppercase transition-colors cursor-pointer leading-none border',
+                        'px-1.5 py-0.5 rounded-[2px] font-mono-tac text-[9px] font-extrabold tracking-wider uppercase transition-colors cursor-pointer leading-none border whitespace-nowrap',
                         active
                           ? 'bg-[#c9df42] border-[#c9df42] text-[#0c100a]'
                           : 'bg-white/[0.04] border-white/12 text-white/60 hover:text-white/90 hover:border-white/25',
                       ].join(' ')}
                     >
-                      {f.label}
+                      {translate(lang, f.labelKey)}
                     </button>
                   );
                 })}
@@ -906,11 +908,11 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
               className="vz-press inline-flex items-center gap-1 px-2 py-1 rounded-[3px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 font-mono-tac text-[10px] font-bold text-white cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              BACK
+              {translate(lang, 'gear_back')}
             </button>
 
-            <h3 className="font-display-tac text-[16px] font-extrabold uppercase tracking-[0.12em] text-[#c9df42] leading-none">
-              FUSE FORGE (3 → 1)
+            <h3 className="font-display-tac text-[16px] font-extrabold uppercase tracking-[0.12em] text-[#c9df42] leading-none truncate">
+              {translate(lang, 'gear_fuse_title')}
             </h3>
 
             <span className="font-mono-tac text-[10px] font-bold text-white/55">
@@ -1004,7 +1006,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     : 'bg-white/[0.04] border-white/12 text-white/30 cursor-not-allowed',
                 ].join(' ')}
               >
-                FUSE
+                {translate(lang, 'gear_fuse_btn')}
               </button>
 
               <button
@@ -1012,13 +1014,13 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 onClick={handleFuseAll}
                 disabled={availableMerges === 0}
                 className={[
-                  'vz-press py-2 px-3 rounded-[4px] border font-display-tac text-[15px] font-extrabold uppercase tracking-wider transition-all',
+                  'vz-press py-2 px-3 rounded-[4px] border font-display-tac text-[15px] font-extrabold uppercase tracking-wider transition-all truncate',
                   availableMerges > 0
                     ? 'bg-[#c9df42]/16 hover:bg-[#c9df42]/26 border-[#c9df42]/75 text-[#c9df42] cursor-pointer'
                     : 'bg-white/[0.04] border-white/12 text-white/30 cursor-not-allowed',
                 ].join(' ')}
               >
-                FUSE ALL {availableMerges > 0 ? `(${availableMerges})` : ''}
+                {translate(lang, 'gear_fuse_all')} {availableMerges > 0 ? `(${availableMerges})` : ''}
               </button>
             </div>
           </div>
@@ -1181,12 +1183,10 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     ].join(' ')}
                   >
                     <span className="inline-flex items-center gap-1.5 font-display-tac text-[14px] font-extrabold uppercase tracking-wider">
-                      <ArrowUpCircle className="w-4 h-4" />
+                      <ArrowUpCircle className="w-4 h-4 shrink-0" />
                       {isMaxLevel
-                        ? inspectedItem.tier < 5
-                          ? 'MAX LEVEL — FUSE TO RAISE CAP'
-                          : 'MAX MK-V LEVEL'
-                        : 'UPGRADE LV+1'}
+                        ? translate(lang, 'gear_max_lv')
+                        : translate(lang, 'gear_upgrade')}
                     </span>
 
                     {!isMaxLevel && (
@@ -1218,7 +1218,11 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                             : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/18 text-white/85 cursor-pointer',
                       ].join(' ')}
                     >
-                      {isStash ? 'EQUIP' : isWeaponEquipped ? 'EQUIPPED (SWAP)' : 'UNEQUIP'}
+                      {isStash
+                        ? translate(lang, 'gear_equip')
+                        : isWeaponEquipped
+                          ? translate(lang, 'gear_equip')
+                          : translate(lang, 'gear_unequip')}
                     </button>
 
                     {isStash && (
@@ -1227,9 +1231,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         onClick={handleSalvageInspected}
                         className="vz-press py-2 px-3 rounded-[4px] bg-[#d94c3d]/14 hover:bg-[#d94c3d]/24 border border-[#d94c3d]/55 text-[#f0877a] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span className="font-display-tac text-[13px] font-extrabold uppercase tracking-wider">
-                          SALVAGE
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="font-display-tac text-[13px] font-extrabold uppercase tracking-wider truncate">
+                          {translate(lang, 'gear_salvage')}
                         </span>
                         <span className="font-mono-tac text-[9px] font-bold opacity-90">
                           +{salvage.credits}CR +{salvage.parts}PT
@@ -1258,7 +1262,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
             <div className="px-3 py-2.5 border-b border-white/10 flex items-center justify-between shrink-0">
               <div>
                 <h3 className="font-display-tac text-[18px] font-extrabold uppercase tracking-wider text-white leading-none">
-                  OPERATOR ROSTER
+                  {translate(lang, 'gear_operators')}
                 </h3>
                 <div className="flex items-center gap-2.5 mt-1 font-mono-tac text-[10px] font-bold">
                   <span className="inline-flex items-center gap-0.5 text-[#e3cc2e]">
@@ -1436,7 +1440,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         <div className="rounded-[4px] p-2 bg-black/55 border border-white/12 flex flex-col justify-between">
                           <div className="flex items-center gap-1 font-mono-tac text-[8px] font-extrabold uppercase tracking-wider text-white/55 leading-none">
                             <Shield className="w-2.5 h-2.5 text-white/70 shrink-0" />
-                            PASSIVE TRAIT
+                            {translate(lang, 'op_passive')}
                           </div>
                           <div className="font-display-tac text-[13px] font-extrabold uppercase tracking-wide text-white mt-1 leading-tight">
                             {previewOp.traitName}
@@ -1460,7 +1464,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                               style={{ color: previewOp.accentColor }}
                             >
                               <Zap className="w-2.5 h-2.5 shrink-0" />
-                              ULTIMATE
+                              {translate(lang, 'op_ultimate')}
                             </span>
                             <span
                               className="font-mono-tac text-[8px] font-extrabold px-1 py-[1px] rounded-[2px] bg-black/60 border"
@@ -1488,8 +1492,8 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                       {isUnlocked ? (
                         isSelected ? (
                           <div className="w-full py-2 px-3 rounded-[4px] bg-[#c9df42]/18 border border-[#c9df42] text-[#c9df42] font-display-tac text-[14px] font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-[0_0_16px_rgba(201,223,66,0.22)]">
-                            <Check className="w-4 h-4" />
-                            CURRENTLY DEPLOYED
+                            <Check className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{translate(lang, 'op_active')}</span>
                           </div>
                         ) : (
                           <button
@@ -1497,7 +1501,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                             onClick={() => handleSelectOperator(previewOp)}
                             className="vz-press w-full py-2 px-3 rounded-[4px] bg-[#c9df42] hover:bg-[#d6eb4f] border border-[#e3f567] text-[#090c0e] font-display-tac text-[15px] font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-[0_0_18px_rgba(201,223,66,0.3)] cursor-pointer transition-colors"
                           >
-                            DEPLOY {previewOp.callsign}
+                            {translate(lang, 'op_deploy')} {previewOp.callsign}
                           </button>
                         )
                       ) : (
@@ -1516,7 +1520,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                             >
                               <span className="font-mono-tac text-[10.5px] font-extrabold inline-flex items-center gap-1 leading-none">
                                 <Coins className="w-3 h-3" />
-                                UNLOCK · {previewOp.costCredits} CR
+                                {translate(lang, 'op_unlock')} · {previewOp.costCredits} CR
                               </span>
                               {creditsNeeded > 0 && (
                                 <span className="font-mono-tac text-[8.5px] font-bold text-[#e37364] mt-0.5 leading-none">
@@ -1539,7 +1543,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                             >
                               <span className="font-mono-tac text-[10.5px] font-extrabold inline-flex items-center gap-1 leading-none">
                                 <Gem className="w-3 h-3" />
-                                UNLOCK · {previewOp.costGems} GEMS
+                                {translate(lang, 'op_unlock')} · {previewOp.costGems} GEMS
                               </span>
                               {gemsNeeded > 0 && (
                                 <span className="font-mono-tac text-[8.5px] font-bold text-[#e37364] mt-0.5 leading-none">
