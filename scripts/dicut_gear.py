@@ -31,8 +31,17 @@ ITEMS = [
     "vibro_blade",
     "breach_axe",
     "exo_plate",
+    "stealth_vest",
+    "juggernaut_rig",
+    "tac_helmet",
+    "nvg_visor",
     "drone",
     "medkit",
+    "cryo_module",
+    "ap_chip",
+    "overclock_chip",
+    "combat_boots",
+    "magnetic_boots",
 ]
 
 

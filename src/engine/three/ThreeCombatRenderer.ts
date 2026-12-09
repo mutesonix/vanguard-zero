@@ -14,7 +14,9 @@ import {
   createAcidPoolMaterial,
   createCryoZoneMaterial,
   createEmpPulseMaterial,
+  createFireballExplosionMaterial,
   createFlashlightConeMaterial,
+  createLightningBoltMaterial,
   createReloadArcMaterial,
   createTelegraphRingMaterial,
   createTracerMaterial,
@@ -34,9 +36,12 @@ import type {
   RenderEmpPulse,
   RenderEnemyState,
   RenderHazardState,
+  RenderLightningBolt,
   RenderMeleeSlash,
+  RenderMeteorStrike,
   RenderMortarState,
   RenderObstacleState,
+  RenderOrbitalBlade,
   RenderPickupState,
   RenderPlayerState,
   RenderShellState,
@@ -58,6 +63,9 @@ const MAX_SMOKE_PUFFS = 120;
 const MAX_SMOKE_TRAILS = 36;
 const MAX_EMP_PULSES = 8;
 const MAX_MELEE_SLASHES = 6;
+const MAX_LIGHTNING_BOLTS = 16;
+const MAX_ORBITAL_BLADES = 5;
+const MAX_METEORS = 8;
 const MAX_ACID_POOLS = 16;
 const MAX_CRYO_ZONES = 12;
 const DUST_COUNT = 260;
@@ -116,6 +124,21 @@ interface EmpPulseSlot {
 interface MeleeSlashSlot {
   mesh: THREE.Mesh;
   material: THREE.MeshBasicMaterial;
+}
+
+interface LightningBoltSlot {
+  mesh: THREE.Mesh;
+  material: THREE.ShaderMaterial;
+}
+
+interface MeteorPoolSlot {
+  fallGroup: THREE.Group;
+  trailMesh: THREE.Mesh;
+  trailMat: THREE.MeshBasicMaterial;
+  domeMesh: THREE.Mesh;
+  domeMat: THREE.ShaderMaterial;
+  ringMesh: THREE.Mesh;
+  ringMat: THREE.ShaderMaterial;
 }
 
 interface DroneVisual {
@@ -384,7 +407,14 @@ export class ThreeCombatRenderer {
   private obstacleMap = new Map<number, ObstacleRig>();
   private enemyMap = new Map<
     number,
-    { kind: RenderEnemyState['kind']; bossVariant?: 0 | 1 | 2; rig: EnemyRig }
+    {
+      kind: RenderEnemyState['kind'];
+      bossVariant?: 0 | 1 | 2;
+      rig: EnemyRig;
+      flameGroup: THREE.Group;
+      flameOuter: THREE.Mesh;
+      flameInner: THREE.Mesh;
+    }
   >();
   private droneMap = new Map<number, DroneVisual>();
   private pickupMap = new Map<number, { kind: RenderPickupState['kind']; group: THREE.Group }>();
@@ -411,6 +441,16 @@ export class ThreeCombatRenderer {
   private cryoZonePool: HazardPoolSlot[] = [];
   private empPulsePool: EmpPulseSlot[] = [];
   private meleeSlashPool: MeleeSlashSlot[] = [];
+  private lightningBoltPool: LightningBoltSlot[] = [];
+  private orbitalBladePool: THREE.Group[] = [];
+  private meteorPool: MeteorPoolSlot[] = [];
+  private sharedBladeGeoms: THREE.BufferGeometry[] = [];
+  private sharedBladeMats: THREE.Material[] = [];
+  private sharedMeteorGeoms: THREE.BufferGeometry[] = [];
+  private sharedMeteorMats: THREE.Material[] = [];
+  private sharedFlameGeom: THREE.ConeGeometry;
+  private sharedFlameOuterMat: THREE.MeshBasicMaterial;
+  private sharedFlameInnerMat: THREE.MeshBasicMaterial;
 
   // Instanced VFX meshes
   private shellInstanced: THREE.InstancedMesh;
@@ -766,6 +806,161 @@ export class ThreeCombatRenderer {
       mesh.renderOrder = 5;
       this.scene.add(mesh);
       this.meleeSlashPool.push({ mesh, material });
+    }
+
+    // Pre-allocated Tesla Lightning Bolt pool (16 meshes, zero per-frame allocations)
+    for (let i = 0; i < MAX_LIGHTNING_BOLTS; i++) {
+      const material = createLightningBoltMaterial();
+      const mesh = new THREE.Mesh(this.unitPlaneXZ, material);
+      mesh.position.y = 0.85;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 6;
+      this.scene.add(mesh);
+      this.lightningBoltPool.push({ mesh, material });
+    }
+
+    // Pre-allocated 3D APS Micro-Interceptor Pod pool (5 meshes)
+    const podChassisGeom = new THREE.BoxGeometry(0.46, 0.16, 0.54);
+    const podCowlGeom = new THREE.BoxGeometry(0.28, 0.10, 0.34);
+    const podOpticGeom = new THREE.BoxGeometry(0.24, 0.07, 0.08);
+    const podFinGeom = new THREE.BoxGeometry(0.14, 0.05, 0.28);
+    this.sharedBladeGeoms.push(podChassisGeom, podCowlGeom, podOpticGeom, podFinGeom);
+
+    const podHullMat = new THREE.MeshStandardMaterial({
+      color: 0x363e45,
+      metalness: 0.85,
+      roughness: 0.28,
+    });
+    const podOpticMat = new THREE.MeshStandardMaterial({
+      color: 0xc9df42,
+      emissive: 0xc9df42,
+      emissiveIntensity: 1.75,
+      metalness: 0.3,
+      roughness: 0.2,
+    });
+    this.sharedBladeMats.push(podHullMat, podOpticMat);
+
+    for (let i = 0; i < MAX_ORBITAL_BLADES; i++) {
+      const group = new THREE.Group();
+      const chassis = new THREE.Mesh(podChassisGeom, podHullMat);
+      const cowl = new THREE.Mesh(podCowlGeom, podHullMat);
+      cowl.position.set(0, 0.11, -0.02);
+      const optic = new THREE.Mesh(podOpticGeom, podOpticMat);
+      optic.position.set(0, 0.02, 0.26);
+      const finL = new THREE.Mesh(podFinGeom, podHullMat);
+      finL.position.set(-0.28, 0.02, -0.08);
+      finL.rotation.z = 0.25;
+      const finR = new THREE.Mesh(podFinGeom, podHullMat);
+      finR.position.set(0.28, 0.02, -0.08);
+      finR.rotation.z = -0.25;
+      group.add(chassis, cowl, optic, finL, finR);
+      group.position.y = 1.02;
+      group.visible = false;
+      this.scene.add(group);
+      this.orbitalBladePool.push(group);
+    }
+
+    // Pre-allocated JDAM Airstrike Missile & Volumetric Fireball Dome pool (8 slots)
+    const missileBodyGeom = new THREE.CylinderGeometry(0.16, 0.18, 1.35, 10);
+    const missileConeGeom = new THREE.ConeGeometry(0.16, 0.52, 10);
+    const missileFinGeom = new THREE.BoxGeometry(0.50, 0.32, 0.04);
+    const meteorTrailGeom = new THREE.ConeGeometry(0.24, 3.4, 10);
+    const meteorDomeGeom = new THREE.SphereGeometry(1, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.55);
+    this.sharedMeteorGeoms.push(
+      missileBodyGeom,
+      missileConeGeom,
+      missileFinGeom,
+      meteorTrailGeom,
+      meteorDomeGeom
+    );
+
+    const missileBodyMat = new THREE.MeshStandardMaterial({
+      color: 0x3b444b,
+      metalness: 0.85,
+      roughness: 0.28,
+    });
+    const missileTipMat = new THREE.MeshStandardMaterial({
+      color: 0xff5a1f,
+      emissive: 0xff4510,
+      emissiveIntensity: 1.4,
+      metalness: 0.4,
+      roughness: 0.3,
+    });
+    this.sharedMeteorMats.push(missileBodyMat, missileTipMat);
+
+    // Shared 3D Flame geometries & materials for burning enemies
+    this.sharedFlameGeom = new THREE.ConeGeometry(0.32, 0.95, 7);
+    this.sharedFlameGeom.translate(0, 0.45, 0);
+    this.sharedFlameOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xff5a14,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.sharedFlameInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xffd95e,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+
+    for (let i = 0; i < MAX_METEORS; i++) {
+      const fallGroup = new THREE.Group();
+      const body = new THREE.Mesh(missileBodyGeom, missileBodyMat);
+      const tip = new THREE.Mesh(missileConeGeom, missileTipMat);
+      tip.position.y = -0.92;
+      tip.rotation.x = Math.PI;
+      const finA = new THREE.Mesh(missileFinGeom, missileBodyMat);
+      finA.position.y = 0.48;
+      const finB = new THREE.Mesh(missileFinGeom, missileBodyMat);
+      finB.position.y = 0.48;
+      finB.rotation.y = Math.PI * 0.5;
+      fallGroup.add(body, tip, finA, finB);
+      fallGroup.visible = false;
+      this.scene.add(fallGroup);
+
+      const trailMat = new THREE.MeshBasicMaterial({
+        color: 0xff8c30,
+        transparent: true,
+        opacity: 0.76,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const trailMesh = new THREE.Mesh(meteorTrailGeom, trailMat);
+      trailMesh.visible = false;
+      trailMesh.frustumCulled = false;
+      this.scene.add(trailMesh);
+
+      const domeMat = createFireballExplosionMaterial();
+      const domeMesh = new THREE.Mesh(meteorDomeGeom, domeMat);
+      domeMesh.visible = false;
+      domeMesh.frustumCulled = false;
+      domeMesh.renderOrder = 6;
+      this.scene.add(domeMesh);
+
+      const ringMat = createTelegraphRingMaterial(0xff6b24);
+      const ringMesh = new THREE.Mesh(this.unitPlaneXZ, ringMat);
+      ringMesh.position.y = 0.08;
+      ringMesh.visible = false;
+      ringMesh.frustumCulled = false;
+      ringMesh.renderOrder = 3;
+      this.scene.add(ringMesh);
+
+      this.meteorPool.push({
+        fallGroup,
+        trailMesh,
+        trailMat,
+        domeMesh,
+        domeMat,
+        ringMesh,
+        ringMat,
+      });
     }
 
     // 11. Instanced VFX Meshes (Shells, Sparks, Wet Ichor, Smoke Puffs)
@@ -2165,7 +2360,7 @@ export class ThreeCombatRenderer {
 
     // 4. Sync Battlefield Entities (zero-GC Map lifecycle)
     this.syncObstacles(state.obstacles, state.arenaW, state.arenaH);
-    this.syncEnemies(state.enemies, state.arenaW, state.arenaH, safeDt);
+    this.syncEnemies(state.enemies, state.arenaW, state.arenaH, state.runTime, safeDt);
     this.syncDrones(state.drones, state.arenaW, state.arenaH, state.runTime, safeDt);
     this.syncPickups(state.pickups, state.arenaW, state.arenaH);
     this.syncDecals(state.decals, state.arenaW, state.arenaH);
@@ -2177,6 +2372,9 @@ export class ThreeCombatRenderer {
     this.syncSmokeTrails(state.smokeTrails, state.arenaW, state.arenaH);
     this.syncEmpPulses(state.empPulses, state.arenaW, state.arenaH, state.runTime);
     this.syncMeleeSlashes(state.meleeSlashes, state.arenaW, state.arenaH);
+    this.syncLightningBolts(state.lightningBolts, state.arenaW, state.arenaH, state.runTime);
+    this.syncOrbitalBlades(state.orbitalBlades, state.arenaW, state.arenaH, state.runTime);
+    this.syncMeteors(state.meteors, state.arenaW, state.arenaH, state.runTime);
     this.syncShells(state.shells, state.arenaW, state.arenaH);
     this.syncSparks(state.sparks, state.arenaW, state.arenaH);
 
@@ -2514,6 +2712,7 @@ export class ThreeCombatRenderer {
     enemies: RenderEnemyState[],
     arenaW: number,
     arenaH: number,
+    runTime: number,
     dt: number
   ): void {
     this.activeIds.clear();
@@ -2530,14 +2729,51 @@ export class ThreeCombatRenderer {
         }
         const rig = createEnemyRig(e.kind, e.radius * SCALE, e.bossVariant);
         rig.group.scale.setScalar(1.32);
+
+        const flameGroup = new THREE.Group();
+        const flameOuter = new THREE.Mesh(this.sharedFlameGeom, this.sharedFlameOuterMat);
+        const flameInner = new THREE.Mesh(this.sharedFlameGeom, this.sharedFlameInnerMat);
+        flameInner.scale.set(0.62, 0.74, 0.62);
+        flameGroup.add(flameOuter, flameInner);
+        flameGroup.visible = false;
+        rig.group.add(flameGroup);
+
         this.scene.add(rig.group);
-        entry = { kind: e.kind, bossVariant: e.bossVariant, rig };
+        entry = {
+          kind: e.kind,
+          bossVariant: e.bossVariant,
+          rig,
+          flameGroup,
+          flameOuter,
+          flameInner,
+        };
         this.enemyMap.set(e.id, entry);
       }
 
       entry.rig.update(e, dt);
       entry.rig.group.position.x = this.toWorldX(e.x, arenaW);
       entry.rig.group.position.z = this.toWorldZ(e.y, arenaH);
+
+      if (e.burning) {
+        entry.flameGroup.visible = true;
+        entry.flameGroup.position.y = Math.max(0.45, e.radius * SCALE * 0.68);
+        const t = runTime * 15 + e.id * 1.9;
+        const baseScale = Math.max(0.85, e.radius * SCALE * 0.68);
+        entry.flameOuter.scale.set(
+          baseScale * (0.9 + Math.sin(t) * 0.18),
+          baseScale * (0.95 + Math.cos(t * 1.37) * 0.25),
+          baseScale * (0.9 + Math.cos(t * 0.9) * 0.18)
+        );
+        entry.flameOuter.rotation.y = t * 0.45;
+        entry.flameInner.scale.set(
+          baseScale * 0.6 * (0.9 + Math.cos(t * 1.2) * 0.16),
+          baseScale * 0.72 * (0.95 + Math.sin(t * 1.65) * 0.22),
+          baseScale * 0.6 * (0.9 + Math.sin(t * 1.1) * 0.16)
+        );
+        entry.flameInner.rotation.y = -t * 0.65;
+      } else {
+        entry.flameGroup.visible = false;
+      }
     }
 
     for (const [id, entry] of this.enemyMap.entries()) {
@@ -3009,6 +3245,142 @@ export class ThreeCombatRenderer {
 
     for (let i = used; i < MAX_MELEE_SLASHES; i++) {
       this.meleeSlashPool[i].mesh.visible = false;
+    }
+  }
+
+  private syncLightningBolts(
+    bolts: RenderLightningBolt[] | undefined,
+    arenaW: number,
+    arenaH: number,
+    runTime: number
+  ): void {
+    let used = 0;
+
+    if (bolts && bolts.length > 0) {
+      const count = Math.min(bolts.length, MAX_LIGHTNING_BOLTS);
+      for (let i = 0; i < count; i++) {
+        const b = bolts[i];
+        const life = clamp(b.lifeRatio, 0, 1);
+        if (life <= 0.01) continue;
+
+        const wx0 = this.toWorldX(b.x0, arenaW);
+        const wz0 = this.toWorldZ(b.y0, arenaH);
+        const wx1 = this.toWorldX(b.x1, arenaW);
+        const wz1 = this.toWorldZ(b.y1, arenaH);
+        const dx = wx1 - wx0;
+        const dz = wz1 - wz0;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.05) continue;
+
+        const slot = this.lightningBoltPool[used++];
+        slot.mesh.visible = true;
+        slot.mesh.position.set((wx0 + wx1) * 0.5, 0.85, (wz0 + wz1) * 0.5);
+        slot.mesh.rotation.set(0, -Math.atan2(dz, dx), 0);
+        slot.mesh.scale.set(len, 1, 1.85);
+
+        const u = slot.material.uniforms;
+        if (u.uTime) u.uTime.value = runTime;
+        if (u.uLife) u.uLife.value = life;
+        if (u.uSeed) u.uSeed.value = i * 2.71;
+      }
+    }
+
+    for (let i = used; i < MAX_LIGHTNING_BOLTS; i++) {
+      this.lightningBoltPool[i].mesh.visible = false;
+    }
+  }
+
+  private syncOrbitalBlades(
+    blades: RenderOrbitalBlade[] | undefined,
+    arenaW: number,
+    arenaH: number,
+    runTime: number
+  ): void {
+    let used = 0;
+
+    if (blades && blades.length > 0) {
+      const count = Math.min(blades.length, MAX_ORBITAL_BLADES);
+      for (let i = 0; i < count; i++) {
+        const bl = blades[i];
+        const group = this.orbitalBladePool[used++];
+        group.visible = true;
+        group.position.set(
+          this.toWorldX(bl.x, arenaW),
+          0.95 + Math.sin(runTime * 6 + i * 1.4) * 0.08,
+          this.toWorldZ(bl.y, arenaH)
+        );
+        group.rotation.set(0.14, bl.angle, 0);
+      }
+    }
+
+    for (let i = used; i < MAX_ORBITAL_BLADES; i++) {
+      this.orbitalBladePool[i].visible = false;
+    }
+  }
+
+  private syncMeteors(
+    meteors: RenderMeteorStrike[] | undefined,
+    arenaW: number,
+    arenaH: number,
+    runTime: number
+  ): void {
+    let used = 0;
+
+    if (meteors && meteors.length > 0) {
+      const count = Math.min(meteors.length, MAX_METEORS);
+      for (let i = 0; i < count; i++) {
+        const m = meteors[i];
+        const slot = this.meteorPool[used++];
+        const wx = this.toWorldX(m.x, arenaW);
+        const wz = this.toWorldZ(m.y, arenaH);
+        const worldR = Math.max(1.2, m.radius * SCALE);
+
+        if (m.progress < 1.0) {
+          const p = clamp(m.progress, 0, 1);
+          const fallY = (1 - p * p) * 22.0 + 0.95;
+
+          slot.fallGroup.visible = true;
+          slot.fallGroup.position.set(wx, fallY, wz);
+          slot.fallGroup.rotation.y = runTime * 4.5 + i;
+
+          slot.trailMesh.visible = true;
+          slot.trailMesh.position.set(wx, fallY + 2.35, wz);
+          const plumePulse = 0.88 + Math.sin(runTime * 34 + i) * 0.16;
+          slot.trailMesh.scale.set(plumePulse, 1.0 + Math.sin(runTime * 28) * 0.15, plumePulse);
+
+          slot.ringMesh.visible = true;
+          slot.ringMesh.position.set(wx, 0.08, wz);
+          slot.ringMesh.scale.set(worldR * 2.0, 1, worldR * 2.0);
+          const ru = slot.ringMat.uniforms;
+          if (ru.uProgress) ru.uProgress.value = p;
+          if (ru.uTime) ru.uTime.value = runTime;
+
+          slot.domeMesh.visible = false;
+        } else {
+          const detProg = clamp((m.progress - 1.0) / 0.5, 0, 1);
+          slot.fallGroup.visible = false;
+          slot.trailMesh.visible = false;
+          slot.ringMesh.visible = false;
+
+          slot.domeMesh.visible = true;
+          slot.domeMesh.position.set(wx, 0.05, wz);
+          const domeScale = worldR * (0.45 + detProg * 0.62);
+          slot.domeMesh.scale.set(domeScale, domeScale * 0.78, domeScale);
+
+          const du = slot.domeMat.uniforms;
+          if (du.uTime) du.uTime.value = runTime;
+          if (du.uProgress) du.uProgress.value = detProg;
+          if (du.uSeed) du.uSeed.value = i * 4.33;
+        }
+      }
+    }
+
+    for (let i = used; i < MAX_METEORS; i++) {
+      const slot = this.meteorPool[i];
+      slot.fallGroup.visible = false;
+      slot.trailMesh.visible = false;
+      slot.domeMesh.visible = false;
+      slot.ringMesh.visible = false;
     }
   }
 
@@ -3753,6 +4125,39 @@ export class ThreeCombatRenderer {
       slot.material.dispose();
     }
     this.meleeSlashPool.length = 0;
+
+    for (const slot of this.lightningBoltPool) {
+      this.scene.remove(slot.mesh);
+      slot.material.dispose();
+    }
+    this.lightningBoltPool.length = 0;
+
+    for (const group of this.orbitalBladePool) {
+      this.scene.remove(group);
+    }
+    this.orbitalBladePool.length = 0;
+    for (const g of this.sharedBladeGeoms) g.dispose();
+    for (const m of this.sharedBladeMats) m.dispose();
+    this.sharedBladeGeoms.length = 0;
+    this.sharedBladeMats.length = 0;
+
+    for (const slot of this.meteorPool) {
+      this.scene.remove(slot.fallGroup);
+      this.scene.remove(slot.trailMesh);
+      this.scene.remove(slot.domeMesh);
+      this.scene.remove(slot.ringMesh);
+      slot.trailMat.dispose();
+      slot.domeMat.dispose();
+      slot.ringMat.dispose();
+    }
+    this.meteorPool.length = 0;
+    for (const g of this.sharedMeteorGeoms) g.dispose();
+    for (const m of this.sharedMeteorMats) m.dispose();
+    this.sharedMeteorGeoms.length = 0;
+    this.sharedMeteorMats.length = 0;
+    this.sharedFlameGeom.dispose();
+    this.sharedFlameOuterMat.dispose();
+    this.sharedFlameInnerMat.dispose();
 
     // Dispose remaining scene objects
     disposeObject3D(this.scene);

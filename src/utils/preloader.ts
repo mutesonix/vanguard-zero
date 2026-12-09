@@ -1,9 +1,11 @@
 export const PRELOAD_ASSETS: { url: string; stage: string }[] = [
   { url: '/assets/lobby-operator-snow.jpg', stage: 'LOADING VISUALS' },
   { url: '/assets/auth-outpost-snow.jpg', stage: 'LOADING VISUALS' },
+  { url: '/assets/operators/vanguard_cutout.png', stage: 'LOADING VISUALS' },
   { url: '/assets/operators/ghost.jpg', stage: 'LOADING VISUALS' },
   { url: '/assets/operators/ironclad.jpg', stage: 'LOADING VISUALS' },
   { url: '/assets/operators/valkyrie.jpg', stage: 'LOADING VISUALS' },
+  { url: '/assets/maps/sector_bg_01.jpg', stage: 'LOADING SECTOR MAPS' },
   { url: '/assets/maps/sector_01_snow_perimeter.jpg', stage: 'LOADING SECTOR MAPS' },
   { url: '/assets/maps/sector_02_snow_airfield.jpg', stage: 'LOADING SECTOR MAPS' },
   { url: '/assets/maps/sector_03_snow_bunker.jpg', stage: 'LOADING SECTOR MAPS' },
@@ -16,8 +18,17 @@ export const PRELOAD_ASSETS: { url: string; stage: string }[] = [
   { url: '/assets/gear/vibro_blade.png', stage: 'LOADING ARMORY' },
   { url: '/assets/gear/breach_axe.png', stage: 'LOADING ARMORY' },
   { url: '/assets/gear/exo_plate.png', stage: 'LOADING ARMORY' },
+  { url: '/assets/gear/stealth_vest.png', stage: 'LOADING ARMORY' },
+  { url: '/assets/gear/juggernaut_rig.png', stage: 'LOADING ARMORY' },
+  { url: '/assets/gear/tac_helmet.png', stage: 'LOADING ARMORY' },
+  { url: '/assets/gear/nvg_visor.png', stage: 'LOADING ARMORY' },
   { url: '/assets/gear/drone.png', stage: 'LOADING ARMORY' },
   { url: '/assets/gear/medkit.png', stage: 'LOADING ARMORY' },
+  { url: '/assets/gear/cryo_module.png', stage: 'LOADING ARMORY' },
+  { url: '/assets/gear/ap_chip.png', stage: 'LOADING ARMORY' },
+  { url: '/assets/gear/overclock_chip.png', stage: 'LOADING ARMORY' },
+  { url: '/assets/gear/combat_boots.png', stage: 'LOADING ARMORY' },
+  { url: '/assets/gear/magnetic_boots.png', stage: 'LOADING ARMORY' },
 ];
 
 export const PRELOADED_IMAGES = new Map<string, HTMLImageElement>();

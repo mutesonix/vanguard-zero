@@ -11,6 +11,7 @@ import {
   getGearUpgradeCost,
   getOperatorXpForLevel,
   getTalentRollCost,
+  isSectorUnlocked,
 } from '../data/gameData';
 import type {
   GearCategory,
@@ -153,7 +154,11 @@ export function normalizeSaveData(raw: unknown): PlayerSaveData {
     obsidianPity: Math.min(OBSIDIAN_PITY_LIMIT, toNonNegInt(obj.obsidianPity, 0)),
     selectedOperator,
     unlockedOperators,
-    selectedSector: Math.max(0, Math.min(2, toNonNegInt(obj.selectedSector, 0))),
+    selectedSector: (() => {
+      const rawSec = Math.max(0, Math.min(2, toNonNegInt(obj.selectedSector, 0)));
+      const hw = toNonNegInt(obj.highestWave, 0);
+      return isSectorUnlocked(rawSec, hw) ? rawSec : 0;
+    })(),
     purchasedPacks,
     claimedMilestones,
     highestWave: toNonNegInt(obj.highestWave, 0),

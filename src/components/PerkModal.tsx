@@ -30,6 +30,10 @@ const PERK_VISUAL_TAG: Record<PerkId, string> = {
   flak_vest: 'FLAK ARMOR',
   incendiary_tracers: 'THERMITE',
   laser_targeter: 'CRIT OPTICS',
+  chain_tesla: 'CHAIN ARC',
+  blade_orbit: 'SAW ORBIT',
+  meteor_strike: 'METEOR STRIKE',
+  plasma_nova: 'KILL NOVA',
 };
 
 const PERK_SHORT_EFFECT: Record<PerkId, string> = {
@@ -48,6 +52,10 @@ const PERK_SHORT_EFFECT: Record<PerkId, string> = {
   flak_vest: '+30% HP · +4 Armor · Heal 30%',
   incendiary_tracers: 'Ignites targets (3s burn)',
   laser_targeter: '+14% Crit · +35% Crit DMG',
+  chain_tesla: 'Hits arc lightning to 2 nearby bugs',
+  blade_orbit: 'Orbiting APS pods shred close bugs',
+  meteor_strike: 'Laser-guided 105mm airstrikes on packs',
+  plasma_nova: 'Kills detonate plasma shrapnel burst',
 };
 
 const STAGGER_CLASS = ['vz-stagger-1', 'vz-stagger-2', 'vz-stagger-3', 'vz-stagger-4'] as const;
@@ -125,18 +133,47 @@ export const PerkModal: React.FC<PerkModalProps> = ({
 
                   {/* Main Body */}
                   <div className="min-w-0 flex-1">
-                    {/* Top Row: 2-Word Action Pill + Stack Dots */}
+                    {/* Top Row: 2-Word Action Pill + Rarity Pill + Stack Dots */}
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <span
-                        className="font-mono-tac text-[10px] font-extrabold px-1.5 py-[2px] rounded-[2px] border tracking-[0.1em] uppercase leading-none"
-                        style={{
-                          borderColor: accent.border,
-                          backgroundColor: accent.bg,
-                          color: accent.color,
-                        }}
-                      >
-                        {visualTag}
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="font-mono-tac text-[10px] font-extrabold px-1.5 py-[2px] rounded-[2px] border tracking-[0.1em] uppercase leading-none shrink-0"
+                          style={{
+                            borderColor: accent.border,
+                            backgroundColor: accent.bg,
+                            color: accent.color,
+                          }}
+                        >
+                          {visualTag}
+                        </span>
+
+                        {perk.rarity === 'meta' && (
+                          <span
+                            className="font-mono-tac text-[9px] font-extrabold px-1.5 py-[2px] rounded-[2px] border tracking-[0.08em] uppercase leading-none shrink-0"
+                            style={{
+                              color: '#ffd966',
+                              borderColor: 'rgba(255, 217, 102, 0.72)',
+                              backgroundColor: 'rgba(255, 217, 102, 0.16)',
+                              boxShadow: '0 0 10px rgba(255, 217, 102, 0.32)',
+                            }}
+                          >
+                            ★ META
+                          </span>
+                        )}
+
+                        {perk.rarity === 'rare' && (
+                          <span
+                            className="font-mono-tac text-[9px] font-extrabold px-1.5 py-[2px] rounded-[2px] border tracking-[0.08em] uppercase leading-none shrink-0"
+                            style={{
+                              color: '#7ec8ff',
+                              borderColor: 'rgba(126, 200, 255, 0.55)',
+                              backgroundColor: 'rgba(126, 200, 255, 0.14)',
+                            }}
+                          >
+                            RARE
+                          </span>
+                        )}
+                      </div>
 
                       {/* Stack Dots (●●○) */}
                       <div className="flex items-center gap-1 shrink-0" aria-label={`Stack ${currentStacks} of ${perk.maxStacks}`}>

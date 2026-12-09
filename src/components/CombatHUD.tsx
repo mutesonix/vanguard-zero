@@ -9,6 +9,7 @@ import {
   Skull,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import { FIELD_PERKS, TIER_STYLES } from '../data/gameData';
 import type {
@@ -29,6 +30,7 @@ export interface CombatHUDProps {
   onToggleCameraMode?: () => void;
   onOpenSettings?: () => void;
   onRetreatToBase: () => void;
+  onTriggerUltimate?: () => void;
 }
 
 const PERK_BY_ID = new Map(FIELD_PERKS.map((p) => [p.id, p]));
@@ -43,6 +45,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
   onToggleCameraMode,
   onOpenSettings,
   onRetreatToBase,
+  onTriggerUltimate,
 }) => {
   const hpPct = Math.max(0, Math.min(100, (snapshot.hp / Math.max(1, snapshot.maxHp)) * 100));
   const xpPct = Math.max(
@@ -226,9 +229,10 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
 
       {/* BOTTOM TACTICAL STATUS STRIP */}
       <div className="flex flex-col gap-1.5">
-        {/* Compact Active Field Perk Micro-Chips with Crisp Skill Icons */}
-        {perkEntries.length > 0 && (
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1">
+        {/* Perks + Tactical Ultimate Button Row */}
+        <div className="flex items-end justify-between gap-2">
+          {/* Compact Active Field Perk Micro-Chips with Crisp Skill Icons */}
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1 min-w-0 flex-1">
             {perkEntries.map(([id, count]) => {
               const def = PERK_BY_ID.get(id);
               const accent = getPerkAccent(id);
@@ -250,7 +254,76 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
               );
             })}
           </div>
-        )}
+
+          {/* Tactical Ultimate Button (Bottom-Right above HP/Ammo strip) */}
+          {(() => {
+            const isUltActive = snapshot.ultimateActiveTimer > 0;
+            const isUltReady = !isUltActive && snapshot.ultimateCooldown <= 0;
+            const ultChargePct =
+              snapshot.ultimateMaxCooldown > 0
+                ? Math.max(
+                    0,
+                    Math.min(100, (1 - snapshot.ultimateCooldown / snapshot.ultimateMaxCooldown) * 100)
+                  )
+                : 100;
+
+            return (
+              <button
+                type="button"
+                onClick={onTriggerUltimate}
+                disabled={!isUltReady}
+                title={`${snapshot.ultimateName} [E / Space]`}
+                className={[
+                  'pointer-events-auto relative overflow-hidden shrink-0 rounded-[2px] border px-2.5 py-1.5 flex items-center gap-1.5 transition-all select-none',
+                  isUltActive
+                    ? 'border-[#ffd966] bg-[#2a240e]/90 text-[#ffd966] shadow-[0_0_16px_rgba(255,217,102,0.55)] animate-pulse cursor-default'
+                    : isUltReady
+                      ? 'vz-press border-[#c9df42] bg-gradient-to-r from-[#242c11]/95 to-[#1b220d]/95 text-[#e6f573] shadow-[0_0_16px_rgba(201,223,66,0.45)] hover:border-[#ffd966] hover:text-[#ffd966] cursor-pointer'
+                      : 'border-white/15 bg-[#0d1113]/85 text-white/60 cursor-not-allowed',
+                ].join(' ')}
+              >
+                {/* Cooldown charge fill bar */}
+                {!isUltActive && !isUltReady && (
+                  <div
+                    className="absolute inset-y-0 left-0 bg-[#c9df42]/18 transition-all duration-150"
+                    style={{ width: `${ultChargePct}%` }}
+                  />
+                )}
+                <Zap
+                  className={[
+                    'relative z-10 h-3.5 w-3.5 shrink-0',
+                    isUltActive
+                      ? 'text-[#ffd966]'
+                      : isUltReady
+                        ? 'text-[#c9df42]'
+                        : 'text-white/40',
+                  ].join(' ')}
+                />
+                <div className="relative z-10 flex flex-col items-start leading-none">
+                  <span className="font-display-tac text-[11px] font-extrabold tracking-wider uppercase">
+                    {snapshot.ultimateName}
+                  </span>
+                  <span
+                    className={[
+                      'font-mono-tac mt-0.5 text-[8.5px] font-bold tracking-wider uppercase',
+                      isUltActive
+                        ? 'text-[#ffd966]'
+                        : isUltReady
+                          ? 'text-[#c9df42]'
+                          : 'text-white/50',
+                    ].join(' ')}
+                  >
+                    {isUltActive
+                      ? `ACTIVE · ${snapshot.ultimateActiveTimer.toFixed(1)}s`
+                      : isUltReady
+                        ? 'READY'
+                        : `${Math.ceil(snapshot.ultimateCooldown)}s`}
+                  </span>
+                </div>
+              </button>
+            );
+          })()}
+        </div>
 
         {/* Ultra-Clean Smoked-Glass Telemetry Strip */}
         <div className="cod-glass rounded-[2px] px-2.5 py-2">

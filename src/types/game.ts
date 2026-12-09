@@ -112,7 +112,13 @@ export type PerkId =
   | 'piercing_sabot'
   | 'multishot_burst'
   | 'vampiric_siphon'
-  | 'emp_shockwave';
+  | 'emp_shockwave'
+  | 'chain_tesla'
+  | 'blade_orbit'
+  | 'meteor_strike'
+  | 'plasma_nova';
+
+export type PerkRarity = 'common' | 'rare' | 'meta';
 
 export interface FieldPerkDefinition {
   id: PerkId;
@@ -122,6 +128,8 @@ export interface FieldPerkDefinition {
   description: string;
   maxStacks: number;
   category: 'BALLISTICS' | 'ORDNANCE' | 'SUPPORT' | 'SURVIVAL';
+  rarity?: PerkRarity;
+  weight?: number;
 }
 
 export interface OperatorDefinition {
@@ -129,6 +137,7 @@ export interface OperatorDefinition {
   callsign: string;
   role: string;
   portraitPath: string;
+  cutoutPath: string;
   traitName: string;
   traitSummary: string;
   costCredits?: number;
@@ -142,6 +151,9 @@ export interface OperatorDefinition {
   armorPenBonus: number;
   flatArmorBonus: number;
   startsWithFreePerk?: boolean;
+  ultimateName: string;
+  ultimateSummary: string;
+  ultimateCooldown: number;
 }
 
 export interface TalentDefinition {
@@ -226,6 +238,10 @@ export interface CombatHudSnapshot {
   chatter: RadioChatter | null;
   weaponLabel: string;
   weaponTier: GearTier;
+  ultimateName: string;
+  ultimateCooldown: number;
+  ultimateMaxCooldown: number;
+  ultimateActiveTimer: number;
 }
 
 export type RouletteRewardKind =
@@ -293,6 +309,19 @@ export interface OperationMilestoneDef {
   rewardParts: number;
   rewardGems?: number;
   rewardGear?: { kind: GearKind; tier: GearTier };
+}
+
+export interface AlienCodexEntry {
+  id: string;
+  code: string;
+  name: string;
+  classification: 'HOSTILE' | 'APEX BOSS';
+  threat: 'LOW' | 'MODERATE' | 'HIGH' | 'EXTREME';
+  unlockWave: number;
+  imagePath: string;
+  accentColor: string;
+  trait: string;
+  tacticalTip: string;
 }
 
 export type AppScreen = 'auth' | 'base' | 'combat';

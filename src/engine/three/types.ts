@@ -213,6 +213,27 @@ export interface RenderMeleeSlash {
   heavy: boolean;
 }
 
+export interface RenderOrbitalBlade {
+  x: number;
+  y: number;
+  angle: number;
+}
+
+export interface RenderMeteorStrike {
+  x: number;
+  y: number;
+  progress: number; // 0..1 falling, 1..1.5 detonating
+  radius: number;
+}
+
+export interface RenderLightningBolt {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  lifeRatio: number;
+}
+
 export interface CombatRenderState {
   arenaW: number;
   arenaH: number;
@@ -237,6 +258,9 @@ export interface CombatRenderState {
   dynamicLights: RenderDynamicLight[];
   empPulses?: RenderEmpPulse[];
   meleeSlashes?: RenderMeleeSlash[];
+  orbitalBlades?: RenderOrbitalBlade[];
+  meteors?: RenderMeteorStrike[];
+  lightningBolts?: RenderLightningBolt[];
   cameraMode?: CameraMode;
   graphicsQuality?: GraphicsQuality;
   renderStyle?: RenderStyle;

@@ -629,3 +629,206 @@ export function createEmpPulseMaterial(): THREE.ShaderMaterial {
     toneMapped: false,
   });
 }
+
+export function createLightningBoltMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0.0 },
+      uLife: { value: 1.0 },
+      uSeed: { value: 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uLife;
+      uniform float uSeed;
+
+      varying vec2 vUv;
+
+      float hash11(float p) {
+        p = fract(p * 0.1031);
+        p *= p + 33.33;
+        p *= p + p;
+        return fract(p);
+      }
+
+      float segNoise(float x, float segs, float seed) {
+        float sx = x * segs;
+        float i = floor(sx);
+        float f = fract(sx);
+        float a = hash11(i + seed) * 2.0 - 1.0;
+        float b = hash11(i + 1.0 + seed) * 2.0 - 1.0;
+        return mix(a, b, f);
+      }
+
+      void main() {
+        float life = clamp(uLife, 0.0, 1.0);
+        if (life < 0.01) discard;
+
+        float x = clamp(vUv.x, 0.0, 1.0);
+        float y = (vUv.y - 0.5) * 2.0; // -1..1 across ribbon width
+
+        // Pin both ends cleanly at x=0 and x=1
+        float env = sin(x * 3.14159265);
+        float flicker = floor(uTime * 36.0 + uSeed * 7.3);
+
+        // Primary jagged multi-segment bolt
+        float jag1 = segNoise(x, 9.0, flicker + uSeed * 13.7) * 0.44
+                   + segNoise(x, 21.0, flicker * 1.7 + uSeed * 5.1) * 0.16;
+        float path1 = jag1 * env;
+        float d1 = abs(y - path1);
+
+        float core1 = exp(-d1 * 32.0);
+        float glow1 = exp(-d1 * 7.2);
+
+        // Secondary crackling fork filament
+        float jag2 = segNoise(x, 12.0, flicker * 1.3 + uSeed * 29.1 + 17.0) * 0.55;
+        float path2 = jag2 * env;
+        float d2 = abs(y - path2);
+        float core2 = exp(-d2 * 38.0) * 0.65;
+        float glow2 = exp(-d2 * 9.5) * 0.45;
+
+        // End-node bright spark flare
+        float endFade = smoothstep(0.0, 0.04, x) * smoothstep(1.0, 0.96, x);
+        float edgeClamp = smoothstep(1.0, 0.85, abs(y));
+
+        vec3 deepCyan = vec3(0.12, 0.62, 1.00);
+        vec3 brightCyan = vec3(0.42, 0.95, 1.00);
+        vec3 whiteHot = vec3(1.00, 1.00, 1.00);
+
+        vec3 col = deepCyan * (glow1 * 0.8 + glow2 * 0.7)
+                 + brightCyan * (glow1 * 0.95 + core2 * 1.1)
+                 + whiteHot * (core1 * 1.5 + core2 * 0.7);
+
+        float fade = pow(life, 0.55);
+        float alpha = clamp((core1 * 1.2 + glow1 * 0.85 + core2 * 0.8 + glow2 * 0.45) * fade * endFade * edgeClamp, 0.0, 1.0);
+        if (alpha < 0.01) discard;
+
+        gl_FragColor = vec4(col * fade, alpha);
+      }
+    `,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    transparent: true,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
+export function createFireballExplosionMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0.0 },
+      uProgress: { value: 0.0 }, // 0..1 over detonation
+      uSeed: { value: 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uProgress;
+      uniform float uSeed;
+
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying vec3 vLocalPos;
+
+      float hash31(vec3 p) {
+        p = fract(p * 0.1031);
+        p += dot(p, p.yzx + 33.33);
+        return fract((p.x + p.y) * p.z);
+      }
+
+      void main() {
+        vLocalPos = normalize(position + vec3(0.0001));
+        float billow = sin(position.x * 5.2 + uTime * 9.0 + uSeed)
+                     * cos(position.z * 5.2 - uTime * 7.5)
+                     * sin(position.y * 4.5 + uTime * 8.0);
+        float disp = billow * (0.08 + 0.10 * (1.0 - uProgress));
+        vec3 displaced = position + normal * disp;
+
+        vec4 worldPos = modelMatrix * vec4(displaced, 1.0);
+        vec4 mvPosition = viewMatrix * worldPos;
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPosition.xyz);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uProgress;
+      uniform float uSeed;
+
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying vec3 vLocalPos;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.23);
+        return fract(p.x * p.y);
+      }
+
+      float valueNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      float fbm(vec2 p) {
+        float v = valueNoise(p) * 0.56;
+        v += valueNoise(p * 2.13 + vec2(11.7, 5.3)) * 0.30;
+        v += valueNoise(p * 4.21 - vec2(7.1, 19.4)) * 0.14;
+        return v;
+      }
+
+      void main() {
+        float prog = clamp(uProgress, 0.0, 1.0);
+        float lifeFade = smoothstep(1.0, 0.25, prog);
+        if (lifeFade < 0.01) discard;
+
+        // Boiling magma/plasma turbulence rising along dome height
+        vec2 flowUv = vLocalPos.xz * 3.4 + vec2(uSeed * 1.7, -uTime * 2.6 - vLocalPos.y * 2.4);
+        float n1 = fbm(flowUv);
+        float n2 = valueNoise(vLocalPos.xy * 5.8 + vec2(uTime * 3.1, -uTime * 2.2) + n1 * 1.6);
+        float heat = clamp(n1 * 0.6 + n2 * 0.55 + (1.0 - prog) * 0.42 - vLocalPos.y * 0.18, 0.0, 1.35);
+
+        // Volumetric Fresnel fiery rim
+        float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+        float fresnel = pow(1.0 - clamp(ndotv, 0.0, 1.0), 1.65);
+
+        vec3 darkEmber = vec3(0.32, 0.05, 0.01);
+        vec3 moltenRed = vec3(1.00, 0.30, 0.04);
+        vec3 solarGold = vec3(1.00, 0.78, 0.22);
+        vec3 whitePlasma = vec3(1.00, 0.98, 0.86);
+
+        vec3 col = mix(darkEmber, moltenRed, smoothstep(0.18, 0.52, heat));
+        col = mix(col, solarGold, smoothstep(0.50, 0.85, heat));
+        col = mix(col, whitePlasma, smoothstep(0.84, 1.18, heat) * (1.0 - prog * 0.6));
+        col += moltenRed * fresnel * 0.85;
+
+        // Ground-seam fade near dome base (y < 0.08)
+        float baseSoft = smoothstep(-0.08, 0.16, vLocalPos.y);
+        float alpha = clamp((0.52 + heat * 0.48 + fresnel * 0.35) * lifeFade * baseSoft, 0.0, 0.96);
+        if (alpha < 0.01) discard;
+
+        gl_FragColor = vec4(col * lifeFade, alpha);
+      }
+    `,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    transparent: true,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}

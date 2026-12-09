@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Camera,
   CheckCircle2,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
   Gem,
   Link2,
   Loader2,
+  Lock,
   LogOut,
   Medal,
   Play,
@@ -36,7 +38,9 @@ import {
   computeOperatorStats,
   getOperatorDef,
   getOperatorXpForLevel,
+  getTalentBonusLabel,
   getTalentRollCost,
+  isSectorUnlocked,
 } from '../data/gameData';
 import { soundEngine } from '../engine/sound';
 import type { AuthUser, LeaderboardEntry } from '../types/api';
@@ -55,6 +59,7 @@ import {
   getMilestoneProgress,
   rollRandomTalentUpgrade,
 } from '../utils/storage';
+import { AlienCodexModal } from './AlienCodexModal';
 import { ArmoryModal } from './ArmoryModal';
 import { GearTile } from './GearTile';
 import { LobbyBackdrop3D } from './LobbyBackdrop3D';
@@ -177,6 +182,9 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
   const [lastUpgradedTalent, setLastUpgradedTalent] = useState<TalentId | null>(null);
   const [leaderboardOpen, setLeaderboardOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [codexOpen, setCodexOpen] = useState(false);
+  const [cutoutFailed, setCutoutFailed] = useState<Record<string, boolean>>({});
+  const [backdropFallback, setBackdropFallback] = useState<Record<number, boolean>>({});
   const [opsToast, setOpsToast] = useState<string | null>(null);
   const flashTimerRef = useRef<number | null>(null);
   const opsToastTimerRef = useRef<number | null>(null);
@@ -194,6 +202,9 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
     [saveData.selectedOperator]
   );
   const sector = SECTORS[saveData.selectedSector] ?? SECTORS[0];
+  const sectorUnlocked = isSectorUnlocked(sector.id, saveData.highestWave);
+  const activeSectorBackdrop = backdropFallback[sector.id] ? sector.mapUrl : sector.backdropUrl;
+  const cutoutUnavailable = Boolean(cutoutFailed[operatorDef.id]);
 
   const xpNeeded = getOperatorXpForLevel(saveData.operatorLevel);
   const xpPct = Math.min(100, Math.round((saveData.operatorXp / Math.max(1, xpNeeded)) * 100));
@@ -332,16 +343,45 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
           'radial-gradient(ellipse 92% 62% at 68% 20%, #242d22 0%, #111618 54%, #090b0c 100%)',
       }}
     >
-      {/* Full-Bleed Live Snow-Ash Operator Backdrop */}
+      {/* Full-Bleed Live Snow-Ash Sector Backdrop + Operator Dicut Cutout */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         <LobbyBackdrop3D
           weaponKind={backdropWeaponKind}
           hasDrone={saveData.equipped.support?.kind === 'drone'}
           mode="lobby"
-          portraitSrc={operatorDef.portraitPath}
+          portraitSrc={activeTab === 'play' ? activeSectorBackdrop : operatorDef.portraitPath}
           graphicsQuality={saveData.graphicsQuality}
           className="absolute inset-0 w-full h-full"
         />
+        {/* Pre-probe sector backdrop URL for smooth fallback */}
+        {activeTab === 'play' && !backdropFallback[sector.id] && (
+          <img
+            src={sector.backdropUrl}
+            alt=""
+            className="hidden"
+            onError={() => setBackdropFallback((prev) => ({ ...prev, [sector.id]: true }))}
+          />
+        )}
+
+        {/* Standing Operator Cutout layered IN FRONT of the selected Sector Map */}
+        {activeTab === 'play' && (
+          <div className="absolute inset-x-0 top-[82px] bottom-[84px] flex items-end justify-center overflow-hidden">
+            {!cutoutUnavailable ? (
+              <img
+                src={operatorDef.cutoutPath}
+                alt={operatorDef.callsign}
+                className="h-[88%] max-h-[510px] w-auto object-contain drop-shadow-[0_14px_32px_rgba(0,0,0,0.88)] select-none"
+                onError={() => setCutoutFailed((prev) => ({ ...prev, [operatorDef.id]: true }))}
+              />
+            ) : (
+              <img
+                src={operatorDef.portraitPath}
+                alt={operatorDef.callsign}
+                className="h-full w-full object-cover object-top opacity-70 mix-blend-lighten"
+              />
+            )}
+          </div>
+        )}
 
         {/* Atmospheric Scrim */}
         <div
@@ -446,8 +486,11 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                   </button>
 
                   <div className="min-w-0 flex-1 text-center">
-                    <div className="font-display-tac text-[17px] font-extrabold uppercase tracking-[0.12em] text-white leading-none truncate">
-                      {sector.code} · {sector.name}
+                    <div className="font-display-tac text-[17px] font-extrabold uppercase tracking-[0.12em] text-white leading-none truncate flex items-center justify-center gap-1.5">
+                      {!sectorUnlocked && <Lock className="w-3.5 h-3.5 text-[#ff8d7a] shrink-0" />}
+                      <span>
+                        {sector.code} · {sector.name}
+                      </span>
                     </div>
                   </div>
 
@@ -461,15 +504,36 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                   </button>
                 </div>
 
-                <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-black/50 border border-white/10 font-mono-tac text-[10px] font-bold text-[#c9df42] tracking-wider uppercase">
-                  <span>BEST WAVE: {saveData.highestWave}</span>
-                  <span className="text-white/25">·</span>
-                  <span className="text-white/70">{saveData.totalKills} KILLS</span>
+                <div className="flex items-center gap-1.5">
+                  <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-black/50 border border-white/10 font-mono-tac text-[10px] font-bold text-[#c9df42] tracking-wider uppercase">
+                    <span>BEST WAVE: {saveData.highestWave}</span>
+                    <span className="text-white/25">·</span>
+                    <span className="text-white/70">{saveData.totalKills} KILLS</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setCodexOpen(true);
+                    }}
+                    className="vz-press inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/60 hover:bg-white/12 border border-white/15 font-mono-tac text-[9.5px] font-extrabold text-white/85 hover:text-[#c9df42] uppercase cursor-pointer transition-colors"
+                  >
+                    <BookOpen className="w-3 h-3 text-[#c9df42]" />
+                    <span>INDEX</span>
+                  </button>
                 </div>
               </div>
 
-              {/* Center Open Hero Area (Snow-Ash Operator Art Shines) */}
-              <div className="flex-1 min-h-0 flex flex-col items-center justify-end pb-3 pointer-events-none">
+              {/* Center Open Hero Area */}
+              <div className="flex-1 min-h-0 flex flex-col items-center justify-end pb-3 pointer-events-none gap-2">
+                {!sectorUnlocked && (
+                  <div className="cod-glass-dark px-3 py-1.5 rounded-[3px] border border-[#d94c3d]/60 bg-[#24100f]/85 flex items-center gap-1.5 shadow-[0_6px_20px_rgba(0,0,0,0.75)]">
+                    <Lock className="w-3.5 h-3.5 text-[#ff8d7a] shrink-0" />
+                    <span className="font-mono-tac text-[10px] font-extrabold text-[#ffb4ac] uppercase tracking-wider">
+                      CLEAR WAVE {sector.unlockWave} TO UNLOCK SECTOR
+                    </span>
+                  </div>
+                )}
                 <div className="pointer-events-auto cod-pill rounded-[3px] px-3 py-1.5 flex items-center gap-2.5 border-white/15 shadow-[0_8px_24px_rgba(0,0,0,0.55)]">
                   <span
                     className="w-2 h-2 rounded-full shrink-0"
@@ -508,11 +572,26 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
               <div className="shrink-0 w-full max-w-[340px] mx-auto">
                 <button
                   type="button"
+                  disabled={!sectorUnlocked}
                   onClick={onDeploy}
-                  className="vz-btn-sheen vz-press w-full py-3.5 px-5 bg-[#c9df42] hover:bg-[#d8ee52] active:bg-[#b8ce34] text-[#0c100a] font-display-tac text-[22px] font-extrabold tracking-[0.2em] uppercase rounded-[3px] shadow-[0_0_28px_rgba(201,223,66,0.38)] flex items-center justify-center gap-2.5 cursor-pointer transition-all"
+                  className={[
+                    'vz-press w-full py-3.5 px-5 font-display-tac text-[21px] font-extrabold tracking-[0.18em] uppercase rounded-[3px] flex items-center justify-center gap-2.5 transition-all',
+                    sectorUnlocked
+                      ? 'vz-btn-sheen bg-[#c9df42] hover:bg-[#d8ee52] active:bg-[#b8ce34] text-[#0c100a] shadow-[0_0_28px_rgba(201,223,66,0.38)] cursor-pointer'
+                      : 'bg-white/10 border border-white/15 text-white/45 cursor-not-allowed',
+                  ].join(' ')}
                 >
-                  <Play className="w-5 h-5 fill-current shrink-0" />
-                  <span className="leading-none">PLAY</span>
+                  {sectorUnlocked ? (
+                    <>
+                      <Play className="w-5 h-5 fill-current shrink-0" />
+                      <span className="leading-none">PLAY</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-4 h-4 shrink-0" />
+                      <span className="leading-none">LOCKED · CLEAR W{sector.unlockWave}</span>
+                    </>
+                  )}
                 </button>
               </div>
             </div>
@@ -555,6 +634,20 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                 </span>
               </div>
 
+              {/* Upgrade Confirmation Banner */}
+              {lastUpgradedTalent && (() => {
+                const upgradedDef = TALENT_DEFS.find((t) => t.id === lastUpgradedTalent);
+                if (!upgradedDef) return null;
+                const newLvl = saveData.talents[upgradedDef.id] ?? 0;
+                return (
+                  <div
+                    className="vz-chatter-in shrink-0 px-2.5 py-1.5 rounded-[3px] border bg-[#c9df42]/14 border-[#c9df42]/60 font-mono-tac text-[10.5px] font-extrabold text-[#e4f56c] tracking-wide truncate"
+                  >
+                    ▲ {upgradedDef.name} → LV.{newLvl} ({getTalentBonusLabel(upgradedDef.id, newLvl)})
+                  </div>
+                );
+              })()}
+
               {/* 3×3 Grid of all 9 TALENT_DEFS */}
               <div className="flex-1 min-h-0 overflow-y-auto tac-scroll">
                 <div className="grid grid-cols-3 gap-2">
@@ -562,12 +655,13 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                     const lvl = saveData.talents[def.id] ?? 0;
                     const maxed = lvl >= def.maxLevel;
                     const isFlashing = lastUpgradedTalent === def.id;
+                    const pct = Math.min(100, Math.round((lvl / Math.max(1, def.maxLevel)) * 100));
 
                     return (
                       <div
                         key={def.id}
                         className={[
-                          'relative cod-glass rounded-[3px] p-2 flex flex-col items-center justify-between text-center gap-1.5 min-h-[112px] transition-all duration-300',
+                          'relative cod-glass rounded-[3px] p-2 flex flex-col items-center justify-between text-center gap-1 min-h-[118px] transition-all duration-300',
                           isFlashing
                             ? 'scale-[1.03] z-10'
                             : lvl > 0
@@ -593,7 +687,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                         )}
 
                         <div
-                          className="w-10 h-10 rounded-[3px] flex items-center justify-center border"
+                          className="w-9 h-9 rounded-[3px] flex items-center justify-center border"
                           style={{
                             backgroundColor: `${def.accent}18`,
                             borderColor: `${def.accent}45`,
@@ -603,20 +697,34 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                         </div>
 
                         <div className="w-full min-w-0">
-                          <div className="font-display-tac text-[13px] font-extrabold uppercase tracking-wide text-white leading-tight truncate">
+                          <div className="font-display-tac text-[12.5px] font-extrabold uppercase tracking-wide text-white leading-tight truncate">
                             {def.name}
                           </div>
                           <div
-                            className="font-mono-tac text-[9px] font-bold leading-tight truncate mt-0.5"
-                            style={{ color: def.accent }}
+                            className={[
+                              'font-mono-tac text-[9.5px] font-bold leading-tight truncate mt-0.5',
+                              lvl === 0 ? 'text-white/45' : '',
+                            ].join(' ')}
+                            style={lvl > 0 ? { color: def.accent } : undefined}
                           >
-                            {def.shortStat}
+                            {lvl > 0 ? getTalentBonusLabel(def.id, lvl) : def.shortStat}
                           </div>
+                        </div>
+
+                        {/* Crisp Level Progress Bar */}
+                        <div className="w-full h-1.5 bg-black/60 rounded-full overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all duration-300 ease-out"
+                            style={{
+                              width: `${pct}%`,
+                              backgroundColor: def.accent,
+                            }}
+                          />
                         </div>
 
                         <span
                           className={[
-                            'w-full py-0.5 rounded-[2px] font-mono-tac text-[9.5px] font-extrabold leading-none',
+                            'w-full py-0.5 rounded-[2px] font-mono-tac text-[9px] font-extrabold leading-none',
                             maxed
                               ? 'bg-[#e3b330]/25 text-[#ffd966]'
                               : lvl > 0
@@ -624,7 +732,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                                 : 'bg-black/40 text-white/45',
                           ].join(' ')}
                         >
-                          {maxed ? 'MAX' : `LV.${lvl}/${def.maxLevel}`}
+                          {maxed ? `MAX · LV.${lvl}` : `LV.${lvl}/${def.maxLevel}`}
                         </span>
                       </div>
                     );
@@ -829,6 +937,29 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                   </div>
                 </div>
               </section>
+
+              {/* Alien Recon Codex Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setCodexOpen(true);
+                }}
+                className="vz-press cod-glass rounded-[3px] p-2.5 flex items-center justify-between gap-2 border-white/15 hover:border-[#c9df42]/45 cursor-pointer transition-colors"
+              >
+                <div className="flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 text-[#c9df42] shrink-0" />
+                  <div className="text-left">
+                    <div className="font-display-tac text-[14px] font-extrabold uppercase tracking-[0.12em] text-white leading-none">
+                      XENO INDEX // ALIEN CODEX
+                    </div>
+                    <div className="font-mono-tac text-[9px] text-white/55 mt-0.5 uppercase">
+                      8 HOSTILES · 3 APEX BOSSES · TACTICAL TIPS
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-white/55 shrink-0" />
+              </button>
 
               {/* Compact Leaderboard Toggle / List */}
               <section className="cod-glass rounded-[3px] overflow-hidden">
@@ -1151,6 +1282,13 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
           </span>
         </button>
       </nav>
+
+      {codexOpen && (
+        <AlienCodexModal
+          highestWave={saveData.highestWave}
+          onClose={() => setCodexOpen(false)}
+        />
+      )}
 
       {settingsOpen && (
         <SettingsModal

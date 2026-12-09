@@ -32,9 +32,12 @@ import type {
   RenderEnemyState,
   RenderFloatingText,
   RenderHazardState,
+  RenderLightningBolt,
   RenderMeleeSlash,
+  RenderMeteorStrike,
   RenderMortarState,
   RenderObstacleState,
+  RenderOrbitalBlade,
   RenderPickupState,
   RenderShellState,
   RenderSmokeTrail,
@@ -287,6 +290,26 @@ interface MeleeSlashEffect {
   maxLife: number;
   color: string;
   heavy: boolean;
+}
+
+interface LightningBoltEffect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  life: number;
+  maxLife: number;
+}
+
+interface MeteorStrikeEffect {
+  x: number;
+  y: number;
+  elapsed: number;
+  fallDuration: number;
+  detonateDuration: number;
+  radius: number;
+  damage: number;
+  detonated: boolean;
 }
 
 interface FloatingText {
@@ -608,6 +631,12 @@ export class CombatEngine {
   private dynamicLights: DynamicLight[] = [];
   private empPulses: EmpPulse[] = [];
   private meleeSlashes: MeleeSlashEffect[] = [];
+  private lightningBolts: LightningBoltEffect[] = [];
+  private meteors: MeteorStrikeEffect[] = [];
+  private orbitalBlades: RenderOrbitalBlade[] = [];
+  private orbitalBladeAngle = 0;
+  private bladeHitCooldowns = new Map<number, number>();
+  private meteorTimer = 1.6;
   private mortars: MortarLob[] = [];
   private acidPools: AcidPool[] = [];
   private cryoZones: CryoZone[] = [];
@@ -635,6 +664,8 @@ export class CombatEngine {
   private announcedWraith = false;
   private lastLowHpChatterAt = -99;
   private lastReloadChatterAt = -99;
+  private ultimateCooldownTimer = 0;
+  private ultimateActiveTimer = 0;
 
   // HUD throttle
   private hudEmitTimer = 0;
@@ -821,6 +852,8 @@ export class CombatEngine {
     this.player.invulnTimer = 0.6;
     this.player.cryoTimer = 2.5;
     this.player.empTimer = 1.0;
+    this.ultimateCooldownTimer = Math.round(opDef.ultimateCooldown * 0.45);
+    this.ultimateActiveTimer = 0;
 
     this.setupWave(1);
     this.emitHudSnapshot();
@@ -957,6 +990,11 @@ export class CombatEngine {
     this.dynamicLights = [];
     this.empPulses = [];
     this.meleeSlashes = [];
+    this.lightningBolts = [];
+    this.meteors = [];
+    this.orbitalBlades = [];
+    this.bladeHitCooldowns.clear();
+    this.meteorTimer = 1.6;
     this.mortars = [];
     this.acidPools = [];
     this.cryoZones = [];
@@ -2020,6 +2058,26 @@ export class CombatEngine {
       heavy: sl.heavy,
     }));
 
+    const lightningBolts: RenderLightningBolt[] = this.lightningBolts.map((lb) => ({
+      x0: lb.x0,
+      y0: lb.y0,
+      x1: lb.x1,
+      y1: lb.y1,
+      lifeRatio: clamp(lb.life / lb.maxLife, 0, 1),
+    }));
+
+    const meteors: RenderMeteorStrike[] = this.meteors.map((m) => ({
+      x: m.x,
+      y: m.y,
+      progress:
+        m.elapsed < m.fallDuration
+          ? clamp(m.elapsed / m.fallDuration, 0, 1)
+          : 1 + clamp((m.elapsed - m.fallDuration) / m.detonateDuration, 0, 1) * 0.5,
+      radius: m.radius,
+    }));
+
+    const orbitalBlades: RenderOrbitalBlade[] = this.orbitalBlades;
+
     const visualWave = this.wave + (this.saveData?.selectedSector ?? 0) * 10;
 
     return {
@@ -2075,6 +2133,9 @@ export class CombatEngine {
       dynamicLights,
       empPulses,
       meleeSlashes,
+      orbitalBlades,
+      meteors,
+      lightningBolts,
       joystick: {
         active: this.joystick.active,
         originX: this.joystick.originX,
@@ -2087,6 +2148,10 @@ export class CombatEngine {
 
   private update(dt: number): void {
     this.runTime += dt;
+
+    // Ultimate timers
+    this.ultimateCooldownTimer = Math.max(0, this.ultimateCooldownTimer - dt);
+    this.ultimateActiveTimer = Math.max(0, this.ultimateActiveTimer - dt);
 
     // Camera juice decay
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 26);
@@ -2182,7 +2247,7 @@ export class CombatEngine {
 
     if (p.isMoving) {
       const reloadSlow = p.reloading ? 0.84 : 1.0;
-      const moveSpeed = this.stats.moveSpeed * reloadSlow * inputMag;
+      const moveSpeed = this.getEffectiveMoveSpeed() * reloadSlow * inputMag;
       const dirX = ix / Math.max(0.0001, mag);
       const dirY = iy / Math.max(0.0001, mag);
 
@@ -2273,7 +2338,7 @@ export class CombatEngine {
               p.burstTimer = this.stats.burstInterval;
             } else {
               p.burstRemaining = 0;
-              p.fireCooldown = 1 / this.stats.fireRate;
+              p.fireCooldown = 1 / this.getEffectiveFireRate();
             }
           }
         } else if (p.fireCooldown <= 0) {
@@ -2289,7 +2354,7 @@ export class CombatEngine {
               p.burstTimer = this.stats.burstInterval;
             } else {
               p.burstRemaining = 0;
-              p.fireCooldown = 1 / this.stats.fireRate;
+              p.fireCooldown = 1 / this.getEffectiveFireRate();
             }
           }
         }
@@ -2473,9 +2538,9 @@ export class CombatEngine {
       prevY: originY,
       vx: Math.cos(shotAngle) * speed,
       vy: Math.sin(shotAngle) * speed,
-      damage: damageOverride ?? this.stats.damage,
+      damage: damageOverride ?? this.getEffectiveDamage(),
       armorPen: this.stats.armorPen,
-      critChance: this.stats.critChance,
+      critChance: this.getEffectiveCritChance(),
       critMult: this.stats.critMultiplier,
       radius:
         weaponKind === 'melee'
@@ -2564,7 +2629,7 @@ export class CombatEngine {
       const incomingY = dist > 0.01 ? -dy / dist : -sin;
       const frontDot = incomingX * facingX + incomingY * facingY;
 
-      let finalDamage = this.stats.damage;
+      let finalDamage = this.getEffectiveDamage();
       let isArmoredDeflect = false;
       let isWeakpoint = false;
 
@@ -2592,7 +2657,7 @@ export class CombatEngine {
         isWeakpoint = true;
       }
 
-      const isCrit = !isArmoredDeflect && Math.random() < this.stats.critChance;
+      const isCrit = !isArmoredDeflect && Math.random() < this.getEffectiveCritChance();
       if (isCrit) {
         finalDamage = Math.round(finalDamage * this.stats.critMultiplier);
       }
@@ -2652,9 +2717,14 @@ export class CombatEngine {
       soundEngine.playEnemyHit(false);
     }
 
+    // Tesla Arc Coil (chain_tesla) on melee hit
+    if ((this.perks.stacks.chain_tesla ?? 0) > 0 && hitCount > 0) {
+      this.triggerTeslaChainFromPoint(p.x + cos * 30, p.y + sin * 30, -1, this.stats.damage);
+    }
+
     // Twin-Linked Barrel (front_arrow) fires a forward piercing crescent energy wave up to 240px!
     if (frontStacks > 0) {
-      const waveDamage = Math.max(4, Math.round(this.stats.damage * 0.65));
+      const waveDamage = Math.max(4, Math.round(this.getEffectiveDamage() * 0.65));
       const waveSpeed = this.getSupersonicSpeed('melee');
       const wavePierce = 3 + pierceStacks * 2;
       const startX = p.x + cos * 18;
@@ -3104,6 +3174,88 @@ export class CombatEngine {
       }
     }
 
+    // 4b. Orbital Saw-Blades (blade_orbit)
+    for (const [eid, cd] of this.bladeHitCooldowns) {
+      if (cd - dt <= 0) {
+        this.bladeHitCooldowns.delete(eid);
+      } else {
+        this.bladeHitCooldowns.set(eid, cd - dt);
+      }
+    }
+    const bladeStacks = this.perks.stacks.blade_orbit ?? 0;
+    this.orbitalBlades = [];
+    if (bladeStacks > 0) {
+      const bladeCount = bladeStacks + 1;
+      const bladeRadius = 74;
+      this.orbitalBladeAngle += dt * 4.2;
+      const bladeDmg = Math.max(4, Math.round(this.stats.damage * 0.52));
+
+      for (let b = 0; b < bladeCount; b++) {
+        const theta = this.orbitalBladeAngle + (b * Math.PI * 2) / bladeCount;
+        const bx = p.x + Math.cos(theta) * bladeRadius;
+        const by = p.y + Math.sin(theta) * bladeRadius;
+        this.orbitalBlades.push({
+          x: bx,
+          y: by,
+          angle: theta + this.runTime * 11,
+        });
+
+        for (let i = this.enemies.length - 1; i >= 0; i--) {
+          const e = this.enemies[i];
+          if (this.bladeHitCooldowns.has(e.id)) continue;
+          const hitR = e.radius + 18;
+          if (distSq(bx, by, e.x, e.y) <= hitR * hitR) {
+            this.bladeHitCooldowns.set(e.id, 0.42);
+            e.hp -= bladeDmg;
+            e.hitFlash = 0.08;
+            this.spawnSparks(e.x, e.y, '#c9df42', 5, bx - e.x, by - e.y);
+            this.spawnFloatingText(e.x, e.y - e.radius - 4, `${bladeDmg}`, '#c9df42', 10.5);
+            soundEngine.playEnemyHit(false);
+            if (e.hp <= 0) {
+              this.killEnemy(i, false);
+            }
+          }
+        }
+      }
+    }
+
+    // 4c. Orbital Thermite (meteor_strike)
+    const meteorStacks = this.perks.stacks.meteor_strike ?? 0;
+    if (meteorStacks > 0 && this.enemies.length > 0) {
+      this.meteorTimer -= dt;
+      if (this.meteorTimer <= 0) {
+        this.meteorTimer = Math.max(2.2, 4.6 - meteorStacks * 0.65);
+
+        // Pick densest enemy cluster
+        let bestTarget = this.enemies[0];
+        let bestScore = -1;
+        const clusterR2 = 78 * 78;
+        for (const cand of this.enemies) {
+          let score = 0;
+          for (const other of this.enemies) {
+            if (distSq(cand.x, cand.y, other.x, other.y) <= clusterR2) {
+              score += other.kind === 'boss' ? 3 : 1;
+            }
+          }
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = cand;
+          }
+        }
+
+        this.meteors.push({
+          x: clamp(bestTarget.x, 36, ARENA_W - 36),
+          y: clamp(bestTarget.y, 70, ARENA_H - 40),
+          elapsed: 0,
+          fallDuration: 0.55,
+          detonateDuration: 0.42,
+          radius: 78,
+          damage: Math.max(12, Math.round(this.stats.damage * 1.85)),
+          detonated: false,
+        });
+      }
+    }
+
     // 5. Equipped Cryo Core Module (passive chill aura slowing nearby hostiles)
     const cryoTier = this.stats.cryoModuleTier;
     if (cryoTier > 0 && this.enemies.length > 0) {
@@ -3155,7 +3307,7 @@ export class CombatEngine {
       vy: Math.sin(a) * speed,
       damage,
       armorPen,
-      critChance: this.stats.critChance * 0.5,
+      critChance: this.getEffectiveCritChance() * 0.5,
       critMult: 1.5,
       radius: 3.0,
       life: 0,
@@ -3204,6 +3356,25 @@ export class CombatEngine {
       // Thermite burn DoT
       if (e.burnTimer > 0) {
         e.burnTimer -= dt;
+        if (Math.random() < dt * 16) {
+          this.pushParticle({
+            x: e.x + (Math.random() - 0.5) * e.radius * 1.1,
+            y: e.y + (Math.random() - 0.5) * e.radius * 1.1,
+            z: 6 + Math.random() * 8,
+            vx: (Math.random() - 0.5) * 18,
+            vy: (Math.random() - 0.5) * 18,
+            vz: 48 + Math.random() * 38,
+            gravity: -15,
+            bounce: 0,
+            size: 2.0 + Math.random() * 1.4,
+            color: Math.random() < 0.45 ? '#ffd24a' : '#ff7315',
+            alpha: 0.92,
+            life: 0.24 + Math.random() * 0.14,
+            maxLife: 0.38,
+            drag: 1.5,
+            kind: 'spark',
+          });
+        }
         e.burnTickTimer -= dt;
         if (e.burnTickTimer <= 0) {
           e.burnTickTimer = 0.48;
@@ -4349,8 +4520,84 @@ export class CombatEngine {
       this.spawnFloatingText(e.x, e.y - e.radius - 4, `${finalDamage}`, '#d6d3c9', 10.5);
     }
 
+    const ex = e.x;
+    const ey = e.y;
+    const eid = e.id;
+
     if (e.hp <= 0) {
       this.killEnemy(enemyIndex, isCrit || isWeakpoint);
+    }
+
+    if ((this.perks.stacks.chain_tesla ?? 0) > 0) {
+      this.triggerTeslaChainFromPoint(ex, ey, eid, this.stats.damage);
+    }
+  }
+
+  private triggerTeslaChainFromPoint(
+    originX: number,
+    originY: number,
+    excludeEnemyId: number,
+    baseWeaponDamage: number
+  ): void {
+    const teslaStacks = this.perks.stacks.chain_tesla ?? 0;
+    if (teslaStacks <= 0 || this.enemies.length === 0) return;
+
+    const maxChains = 1 + teslaStacks;
+    const rangeSq = 155 * 155;
+    const arcDamage = Math.max(3, Math.round(baseWeaponDamage * 0.58));
+    const hitIds = new Set<number>();
+    if (excludeEnemyId >= 0) hitIds.add(excludeEnemyId);
+
+    let currX = originX;
+    let currY = originY;
+
+    for (let c = 0; c < maxChains; c++) {
+      let bestIdx = -1;
+      let bestDist2 = rangeSq;
+
+      for (let i = 0; i < this.enemies.length; i++) {
+        const cand = this.enemies[i];
+        if (hitIds.has(cand.id) || cand.hp <= 0) continue;
+        const d2 = distSq(currX, currY, cand.x, cand.y);
+        if (d2 <= bestDist2) {
+          bestDist2 = d2;
+          bestIdx = i;
+        }
+      }
+
+      if (bestIdx === -1) break;
+      const target = this.enemies[bestIdx];
+      hitIds.add(target.id);
+
+      this.lightningBolts.push({
+        x0: currX,
+        y0: currY,
+        x1: target.x,
+        y1: target.y,
+        life: 0.16,
+        maxLife: 0.16,
+      });
+
+      currX = target.x;
+      currY = target.y;
+
+      target.hp -= arcDamage;
+      target.hitFlash = 0.1;
+      if (target.kind !== 'boss') {
+        target.state = 'stunned';
+        target.stateTimer = Math.max(target.stateTimer, 0.15);
+      }
+
+      this.spawnSparks(target.x, target.y, '#66f0ff', 5, 0, 0);
+      this.spawnDynamicLight(target.x, target.y, 12, 0x66f0ff, 20, 16, 0.08);
+      this.spawnFloatingText(target.x, target.y - target.radius - 5, `${arcDamage}`, '#66f0ff', 10.5);
+
+      if (target.hp <= 0) {
+        const liveIdx = this.enemies.indexOf(target);
+        if (liveIdx !== -1) {
+          this.killEnemy(liveIdx, false);
+        }
+      }
     }
   }
 
@@ -4383,6 +4630,30 @@ export class CombatEngine {
     const vampStacks = this.perks.stacks.vampiric_siphon ?? 0;
     if (vampStacks > 0 && Math.random() < 0.18 * vampStacks) {
       this.healPlayer(3);
+    }
+
+    // Shrapnel Nova (plasma_nova perk)
+    const novaStacks = this.perks.stacks.plasma_nova ?? 0;
+    if (novaStacks > 0) {
+      const novaRadius = 65 + novaStacks * 15;
+      const novaDmg = Math.max(5, Math.round(0.55 * this.stats.damage * novaStacks));
+      this.spawnSparks(e.x, e.y, '#ff6e24', 14, 0, 0);
+      this.spawnSparks(e.x, e.y, '#ffd166', 8, 0, 0);
+      this.spawnDynamicLight(e.x, e.y, 12, 0xff7b29, 26, 22, 0.22);
+
+      for (let j = this.enemies.length - 1; j >= 0; j--) {
+        if (j >= this.enemies.length) continue;
+        const other = this.enemies[j];
+        const hitR = novaRadius + other.radius * 0.4;
+        if (distSq(e.x, e.y, other.x, other.y) <= hitR * hitR) {
+          other.hp -= novaDmg;
+          other.hitFlash = 0.1;
+          this.spawnFloatingText(other.x, other.y - other.radius - 4, `${novaDmg}`, '#ff9442', 11);
+          if (other.hp <= 0) {
+            this.killEnemy(j, false);
+          }
+        }
+      }
     }
 
     // Brief hit-stop on critical kills or boss elimination
@@ -4792,8 +5063,25 @@ export class CombatEngine {
       );
 
       if (eligible.length > 0) {
-        const shuffled = [...eligible].sort(() => Math.random() - 0.5);
-        const choices = shuffled.slice(0, 3);
+        const pool = [...eligible];
+        const choices: FieldPerkDefinition[] = [];
+        while (choices.length < 3 && pool.length > 0) {
+          let totalWeight = 0;
+          for (const item of pool) {
+            totalWeight += item.weight ?? 1.0;
+          }
+          let roll = Math.random() * totalWeight;
+          let pickedIdx = 0;
+          for (let i = 0; i < pool.length; i++) {
+            roll -= pool[i].weight ?? 1.0;
+            if (roll <= 0) {
+              pickedIdx = i;
+              break;
+            }
+          }
+          choices.push(pool[pickedIdx]);
+          pool.splice(pickedIdx, 1);
+        }
         this.awaitingPerkChoice = true;
         soundEngine.playRadioBeep();
         this.emitHudSnapshot();
@@ -4842,14 +5130,18 @@ export class CombatEngine {
     if (this.runOver) return;
     const p = this.player;
 
-    // Evasion / Dodge roll (Stealth Vest, Exo Boots, Evasion talent)
-    if (this.stats.dodgeChance > 0 && Math.random() < this.stats.dodgeChance) {
+    // Evasion / Dodge roll (Stealth Vest, Exo Boots, Evasion talent, Phantom Ult)
+    const dodgeChance = this.getEffectiveDodgeChance();
+    if (dodgeChance > 0 && Math.random() < dodgeChance) {
       p.invulnTimer = Math.max(p.invulnTimer, 0.25);
       this.spawnFloatingText(p.x, p.y - 24, 'DODGE', '#7ec8ff', 12);
       return;
     }
 
-    const mitigated = Math.max(2, Math.round(rawAmount - this.stats.flatArmor * (isAcidTick ? 0.5 : 1.0)));
+    const mitigated = Math.max(
+      2,
+      Math.round(rawAmount - this.getEffectiveFlatArmor() * (isAcidTick ? 0.5 : 1.0))
+    );
 
     this.tookDamageThisWave = true;
     p.hp = Math.max(0, p.hp - mitigated);
@@ -5113,16 +5405,19 @@ export class CombatEngine {
       jackpotOption,
     ];
 
-    // Archero-style Black-Ops Risk Bargain Offer
+    // Archero-style Black-Ops Risk Bargain Offer (Boss Waves Only)
     let riskBargain: RiskBargainOffer | null = null;
     const flawlessWave = !this.tookDamageThisWave;
     const hpRatio = this.player.hp / effectiveMaxHp;
-    if ((flawlessWave || hpRatio >= 0.6) && this.runMaxHpPenalty < 0.45) {
+    if (isBossWave && (flawlessWave || hpRatio >= 0.6) && this.runMaxHpPenalty < 0.45) {
       const eliteIds: PerkId[] = [
         'front_arrow',
         'diagonal_arrows',
         'multishot_burst',
         'piercing_sabot',
+        'chain_tesla',
+        'blade_orbit',
+        'meteor_strike',
         'vampiric_siphon',
         'emp_shockwave',
       ];
@@ -5320,6 +5615,61 @@ export class CombatEngine {
       sl.life -= dt;
       if (sl.life <= 0) {
         this.meleeSlashes.splice(i, 1);
+      }
+    }
+
+    // Tesla lightning bolt VFX decay
+    for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
+      const lb = this.lightningBolts[i];
+      lb.life -= dt;
+      if (lb.life <= 0) {
+        this.lightningBolts.splice(i, 1);
+      }
+    }
+
+    // Orbital Thermite meteor strikes
+    for (let i = this.meteors.length - 1; i >= 0; i--) {
+      const m = this.meteors[i];
+      m.elapsed += dt;
+      if (!m.detonated && m.elapsed >= m.fallDuration) {
+        m.detonated = true;
+        this.addShake(6.5);
+        this.spawnDynamicLight(m.x, m.y, 16, 0xff6b24, 40, 32, 0.35);
+        soundEngine.playShotgunBlast();
+        this.addDecal({
+          id: this.nextEntityId++,
+          kind: 'scorch',
+          x: m.x,
+          y: m.y,
+          radius: m.radius * 0.72,
+          angle: Math.random() * Math.PI * 2,
+          alpha: 0.85,
+          life: 20,
+          maxLife: 20,
+          seed: Math.random() * 1000,
+        });
+        this.spawnSparks(m.x, m.y, '#ff7722', 18, 0, 0);
+        this.spawnSparks(m.x, m.y, '#ffd166', 10, 0, 0);
+
+        for (let j = this.enemies.length - 1; j >= 0; j--) {
+          if (j >= this.enemies.length) continue;
+          const e = this.enemies[j];
+          const hitR = m.radius + e.radius * 0.5;
+          if (distSq(m.x, m.y, e.x, e.y) <= hitR * hitR) {
+            e.hp -= m.damage;
+            e.hitFlash = 0.12;
+            e.burnTimer = Math.max(e.burnTimer, 2.5);
+            e.burnTickTimer = Math.min(e.burnTickTimer || 0.25, 0.3);
+            e.burnDps = Math.max(e.burnDps, this.stats.damage * 0.28);
+            this.spawnFloatingText(e.x, e.y - e.radius - 6, `${m.damage}`, '#ff8c38', 12);
+            if (e.hp <= 0) {
+              this.killEnemy(j, false);
+            }
+          }
+        }
+      }
+      if (m.elapsed >= m.fallDuration + m.detonateDuration) {
+        this.meteors.splice(i, 1);
       }
     }
 
@@ -5662,9 +6012,245 @@ export class CombatEngine {
     this.emitHudSnapshot();
   }
 
+  private getEffectiveDamage(): number {
+    const opId = this.saveData?.selectedOperator ?? 'vanguard';
+    const mult = this.ultimateActiveTimer > 0 && opId === 'valkyrie' ? 1.3 : 1.0;
+    return Math.round(this.stats.damage * mult);
+  }
+
+  private getEffectiveFireRate(): number {
+    const opId = this.saveData?.selectedOperator ?? 'vanguard';
+    const mult = this.ultimateActiveTimer > 0 && opId === 'vanguard' ? 1.5 : 1.0;
+    return this.stats.fireRate * mult;
+  }
+
+  private getEffectiveMoveSpeed(): number {
+    if (this.ultimateActiveTimer <= 0) return this.stats.moveSpeed;
+    const opId = this.saveData?.selectedOperator ?? 'vanguard';
+    if (opId === 'vanguard') return this.stats.moveSpeed * 1.35;
+    if (opId === 'ghost') return this.stats.moveSpeed * 1.25;
+    return this.stats.moveSpeed;
+  }
+
+  private getEffectiveCritChance(): number {
+    const opId = this.saveData?.selectedOperator ?? 'vanguard';
+    const bonus = this.ultimateActiveTimer > 0 && opId === 'ghost' ? 0.45 : 0;
+    return Math.min(1, this.stats.critChance + bonus);
+  }
+
+  private getEffectiveDodgeChance(): number {
+    const opId = this.saveData?.selectedOperator ?? 'vanguard';
+    const bonus = this.ultimateActiveTimer > 0 && opId === 'ghost' ? 0.4 : 0;
+    return this.stats.dodgeChance + bonus;
+  }
+
+  private getEffectiveFlatArmor(): number {
+    const opId = this.saveData?.selectedOperator ?? 'vanguard';
+    const bonus = this.ultimateActiveTimer > 0 && opId === 'ironclad' ? 20 : 0;
+    return this.stats.flatArmor + bonus;
+  }
+
+  public triggerUltimate(): boolean {
+    if (
+      this.ultimateCooldownTimer > 0 ||
+      this.player.hp <= 0 ||
+      this.externalPaused ||
+      this.awaitingPerkChoice ||
+      this.awaitingNextWave ||
+      this.runOver
+    ) {
+      return false;
+    }
+
+    const op = getOperatorDef(this.saveData?.selectedOperator ?? 'vanguard');
+    const p = this.player;
+
+    this.ultimateCooldownTimer = op.ultimateCooldown;
+    this.ultimateActiveTimer = 5.0;
+
+    this.spawnFloatingText(p.x, p.y - 34, `${op.ultimateName}!`, op.accentColor, 14);
+    const accentHex = Number.parseInt(op.accentColor.replace('#', ''), 16) || 0xc9df42;
+    this.spawnDynamicLight(p.x, p.y, 18, accentHex, 46, 36, 0.42);
+    soundEngine.playEmpPulse();
+    soundEngine.playJackpotChime();
+
+    // Radial burst sparks
+    const sparkCount = this.saveData?.graphicsQuality === 'low' ? 12 : 24;
+    for (let k = 0; k < sparkCount; k++) {
+      const a = (k / sparkCount) * Math.PI * 2;
+      const spd = 110 + Math.random() * 110;
+      this.pushParticle({
+        x: p.x + Math.cos(a) * 10,
+        y: p.y + Math.sin(a) * 10,
+        z: 10,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: 36 + Math.random() * 44,
+        gravity: 135,
+        bounce: 0.2,
+        size: k % 3 === 0 ? 3.0 : 2.2,
+        color: k % 2 === 0 ? op.accentColor : '#ffffff',
+        alpha: 0.95,
+        life: 0.28 + Math.random() * 0.16,
+        maxLife: 0.44,
+        drag: 3.0,
+        kind: 'spark',
+      });
+    }
+
+    if (op.id === 'vanguard') {
+      if (!this.stats.isMelee) {
+        p.ammo = this.stats.magSize;
+        p.reloading = false;
+        p.reloadTimer = 0;
+        soundEngine.playReloadComplete();
+      }
+      this.shockwaves.push({
+        x: p.x,
+        y: p.y,
+        radius: 10,
+        maxRadius: 96,
+        color: op.accentColor,
+        life: 0.32,
+        maxLife: 0.32,
+        lineWidth: 2.6,
+      });
+    } else if (op.id === 'ghost') {
+      const cryoRadius = 160;
+      soundEngine.playCryoBlast();
+      this.spawnDynamicLight(p.x, p.y, 18, 0x5ce1ff, 44, 38, 0.45);
+      this.shockwaves.push({
+        x: p.x,
+        y: p.y,
+        radius: 10,
+        maxRadius: cryoRadius,
+        color: '#5ce1ff',
+        life: 0.4,
+        maxLife: 0.4,
+        lineWidth: 3.0,
+      });
+      for (const e of this.enemies) {
+        if (distSq(p.x, p.y, e.x, e.y) <= (cryoRadius + e.radius) ** 2) {
+          e.slowTimer = Math.max(e.slowTimer, 3.0);
+          e.slowFactor = Math.min(e.slowFactor, 0.45);
+          this.spawnFloatingText(e.x, e.y - e.radius - 4, 'CRYO', '#5ce1ff', 10);
+        }
+      }
+    } else if (op.id === 'ironclad') {
+      const healAmount = Math.max(1, Math.round(this.getEffectiveMaxHp() * 0.2));
+      this.healPlayer(healAmount);
+      p.invulnTimer = Math.max(p.invulnTimer, 2.2);
+
+      const slamRadius = 175;
+      const slamDmg = Math.max(12, Math.round(this.stats.damage * 2.8));
+      this.addShake(9.5);
+      this.empPulses.push({
+        x: p.x,
+        y: p.y,
+        radius: 12,
+        maxRadius: slamRadius,
+        life: 0.45,
+        maxLife: 0.45,
+      });
+      this.shockwaves.push({
+        x: p.x,
+        y: p.y,
+        radius: 12,
+        maxRadius: slamRadius,
+        color: '#cfa3ff',
+        life: 0.45,
+        maxLife: 0.45,
+        lineWidth: 3.4,
+      });
+
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        const d2 = distSq(p.x, p.y, e.x, e.y);
+        if (d2 <= (slamRadius + e.radius) ** 2) {
+          const d = Math.max(0.01, Math.sqrt(d2));
+          const pushDist = e.kind === 'boss' ? 18 : e.kind === 'charger' ? 34 : 52;
+          e.x = clamp(e.x + ((e.x - p.x) / d) * pushDist, e.radius + 8, ARENA_W - e.radius - 8);
+          e.y = clamp(
+            e.y + ((e.y - p.y) / d) * pushDist,
+            52 + e.radius * 0.5,
+            ARENA_H - e.radius - 10
+          );
+          if (e.kind !== 'boss') {
+            e.state = 'stunned';
+            e.stateTimer = Math.max(e.stateTimer, 1.4);
+          }
+          e.hp -= slamDmg;
+          e.hitFlash = 0.14;
+          this.spawnFloatingText(e.x, e.y - e.radius - 6, `${slamDmg}`, '#cfa3ff', 12);
+          if (e.hp <= 0) {
+            this.killEnemy(i, false);
+          }
+        }
+      }
+    } else if (op.id === 'valkyrie') {
+      const clusterR2 = 82 * 82;
+      const scored = this.enemies.map((cand) => {
+        let score = 0;
+        for (const other of this.enemies) {
+          if (distSq(cand.x, cand.y, other.x, other.y) <= clusterR2) {
+            score += other.kind === 'boss' ? 3 : 1;
+          }
+        }
+        return { x: cand.x, y: cand.y, score };
+      });
+      scored.sort((a, b) => b.score - a.score);
+
+      const targets: { x: number; y: number }[] = [];
+      for (const s of scored) {
+        if (targets.length >= 3) break;
+        const farEnough = targets.every((t) => distSq(t.x, t.y, s.x, s.y) >= 52 * 52);
+        if (farEnough) {
+          targets.push({ x: s.x, y: s.y });
+        }
+      }
+      let fallbackIdx = 0;
+      while (targets.length < 3) {
+        if (scored.length > 0) {
+          const base = scored[fallbackIdx % scored.length];
+          const angle = fallbackIdx * 2.1;
+          targets.push({
+            x: base.x + Math.cos(angle) * 42,
+            y: base.y + Math.sin(angle) * 42,
+          });
+        } else {
+          const angle = p.angle + (fallbackIdx - 1) * 0.55;
+          targets.push({
+            x: p.x + Math.cos(angle) * 105,
+            y: p.y + Math.sin(angle) * 105,
+          });
+        }
+        fallbackIdx++;
+      }
+
+      const staggeredElapsed = [-0.18, -0.08, 0.0];
+      const salvoDmg = Math.max(18, Math.round(this.getEffectiveDamage() * 2.2));
+      for (let i = 0; i < 3; i++) {
+        this.meteors.push({
+          x: clamp(targets[i].x, 36, ARENA_W - 36),
+          y: clamp(targets[i].y, 70, ARENA_H - 40),
+          elapsed: staggeredElapsed[i],
+          fallDuration: 0.52,
+          detonateDuration: 0.42,
+          radius: 86,
+          damage: salvoDmg,
+          detonated: false,
+        });
+      }
+    }
+
+    this.emitHudSnapshot();
+    return true;
+  }
+
   private emitHudSnapshot(): void {
     const boss = this.enemies.find((e) => e.kind === 'boss') ?? null;
     const weaponMeta = GEAR_META[this.stats.weaponKind];
+    const op = getOperatorDef(this.saveData?.selectedOperator ?? 'vanguard');
     const snapshot: CombatHudSnapshot = {
       hp: Math.ceil(this.player.hp),
       maxHp: this.getEffectiveMaxHp(),
@@ -5692,6 +6278,10 @@ export class CombatEngine {
       chatter: this.activeChatter,
       weaponLabel: weaponMeta.code,
       weaponTier: this.stats.weaponTier,
+      ultimateName: op.ultimateName,
+      ultimateCooldown: this.ultimateCooldownTimer,
+      ultimateMaxCooldown: op.ultimateCooldown,
+      ultimateActiveTimer: this.ultimateActiveTimer,
     };
     this.callbacks.onHudUpdate(snapshot);
   }

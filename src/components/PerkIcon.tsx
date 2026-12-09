@@ -83,6 +83,26 @@ const PERK_ACCENTS: Record<PerkId, PerkAccent> = {
     bg: 'rgba(136, 190, 92, 0.15)',
     border: 'rgba(136, 190, 92, 0.5)',
   },
+  chain_tesla: {
+    color: '#5ceeff',
+    bg: 'rgba(92, 238, 255, 0.15)',
+    border: 'rgba(92, 238, 255, 0.52)',
+  },
+  blade_orbit: {
+    color: '#c9df42',
+    bg: 'rgba(201, 223, 66, 0.15)',
+    border: 'rgba(201, 223, 66, 0.52)',
+  },
+  meteor_strike: {
+    color: '#ff7b2e',
+    bg: 'rgba(255, 123, 46, 0.16)',
+    border: 'rgba(255, 123, 46, 0.54)',
+  },
+  plasma_nova: {
+    color: '#ff9f43',
+    bg: 'rgba(255, 159, 67, 0.16)',
+    border: 'rgba(255, 159, 67, 0.54)',
+  },
 };
 
 export function getPerkAccent(perkId: PerkId): PerkAccent {
@@ -558,6 +578,118 @@ export const PerkIcon: React.FC<PerkIconProps> = ({ perkId, className = 'w-5 h-5
             d="M16 9.2L17.9 14.1L22.8 16L17.9 17.9L16 22.8L14.1 17.9L9.2 16L14.1 14.1L16 9.2Z"
             fill="currentColor"
           />
+        </svg>
+      );
+
+    /* Tesla Arc Coil: jagged electric cyan chain lightning arcing between targets */
+    case 'chain_tesla':
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Primary jagged lightning arc across 3 nodes */}
+          <path
+            d="M4.5 19.5L11.2 11.5L14.8 15.2L21.5 6.8L20.4 13.4L27.5 12.2"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {/* Secondary branching arc */}
+          <path
+            d="M14.8 15.2L17.4 22.4L25.5 24.8"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity="0.78"
+          />
+          {/* Target node sparks */}
+          <circle cx="5.2" cy="19.5" r="2.1" fill="currentColor" opacity="0.85" />
+          <circle cx="26.8" cy="12.2" r="2.3" fill="currentColor" />
+          <circle cx="25.5" cy="24.8" r="1.9" fill="currentColor" opacity="0.85" />
+        </svg>
+      );
+
+    /* Orbital Saw-Blades: spinning plasma saw-blade with sharp angled teeth & orbit trail */
+    case 'blade_orbit':
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Outer orbit motion arcs */}
+          <path
+            d="M5.5 10.5A12 12 0 0 1 21.5 5.5M26.5 21.5A12 12 0 0 1 10.5 26.5"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            opacity="0.45"
+          />
+          {/* Saw-blade disc with 6 sharp teeth */}
+          <path
+            d="M16 4.5L18.8 9.2L24.2 7.8L22.8 13.2L27.5 16L22.8 18.8L24.2 24.2L18.8 22.8L16 27.5L13.2 22.8L7.8 24.2L9.2 18.8L4.5 16L9.2 13.2L7.8 7.8L13.2 9.2L16 4.5Z"
+            fill="currentColor"
+            fillOpacity="0.25"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          {/* Glowing hub */}
+          <circle cx="16" cy="16" r="3.4" fill="currentColor" />
+          <circle cx="16" cy="16" r="1.3" fill="#0b0e0d" />
+        </svg>
+      );
+
+    /* Orbital Thermite Meteor: blazing meteor streaking down into an impact shockwave */
+    case 'meteor_strike':
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Fiery entry trails */}
+          <path
+            d="M27.5 4.5L17.5 14.5M22.5 4L15.8 10.7M28 9.5L21.3 16.2"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            opacity="0.7"
+          />
+          {/* Blazing meteor core */}
+          <circle
+            cx="14.5"
+            cy="17.5"
+            r="5.2"
+            fill="currentColor"
+            fillOpacity="0.32"
+            stroke="currentColor"
+            strokeWidth="2.2"
+          />
+          <circle cx="14" cy="18" r="2.6" fill="currentColor" />
+          {/* Impact shockwave ring */}
+          <ellipse
+            cx="13.5"
+            cy="25.2"
+            rx="9.5"
+            ry="2.6"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            opacity="0.75"
+          />
+        </svg>
+      );
+
+    /* Shrapnel Nova: explosive 8-point plasma nova star with blast shards */
+    case 'plasma_nova':
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* 8-point explosive nova burst */}
+          <path
+            d="M16 3.5L18.4 11.4L25.8 6.2L20.6 13.6L28.5 16L20.6 18.4L25.8 25.8L18.4 20.6L16 28.5L13.6 20.6L6.2 25.8L11.4 18.4L3.5 16L11.4 13.6L6.2 6.2L13.6 11.4L16 3.5Z"
+            fill="currentColor"
+            fillOpacity="0.28"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+          />
+          {/* Hot plasma core */}
+          <circle cx="16" cy="16" r="3.6" fill="currentColor" />
+          {/* Flying shrapnel flecks */}
+          <circle cx="6" cy="10" r="1.2" fill="currentColor" opacity="0.75" />
+          <circle cx="26.5" cy="21.5" r="1.2" fill="currentColor" opacity="0.75" />
         </svg>
       );
   }

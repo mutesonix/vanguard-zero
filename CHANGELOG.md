@@ -4,6 +4,51 @@
 
 ---
 
+## [2026-12-09] Xeno Index Codex, Operator Cutout + Sector Backdrop Lobby, Sector Progression Locks, Last-Breath Ultimates & Revamped Operator Showcase
+
+### Summary
+- **Xeno Index // Alien Codex (`AlienCodexModal.tsx`, `gameData.ts`, `types/game.ts`, `BaseCamp.tsx`):**
+  - Added full recon codex (`8` Hostile archetypes + `3` Apex Bosses) accessible from `PLAY` (`INDEX`) and `OPS` (`XENO INDEX`), with Vanguard IR specimen silhouettes (and `/assets/codex/*.jpg` support), threat badges, behaviors, and tactical counter-tips.
+- **Operator Dicut Cutout + Sector Map Backdrops & Sector Locks (`BaseCamp.tsx`, `storage.ts`, `preloader.ts`):**
+  - Generated & chroma-dicut `vanguard_cutout.png` + `sector_bg_01.jpg` backdrop (with clean fallbacks for remaining slots while Nano Banana 5h quota resets).
+  - Layered standing Operator cutouts directly in front of the selected Sector battlefield backdrop on the `PLAY` tab.
+  - Added progression locks: `SEC-02` unlocks at **Wave 10**, `SEC-03` unlocks at **Wave 20** (`LOCKED · CLEAR W10/W20` indicator + disabled deploy CTA).
+- **Last-Breath Operator Ultimate Skills (`CombatEngine.ts`, `CombatCanvas.tsx`, `CombatHud.tsx`, `gameData.ts`):**
+  - Added signature Ultimates with heavy `75s–90s` clutch cooldowns & 45% initial run warm-up: `OVERDRIVE` (`VANGUARD-1`), `PHANTOM` (`GHOST-6`), `AEGIS SLAM` (`IRONCLAD`), and `APEX SALVO` (`VALKYRIE-X`), triggered via HUD button or `Space`/`E`.
+- **Revamped Operator Purchase Showcase (`ArmoryModal.tsx`):**
+  - Rebuilt `OPERATORS` modal into a full Hero Showcase card (portrait frame, passive trait + Ultimate skill preview cards, `DEPLOY` / `UNLOCK` CR & GEMS CTAs) + 4-operator selector strip.
+
+### Files Modified
+- `src/types/game.ts`, `src/data/gameData.ts`, `src/utils/storage.ts`, `src/utils/preloader.ts`
+- `src/components/AlienCodexModal.tsx`, `src/components/ArmoryModal.tsx`, `src/components/BaseCamp.tsx`, `src/components/CombatCanvas.tsx`, `src/components/CombatHud.tsx`
+- `src/engine/CombatEngine.ts`, `public/assets/operators/vanguard_cutout.png`, `public/assets/maps/sector_bg_01.jpg`, `CHANGELOG.md`
+
+---
+
+## [2026-12-09] Stash UX Redesign, Talent Progress Bars, 4 MilSim Skills + 3D VFX, Heat-Tracer Burn Flames, Boss-Only Risk Deal & All 20/20 Gear PNGs
+
+### Summary
+- **All 20/20 Gear PNGs Completed (`public/assets/gear/`, `GearTile.tsx`, `preloader.ts`, `scripts/dicut_gear.py`):**
+  - Generated & chroma-dicut the remaining 9 gear icons (`stealth_vest`, `juggernaut_rig`, `tac_helmet`, `nvg_visor`, `cryo_module`, `ap_chip`, `overclock_chip`, `combat_boots`, `magnetic_boots`).
+- **Stash UX Redesign (`ArmoryModal.tsx`):**
+  - Unified `GEAR` tab into a single smooth full-page scroll (`overflow-y-auto`), compacted top loadout hero slots, and added a sticky Category Filter bar (`ALL | WPN | ARMOR | TECH`).
+- **Talent Progress Visibility (`BaseCamp.tsx`, `gameData.ts`):**
+  - Added level progress bars (`lvl / maxLevel`), active stat bonus labels (`getTalentBonusLabel`), and upgrade confirmation banners on the 3×3 `TALENTS` matrix.
+- **4 New MilSim Skills + Custom 3D VFX + Weighted Rarity (`game.ts`, `gameData.ts`, `PerkIcon.tsx`, `PerkModal.tsx`, `CombatEngine.ts`, `shaders.ts`, `ThreeCombatRenderer.ts`):**
+  - Added **`chain_tesla`** (`Tesla Arc Coil` — custom GLSL jagged 3D lightning arcs), **`blade_orbit`** (`APS Interceptor Pods` — armored hovering 3D laser pods), **`meteor_strike`** (`JDAM Airstrike` — 3D guided missile + laser reticle + volumetric fireball dome), and **`plasma_nova`** (`Shrapnel Nova`).
+  - Added weighted perk rarity rolls (`meta` / `rare` / `common`) with `★ META` & `RARE` badges in `PerkModal.tsx`.
+- **Heat Tracer Burn VFX & Boss-Only Risk Deal (`CombatEngine.ts`, `ThreeCombatRenderer.ts`):**
+  - Attached flickering 3D fire meshes + rising embers directly to burning aliens (`Thermite Tracers`).
+  - Restricted `riskBargain` offers to appear strictly after **Boss waves** (`wave % 5 === 0`).
+
+### Files Modified
+- `src/types/game.ts`, `src/data/gameData.ts`, `src/utils/preloader.ts`, `src/engine/three/types.ts`
+- `src/components/ArmoryModal.tsx`, `src/components/BaseCamp.tsx`, `src/components/GearTile.tsx`, `src/components/PerkIcon.tsx`, `src/components/PerkModal.tsx`
+- `src/engine/CombatEngine.ts`, `src/engine/three/shaders.ts`, `src/engine/three/ThreeCombatRenderer.ts`
+- `scripts/dicut_gear.py`, `public/assets/gear/*.png`, `CHANGELOG.md`
+
+---
+
 ## [2026-12-09] 2.5D Pixel-Art Render Mode, Wide Archero Top Camera & In/Out-Game Settings Modal
 
 ### Summary

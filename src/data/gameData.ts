@@ -1,5 +1,6 @@
 import type {
   ActiveRunPerkState,
+  AlienCodexEntry,
   ComputedOperatorStats,
   FieldPerkDefinition,
   GearCategory,
@@ -297,6 +298,7 @@ export const OPERATORS: OperatorDefinition[] = [
     callsign: 'VANGUARD-1',
     role: 'ASSAULT',
     portraitPath: '/assets/lobby-operator-snow.jpg',
+    cutoutPath: '/assets/operators/vanguard_cutout.png',
     traitName: 'LINEBREAKER',
     traitSummary: '+6% DMG · Balanced Spec-Ops',
     accentColor: '#c9df42',
@@ -307,12 +309,16 @@ export const OPERATORS: OperatorDefinition[] = [
     critBonus: 0,
     armorPenBonus: 0,
     flatArmorBonus: 0,
+    ultimateName: 'OVERDRIVE',
+    ultimateSummary: '+50% ROF · +35% SPD · Instant Reload (5s)',
+    ultimateCooldown: 75,
   },
   {
     id: 'ghost',
     callsign: 'GHOST-6',
     role: 'RECON',
     portraitPath: '/assets/operators/ghost.jpg',
+    cutoutPath: '/assets/operators/ghost_cutout.png',
     traitName: 'SHADOW OPTICS',
     traitSummary: '+12% CRIT · +10% SPEED',
     costCredits: 1200,
@@ -325,12 +331,16 @@ export const OPERATORS: OperatorDefinition[] = [
     critBonus: 0.12,
     armorPenBonus: 0.05,
     flatArmorBonus: 0,
+    ultimateName: 'PHANTOM',
+    ultimateSummary: '+45% CRIT · +40% DODGE · Cryo Flash (5s)',
+    ultimateCooldown: 80,
   },
   {
     id: 'ironclad',
     callsign: 'IRONCLAD',
     role: 'BREACHER',
     portraitPath: '/assets/operators/ironclad.jpg',
+    cutoutPath: '/assets/operators/ironclad_cutout.png',
     traitName: 'EXO-BASTION',
     traitSummary: '+30% HP · +5 ARMOR',
     costCredits: 2400,
@@ -343,12 +353,16 @@ export const OPERATORS: OperatorDefinition[] = [
     critBonus: 0,
     armorPenBonus: 0.08,
     flatArmorBonus: 5,
+    ultimateName: 'AEGIS SLAM',
+    ultimateSummary: '+20% HP Heal · Shield · 175px Shockwave',
+    ultimateCooldown: 85,
   },
   {
     id: 'valkyrie',
     callsign: 'VALKYRIE-X',
     role: 'COMMANDER',
     portraitPath: '/assets/operators/valkyrie.jpg',
+    cutoutPath: '/assets/operators/valkyrie_cutout.png',
     traitName: 'APEX OVERDRIVE',
     traitSummary: '+18% ROF · +15% AP · START +1 PERK',
     costGems: 1100,
@@ -361,6 +375,9 @@ export const OPERATORS: OperatorDefinition[] = [
     armorPenBonus: 0.15,
     flatArmorBonus: 2,
     startsWithFreePerk: true,
+    ultimateName: 'APEX SALVO',
+    ultimateSummary: '3× Laser-Guided JDAM Airstrikes + +30% DMG',
+    ultimateCooldown: 90,
   },
 ];
 
@@ -398,11 +415,196 @@ export function getTalentRollCost(totalUpgrades: number): number {
   return Math.round(60 + totalUpgrades * 45 + Math.pow(totalUpgrades, 1.42) * 10);
 }
 
+export function getTalentBonusLabel(id: TalentId, level: number): string {
+  if (level <= 0) return 'LOCKED';
+  switch (id) {
+    case 'strength':
+      return `+${level * 5} DMG`;
+    case 'vitality':
+      return `+${level * 22} HP`;
+    case 'recover':
+      return `+${level * 6} HEAL`;
+    case 'iron_bulwark':
+      return `+${(level * 1.5).toFixed(level % 2 === 1 ? 1 : 0)} ARM`;
+    case 'agile':
+      return `+${(level * 2.5).toFixed(1)}% ROF`;
+    case 'precision':
+      return `+${level * 2}% CRIT`;
+    case 'armor_pierce':
+      return `+${level * 3}% AP`;
+    case 'gear_mastery':
+      return `+${level * 4}% GEAR`;
+    case 'combat_insight':
+      return `+${(level * 1.5).toFixed(1)}% DODGE`;
+  }
+}
+
 export const SECTORS = [
-  { id: 0, code: 'SEC-01', name: 'SNOW PERIMETER', mapUrl: '/assets/maps/sector_01_snow_perimeter.jpg' },
-  { id: 1, code: 'SEC-02', name: 'FROZEN AIRFIELD', mapUrl: '/assets/maps/sector_02_snow_airfield.jpg' },
-  { id: 2, code: 'SEC-03', name: 'BUNKER BREACH', mapUrl: '/assets/maps/sector_03_snow_bunker.jpg' },
+  {
+    id: 0,
+    code: 'SEC-01',
+    name: 'SNOW PERIMETER',
+    mapUrl: '/assets/maps/sector_01_snow_perimeter.jpg',
+    backdropUrl: '/assets/maps/sector_bg_01.jpg',
+    unlockWave: 0,
+  },
+  {
+    id: 1,
+    code: 'SEC-02',
+    name: 'FROZEN AIRFIELD',
+    mapUrl: '/assets/maps/sector_02_snow_airfield.jpg',
+    backdropUrl: '/assets/maps/sector_bg_02.jpg',
+    unlockWave: 10,
+  },
+  {
+    id: 2,
+    code: 'SEC-03',
+    name: 'BUNKER BREACH',
+    mapUrl: '/assets/maps/sector_03_snow_bunker.jpg',
+    backdropUrl: '/assets/maps/sector_bg_03.jpg',
+    unlockWave: 20,
+  },
 ] as const;
+
+export function isSectorUnlocked(sectorId: number, highestWave: number): boolean {
+  const sec = SECTORS[sectorId] ?? SECTORS[0];
+  return highestWave >= sec.unlockWave;
+}
+
+export const ALIEN_CODEX: AlienCodexEntry[] = [
+  {
+    id: 'swarmer',
+    code: 'XENO-01',
+    name: 'Swarmer',
+    classification: 'HOSTILE',
+    threat: 'LOW',
+    unlockWave: 1,
+    imagePath: '/assets/codex/swarmer.jpg',
+    accentColor: '#9bc47f',
+    trait: 'Fast pack-rusher closing distance in numbers.',
+    tacticalTip: 'Spread Volley or Melee cleave clears packs fast.',
+  },
+  {
+    id: 'spitter',
+    code: 'XENO-02',
+    name: 'Acid Spitter',
+    classification: 'HOSTILE',
+    threat: 'MODERATE',
+    unlockWave: 1,
+    imagePath: '/assets/codex/spitter.jpg',
+    accentColor: '#76e83f',
+    trait: 'Lobs parabolic acid mortars leaving boiling corrosive pools.',
+    tacticalTip: 'Keep moving when mortar reticles lock on your feet.',
+  },
+  {
+    id: 'flanker',
+    code: 'XENO-05',
+    name: 'Agile Strider',
+    classification: 'HOSTILE',
+    threat: 'MODERATE',
+    unlockWave: 1,
+    imagePath: '/assets/codex/flanker.jpg',
+    accentColor: '#c9df42',
+    trait: 'Sprints diagonally to flank from blind angles.',
+    tacticalTip: 'Watch the top-left radar for side-lane blips.',
+  },
+  {
+    id: 'bomber',
+    code: 'XENO-06',
+    name: 'Bile Volatile',
+    classification: 'HOSTILE',
+    threat: 'HIGH',
+    unlockWave: 2,
+    imagePath: '/assets/codex/bomber.jpg',
+    accentColor: '#ff7a24',
+    trait: 'Explodes in a 72px AoE blast on contact or death.',
+    tacticalTip: 'Snipe inside enemy packs to trigger chain explosions.',
+  },
+  {
+    id: 'charger',
+    code: 'XENO-03',
+    name: 'Heavy Charger',
+    classification: 'HOSTILE',
+    threat: 'HIGH',
+    unlockWave: 2,
+    imagePath: '/assets/codex/charger.jpg',
+    accentColor: '#e85a4a',
+    trait: 'Telegraphs a red charge lane before bull-rushing.',
+    tacticalTip: 'Sidestep perpendicular to its red lock-on beam.',
+  },
+  {
+    id: 'shielder',
+    code: 'XENO-07',
+    name: 'Carapace Bulwark',
+    classification: 'HOSTILE',
+    threat: 'HIGH',
+    unlockWave: 3,
+    imagePath: '/assets/codex/shielder.jpg',
+    accentColor: '#66d8ff',
+    trait: 'Heavy frontal bio-shield blocks 50% damage from front ±65°.',
+    tacticalTip: 'Use Railgun, Sniper, Breach Axe or AP Rounds (45%+ AP).',
+  },
+  {
+    id: 'stalker',
+    code: 'XENO-04',
+    name: 'Pounce Stalker',
+    classification: 'HOSTILE',
+    threat: 'HIGH',
+    unlockWave: 3,
+    imagePath: '/assets/codex/stalker.jpg',
+    accentColor: '#f5a742',
+    trait: 'Crouches briefly before lunging across cover.',
+    tacticalTip: 'Cryo Core or Cryo Grenades interrupt its lunge speed.',
+  },
+  {
+    id: 'wraith',
+    code: 'XENO-08',
+    name: 'Phase Ravager',
+    classification: 'HOSTILE',
+    threat: 'EXTREME',
+    unlockWave: 4,
+    imagePath: '/assets/codex/wraith.jpg',
+    accentColor: '#b266ff',
+    trait: 'Blinks sideways/diagonally every ~3.2s leaving phase sparks.',
+    tacticalTip: 'Tesla Arc Coil & APS Interceptor Pods lock onto blinks.',
+  },
+  {
+    id: 'boss_matriarch',
+    code: 'APEX-01',
+    name: 'Hive Matriarch',
+    classification: 'APEX BOSS',
+    threat: 'EXTREME',
+    unlockWave: 5,
+    imagePath: '/assets/codex/boss_matriarch.jpg',
+    accentColor: '#8cff1a',
+    trait: 'Bio-artillery queen firing heavy acid barrages & summoning swarms.',
+    tacticalTip: 'Stay in Archero Top view to weave between acid craters.',
+  },
+  {
+    id: 'boss_juggernaut',
+    code: 'APEX-02',
+    name: 'Apex Juggernaut',
+    classification: 'APEX BOSS',
+    threat: 'EXTREME',
+    unlockWave: 10,
+    imagePath: '/assets/codex/boss_juggernaut.jpg',
+    accentColor: '#ff4f42',
+    trait: 'Crimson behemoth executing chained double charges + ground slams.',
+    tacticalTip: 'Bait its first charge near cover, then punish after slam.',
+  },
+  {
+    id: 'boss_overlord',
+    code: 'APEX-03',
+    name: 'Phase Overlord',
+    classification: 'APEX BOSS',
+    threat: 'EXTREME',
+    unlockWave: 15,
+    imagePath: '/assets/codex/boss_overlord.jpg',
+    accentColor: '#b266ff',
+    trait: 'Psionic monarch teleporting across sectors with 3-way mortar fans.',
+    tacticalTip: 'Watch phase-blink arrivals and clear Wraith escorts fast.',
+  },
+];
 
 export const FIELD_PERKS: FieldPerkDefinition[] = [
   {
@@ -413,6 +615,8 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     description: 'Fires +1 parallel supersonic round per shot.',
     maxStacks: 2,
     category: 'BALLISTICS',
+    rarity: 'meta',
+    weight: 0.38,
   },
   {
     id: 'diagonal_arrows',
@@ -422,6 +626,8 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     description: 'Adds +2 angled flanking tracers (±22°).',
     maxStacks: 2,
     category: 'BALLISTICS',
+    rarity: 'meta',
+    weight: 0.4,
   },
   {
     id: 'piercing_sabot',
@@ -431,6 +637,8 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     description: 'Rounds pierce +2 additional insectoids.',
     maxStacks: 3,
     category: 'BALLISTICS',
+    rarity: 'rare',
+    weight: 0.65,
   },
   {
     id: 'multishot_burst',
@@ -440,6 +648,52 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     description: '+1 extra follow-up shot per volley.',
     maxStacks: 2,
     category: 'BALLISTICS',
+    rarity: 'meta',
+    weight: 0.36,
+  },
+  {
+    id: 'chain_tesla',
+    code: 'ORD-09',
+    name: 'Tesla Arc Coil',
+    subtitle: 'CHAIN LIGHTNING',
+    description: 'Hits arc jagged high-voltage lightning to 2 nearby bugs.',
+    maxStacks: 3,
+    category: 'ORDNANCE',
+    rarity: 'meta',
+    weight: 0.42,
+  },
+  {
+    id: 'blade_orbit',
+    code: 'SUP-04',
+    name: 'APS Interceptor Pods',
+    subtitle: 'ORBITING GUARD PODS',
+    description: 'Deploys armored perimeter pods zapping close hostiles.',
+    maxStacks: 3,
+    category: 'SUPPORT',
+    rarity: 'meta',
+    weight: 0.42,
+  },
+  {
+    id: 'meteor_strike',
+    code: 'ORD-10',
+    name: 'JDAM Airstrike',
+    subtitle: 'PRECISION ORDNANCE',
+    description: 'Laser-guides 105mm airstrike missiles onto dense packs.',
+    maxStacks: 3,
+    category: 'ORDNANCE',
+    rarity: 'meta',
+    weight: 0.4,
+  },
+  {
+    id: 'plasma_nova',
+    code: 'ORD-11',
+    name: 'Shrapnel Nova',
+    subtitle: 'KILL DETONATION',
+    description: 'Hostile kills trigger an explosive plasma shrapnel burst.',
+    maxStacks: 3,
+    category: 'ORDNANCE',
+    rarity: 'rare',
+    weight: 0.62,
   },
   {
     id: 'emp_shockwave',
@@ -503,6 +757,8 @@ export const FIELD_PERKS: FieldPerkDefinition[] = [
     description: 'Rounds bounce to +1 nearby target (65% DMG).',
     maxStacks: 3,
     category: 'BALLISTICS',
+    rarity: 'meta',
+    weight: 0.42,
   },
   {
     id: 'extended_mag',

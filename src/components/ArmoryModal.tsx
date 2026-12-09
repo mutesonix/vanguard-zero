@@ -17,6 +17,7 @@ import {
   Users,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   GEAR_META,
@@ -34,6 +35,7 @@ import type {
   GearItem,
   GearTier,
   OperatorDefinition,
+  OperatorId,
   PlayerSaveData,
 } from '../types/game';
 import {
@@ -58,6 +60,15 @@ export interface ArmoryModalProps {
 type SlotRef =
   | { type: 'equipped'; slot: GearCategory }
   | { type: 'inventory'; index: number };
+
+type StashFilter = 'all' | 'weapon' | 'armor' | 'tech';
+
+const STASH_FILTERS: { id: StashFilter; label: string }[] = [
+  { id: 'all', label: 'ALL' },
+  { id: 'weapon', label: 'WPN' },
+  { id: 'armor', label: 'ARMOR' },
+  { id: 'tech', label: 'TECH' },
+];
 
 interface OwnedGearEntry {
   ref: SlotRef;
@@ -128,7 +139,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   embedded = false,
 }) => {
   const [view, setView] = useState<'gear' | 'fuse'>('gear');
+  const [stashFilter, setStashFilter] = useState<StashFilter>('all');
   const [showOperators, setShowOperators] = useState(false);
+  const [previewOpId, setPreviewOpId] = useState<OperatorId>(save.selectedOperator);
   const [inspectedSlot, setInspectedSlot] = useState<SlotRef | null>(null);
   const [fuseSlots, setFuseSlots] = useState<[SlotRef | null, SlotRef | null, SlotRef | null]>([
     null,
@@ -160,6 +173,11 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   const activeOperator = useMemo(
     () => getOperatorDef(save.selectedOperator),
     [save.selectedOperator]
+  );
+
+  const previewOp = useMemo(
+    () => getOperatorDef(previewOpId),
+    [previewOpId]
   );
 
   const stats = useMemo(() => computeOperatorStats(save), [save]);
@@ -202,6 +220,16 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     0,
     paddedInventory.length - sortedStashEntries.length
   );
+
+  const filteredStashEntries = useMemo(() => {
+    if (stashFilter === 'all') return sortedStashEntries;
+    return sortedStashEntries.filter(({ item }) => {
+      const cat = GEAR_META[item.kind].category;
+      if (stashFilter === 'weapon') return cat === 'weapon';
+      if (stashFilter === 'armor') return cat === 'armor' || cat === 'helmet';
+      return cat === 'support' || cat === 'chip' || cat === 'boots';
+    });
+  }, [sortedStashEntries, stashFilter]);
 
   // ==================== INSPECTOR ACTIONS ====================
 
@@ -656,13 +684,13 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
       {/* ==================== VIEW 1: MAIN GEAR (ARCHERO SCREEN 3) ==================== */}
       {view === 'gear' ? (
-        <div className="relative z-10 flex-1 min-h-0 flex flex-col overflow-hidden">
-          {/* Top Hero Showcase + Action Bar (Non-scrolling header block) */}
-          <div className="px-2.5 pt-2 pb-2 shrink-0 flex flex-col gap-2">
+        <div className="relative z-10 flex-1 min-h-0 overflow-y-auto tac-scroll flex flex-col">
+          {/* Top Hero Showcase + Action Bar (Compact) */}
+          <div className="px-2.5 pt-1.5 pb-2 shrink-0 flex flex-col gap-1.5">
             {/* Hero Showcase: 3 Left Slots | Center Operator Card | 3 Right Slots */}
-            <div className="grid grid-cols-[64px_1fr_64px] gap-2 items-stretch">
+            <div className="grid grid-cols-[54px_1fr_54px] gap-1.5 items-stretch">
               {/* 3 Left Equipment Slots */}
-              <div className="flex flex-col justify-between gap-1.5">
+              <div className="flex flex-col justify-between gap-1">
                 {LEFT_SLOTS.map(({ slot, tag }) => renderEquipSlot(slot, tag))}
               </div>
 
@@ -675,7 +703,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 }}
               >
                 {/* Operator Portrait */}
-                <div className="relative flex-1 min-h-[122px] overflow-hidden bg-[#090c0e]">
+                <div className="relative flex-1 min-h-[96px] overflow-hidden bg-[#090c0e]">
                   <img
                     src={activeOperator.portraitPath}
                     alt={activeOperator.callsign}
@@ -691,7 +719,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
                   {/* Role Badge Top-Left */}
                   <span
-                    className="absolute top-1.5 left-1.5 font-mono-tac text-[8px] font-extrabold uppercase tracking-wider px-1.5 py-[2px] rounded-[2px] bg-[#0d1113]/85 border"
+                    className="absolute top-1 left-1 font-mono-tac text-[7.5px] font-extrabold uppercase tracking-wider px-1 py-[1.5px] rounded-[2px] bg-[#0d1113]/85 border"
                     style={{
                       color: activeOperator.accentColor,
                       borderColor: `${activeOperator.accentColor}66`,
@@ -701,15 +729,15 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   </span>
 
                   {/* Callsign Bottom Overlay */}
-                  <div className="absolute inset-x-0 bottom-1 px-2 text-center">
-                    <div className="font-display-tac text-[17px] font-extrabold uppercase tracking-wider text-white leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+                  <div className="absolute inset-x-0 bottom-0.5 px-1.5 text-center">
+                    <div className="font-display-tac text-[15px] font-extrabold uppercase tracking-wider text-white leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
                       {activeOperator.callsign}
                     </div>
                   </div>
                 </div>
 
                 {/* 4 Compact Stat Pills (ATK, HP, ARM, CRIT) */}
-                <div className="grid grid-cols-2 gap-1 p-1.5 bg-[#0d1113]/95 border-t border-white/10">
+                <div className="grid grid-cols-2 gap-1 p-1 bg-[#0d1113]/95 border-t border-white/10">
                   <div className="flex items-center justify-between px-1.5 py-0.5 rounded-[3px] bg-white/[0.04] border border-white/8">
                     <span className="font-mono-tac text-[8px] font-bold text-white/45">ATK</span>
                     <span className="font-mono-tac text-[10px] font-extrabold text-[#e37364]">
@@ -738,20 +766,23 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
               </div>
 
               {/* 3 Right Equipment Slots */}
-              <div className="flex flex-col justify-between gap-1.5">
+              <div className="flex flex-col justify-between gap-1">
                 {RIGHT_SLOTS.map(({ slot, tag }) => renderEquipSlot(slot, tag))}
               </div>
             </div>
 
             {/* Action Bar: OPERATORS + FUSE */}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={() => setShowOperators(true)}
-                className="vz-press flex items-center justify-center gap-1.5 py-2 px-3 rounded-[4px] bg-[#0d1113]/90 hover:bg-[#151c20] border border-white/18 text-white cursor-pointer transition-colors"
+                onClick={() => {
+                  setPreviewOpId(save.selectedOperator);
+                  setShowOperators(true);
+                }}
+                className="vz-press flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-[4px] bg-[#0d1113]/90 hover:bg-[#151c20] border border-white/18 text-white cursor-pointer transition-colors"
               >
                 <Users className="w-3.5 h-3.5 text-[#c9df42]" />
-                <span className="font-display-tac text-[14px] font-extrabold uppercase tracking-wider leading-none">
+                <span className="font-display-tac text-[13.5px] font-extrabold uppercase tracking-wider leading-none">
                   OPERATORS
                 </span>
                 <span className="font-mono-tac text-[9px] font-bold text-white/50">
@@ -767,14 +798,14 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   setView('fuse');
                 }}
                 className={[
-                  'vz-press relative flex items-center justify-center gap-1.5 py-2 px-3 rounded-[4px] border cursor-pointer transition-all',
+                  'vz-press relative flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-[4px] border cursor-pointer transition-all',
                   availableMerges > 0
                     ? 'bg-[#c9df42]/16 hover:bg-[#c9df42]/24 border-[#c9df42]/80 text-[#c9df42] shadow-[0_0_16px_rgba(201,223,66,0.2)]'
                     : 'bg-[#0d1113]/90 hover:bg-[#151c20] border-white/18 text-white',
                 ].join(' ')}
               >
                 <Layers className="w-3.5 h-3.5" />
-                <span className="font-display-tac text-[14px] font-extrabold uppercase tracking-wider leading-none">
+                <span className="font-display-tac text-[13.5px] font-extrabold uppercase tracking-wider leading-none">
                   FUSE
                 </span>
                 {availableMerges > 0 && (
@@ -786,50 +817,78 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
             </div>
           </div>
 
-          {/* Unlimited Stash Grid (5 columns) */}
-          <div className="flex-1 min-h-0 flex flex-col border-t border-white/10 bg-[#0d1113]/60">
-            <div className="px-2.5 py-1.5 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-1.5">
+          {/* Unlimited Stash Grid (5 columns) — Unified Scroll with Sticky Category Filter */}
+          <div className="flex-1 flex flex-col bg-[#0d1113]/60">
+            <div className="sticky top-0 z-10 bg-[#0d1113]/95 backdrop-blur-md border-y border-white/10 px-2.5 py-1.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <span className="w-1.5 h-1.5 bg-[#c9df42] rounded-[0.5px]" />
-                <span className="font-display-tac text-[12px] font-bold uppercase tracking-[0.14em] text-white/80 leading-none">
+                <span className="font-display-tac text-[12px] font-bold uppercase tracking-[0.12em] text-white/85 leading-none">
                   STASH
                 </span>
                 <span className="font-mono-tac text-[9.5px] text-white/45">
-                  ({sortedStashEntries.length})
+                  ({filteredStashEntries.length})
                 </span>
               </div>
-              <span className="font-mono-tac text-[9px] uppercase tracking-wider text-white/40">
-                TAP TO INSPECT
-              </span>
-            </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto tac-scroll px-2.5 pb-3">
-              <div className="grid grid-cols-5 gap-1.5">
-                {sortedStashEntries.map(({ index, item }) => {
-                  const ref: SlotRef = { type: 'inventory', index };
-                  const isSelected = Boolean(
-                    inspectedSlot && slotKey(inspectedSlot) === slotKey(ref)
-                  );
+              {/* Category Filter Bar */}
+              <div className="flex items-center gap-1" role="tablist" aria-label="Filter Stash Category">
+                {STASH_FILTERS.map((f) => {
+                  const active = stashFilter === f.id;
                   return (
                     <button
-                      key={item.id}
+                      key={f.id}
                       type="button"
-                      onClick={() => setInspectedSlot(ref)}
-                      className="aspect-square cursor-pointer active:scale-[0.95] transition-transform text-left"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setStashFilter(f.id)}
+                      className={[
+                        'px-1.5 py-0.5 rounded-[2px] font-mono-tac text-[9px] font-extrabold tracking-wider uppercase transition-colors cursor-pointer leading-none border',
+                        active
+                          ? 'bg-[#c9df42] border-[#c9df42] text-[#0c100a]'
+                          : 'bg-white/[0.04] border-white/12 text-white/60 hover:text-white/90 hover:border-white/25',
+                      ].join(' ')}
                     >
-                      <GearTile item={item} compact selected={isSelected} />
+                      {f.label}
                     </button>
                   );
                 })}
-
-                {Array.from({ length: emptyStashCellCount }).map((_, idx) => (
-                  <div
-                    key={`empty_${idx}`}
-                    aria-hidden="true"
-                    className="aspect-square rounded-[4px] border border-white/[0.06] bg-white/[0.02]"
-                  />
-                ))}
               </div>
+            </div>
+
+            <div className="px-2.5 pt-2 pb-4">
+              {filteredStashEntries.length === 0 && stashFilter !== 'all' ? (
+                <div className="py-8 text-center font-mono-tac text-[10.5px] text-white/40 uppercase tracking-wider">
+                  NO MATCHING GEAR IN STASH
+                </div>
+              ) : (
+                <div className="grid grid-cols-5 gap-1.5">
+                  {filteredStashEntries.map(({ index, item }) => {
+                    const ref: SlotRef = { type: 'inventory', index };
+                    const isSelected = Boolean(
+                      inspectedSlot && slotKey(inspectedSlot) === slotKey(ref)
+                    );
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setInspectedSlot(ref)}
+                        className="aspect-square cursor-pointer active:scale-[0.95] transition-transform text-left"
+                      >
+                        <GearTile item={item} compact selected={isSelected} />
+                      </button>
+                    );
+                  })}
+
+                  {stashFilter === 'all' &&
+                    Array.from({ length: emptyStashCellCount }).map((_, idx) => (
+                      <div
+                        key={`empty_${idx}`}
+                        aria-hidden="true"
+                        className="aspect-square rounded-[4px] border border-white/[0.06] bg-white/[0.02]"
+                      />
+                    ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1222,26 +1281,299 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
               </button>
             </div>
 
-            {/* Operator Cards */}
-            <div className="flex-1 min-h-0 overflow-y-auto tac-scroll p-2.5 flex flex-col gap-2">
-              {OPERATORS.map((op) => {
-                const isUnlocked = save.unlockedOperators.includes(op.id);
-                const isSelected = save.selectedOperator === op.id;
+            {/* Showcase + 4-Operator Selector Strip */}
+            <div className="flex-1 min-h-0 overflow-y-auto tac-scroll p-2.5 flex flex-col gap-2.5">
+              {(() => {
+                const isUnlocked = save.unlockedOperators.includes(previewOp.id);
+                const isSelected = save.selectedOperator === previewOp.id;
+                const creditsNeeded =
+                  previewOp.costCredits !== undefined
+                    ? Math.max(0, previewOp.costCredits - save.credits)
+                    : 0;
+                const gemsNeeded =
+                  previewOp.costGems !== undefined
+                    ? Math.max(0, previewOp.costGems - save.gems)
+                    : 0;
 
                 return (
                   <div
-                    key={op.id}
-                    className="rounded-[5px] p-2.5 bg-white/[0.03] border flex flex-col gap-2"
+                    className="relative rounded-[6px] overflow-hidden border bg-[#090c0e]"
                     style={{
-                      borderColor: isSelected ? op.accentColor : 'rgba(255,255,255,0.12)',
-                      boxShadow: isSelected ? `0 0 14px ${op.accentColor}28` : undefined,
+                      borderColor: `${previewOp.accentColor}66`,
+                      boxShadow: `0 0 24px ${previewOp.accentColor}1f`,
                     }}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <div
-                        className="relative w-12 h-12 rounded-[4px] overflow-hidden border shrink-0 bg-[#090c0e]"
-                        style={{ borderColor: `${op.accentColor}88` }}
-                      >
+                    {/* Full-bleed atmospheric portrait backdrop */}
+                    <img
+                      src={previewOp.portraitPath}
+                      alt=""
+                      aria-hidden="true"
+                      draggable={false}
+                      onError={(e) => {
+                        if (!e.currentTarget.src.endsWith('/assets/lobby-operator-snow.jpg')) {
+                          e.currentTarget.src = '/assets/lobby-operator-snow.jpg';
+                        }
+                      }}
+                      className={[
+                        'absolute inset-0 w-full h-full object-cover object-top scale-110 blur-[6px] opacity-35 pointer-events-none select-none',
+                        !isUnlocked ? 'grayscale opacity-25' : '',
+                      ].join(' ')}
+                    />
+                    <div
+                      className="absolute inset-0 pointer-events-none"
+                      style={{
+                        background: `linear-gradient(180deg, rgba(9,12,14,0.55) 0%, rgba(13,17,19,0.88) 55%, rgba(9,12,14,0.97) 100%)`,
+                      }}
+                    />
+                    <div
+                      className="absolute top-0 inset-x-0 h-[2px] pointer-events-none"
+                      style={{ backgroundColor: previewOp.accentColor }}
+                    />
+
+                    {/* Hero Showcase Content */}
+                    <div className="relative z-10 p-2.5 flex flex-col gap-2.5">
+                      {/* Top Identity Row: 96x120 Portrait + Role / Callsign / Status */}
+                      <div className="flex items-stretch gap-2.5">
+                        <div
+                          className="relative w-[96px] h-[120px] rounded-[5px] overflow-hidden border-2 shrink-0 bg-[#07090b] shadow-[0_8px_20px_rgba(0,0,0,0.65)]"
+                          style={{
+                            borderColor: previewOp.accentColor,
+                            boxShadow: `0 0 16px ${previewOp.accentColor}33`,
+                          }}
+                        >
+                          <img
+                            src={previewOp.portraitPath}
+                            alt={previewOp.callsign}
+                            draggable={false}
+                            onError={(e) => {
+                              if (!e.currentTarget.src.endsWith('/assets/lobby-operator-snow.jpg')) {
+                                e.currentTarget.src = '/assets/lobby-operator-snow.jpg';
+                              }
+                            }}
+                            className={[
+                              'w-full h-full object-cover object-top',
+                              !isUnlocked ? 'grayscale contrast-110 opacity-70' : '',
+                            ].join(' ')}
+                          />
+                          <div className="absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-black/80 to-transparent pointer-events-none" />
+                          {!isUnlocked && (
+                            <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                              <div className="w-7 h-7 rounded-full bg-black/70 border border-white/25 flex items-center justify-center">
+                                <Lock className="w-3.5 h-3.5 text-white/85" />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1 flex flex-col justify-between py-0.5">
+                          <div>
+                            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                              <span
+                                className="font-mono-tac text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-[2px] rounded-[2px] bg-black/65 border leading-none"
+                                style={{
+                                  color: previewOp.accentColor,
+                                  borderColor: `${previewOp.accentColor}66`,
+                                }}
+                              >
+                                {previewOp.role}
+                              </span>
+
+                              {isSelected ? (
+                                <span className="inline-flex items-center gap-0.5 font-mono-tac text-[8.5px] font-extrabold uppercase px-1.5 py-[2px] rounded-[2px] bg-[#c9df42]/20 border border-[#c9df42] text-[#c9df42] leading-none">
+                                  <Check className="w-2.5 h-2.5" />
+                                  ACTIVE
+                                </span>
+                              ) : isUnlocked ? (
+                                <span className="font-mono-tac text-[8.5px] font-extrabold uppercase px-1.5 py-[2px] rounded-[2px] bg-white/10 border border-white/25 text-white/90 leading-none">
+                                  OWNED
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-0.5 font-mono-tac text-[8.5px] font-extrabold uppercase px-1.5 py-[2px] rounded-[2px] bg-black/65 border border-white/20 text-white/70 leading-none">
+                                  <Lock className="w-2.5 h-2.5" />
+                                  LOCKED
+                                </span>
+                              )}
+                            </div>
+
+                            <h4 className="font-display-tac text-[22px] font-extrabold uppercase tracking-wider text-white leading-tight mt-1.5 truncate">
+                              {previewOp.callsign}
+                            </h4>
+                          </div>
+
+                          {/* Compact Combat Multipliers Strip */}
+                          <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-white/10">
+                            <div className="rounded-[3px] bg-black/45 px-1.5 py-1 border border-white/8">
+                              <div className="font-mono-tac text-[7.5px] text-white/45 uppercase leading-none">
+                                DMG
+                              </div>
+                              <div className="font-mono-tac text-[10px] font-extrabold text-white mt-0.5 leading-none">
+                                {Math.round(previewOp.damageMult * 100)}%
+                              </div>
+                            </div>
+                            <div className="rounded-[3px] bg-black/45 px-1.5 py-1 border border-white/8">
+                              <div className="font-mono-tac text-[7.5px] text-white/45 uppercase leading-none">
+                                HP
+                              </div>
+                              <div className="font-mono-tac text-[10px] font-extrabold text-white mt-0.5 leading-none">
+                                {Math.round(previewOp.hpMult * 100)}%
+                              </div>
+                            </div>
+                            <div className="rounded-[3px] bg-black/45 px-1.5 py-1 border border-white/8">
+                              <div className="font-mono-tac text-[7.5px] text-white/45 uppercase leading-none">
+                                ROF
+                              </div>
+                              <div className="font-mono-tac text-[10px] font-extrabold text-white mt-0.5 leading-none">
+                                {Math.round(previewOp.fireRateMult * 100)}%
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Two Side-by-Side Tactical Spec Cards */}
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {/* PASSIVE TRAIT */}
+                        <div className="rounded-[4px] p-2 bg-black/55 border border-white/12 flex flex-col justify-between">
+                          <div className="flex items-center gap-1 font-mono-tac text-[8px] font-extrabold uppercase tracking-wider text-white/55 leading-none">
+                            <Shield className="w-2.5 h-2.5 text-white/70 shrink-0" />
+                            PASSIVE TRAIT
+                          </div>
+                          <div className="font-display-tac text-[13px] font-extrabold uppercase tracking-wide text-white mt-1 leading-tight">
+                            {previewOp.traitName}
+                          </div>
+                          <div className="font-mono-tac text-[9px] text-white/75 mt-1 leading-snug">
+                            {previewOp.traitSummary}
+                          </div>
+                        </div>
+
+                        {/* ULTIMATE */}
+                        <div
+                          className="rounded-[4px] p-2 bg-black/65 border flex flex-col justify-between"
+                          style={{
+                            borderColor: `${previewOp.accentColor}66`,
+                            boxShadow: `inset 0 0 12px ${previewOp.accentColor}14`,
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-1 leading-none">
+                            <span
+                              className="inline-flex items-center gap-1 font-mono-tac text-[8px] font-extrabold uppercase tracking-wider"
+                              style={{ color: previewOp.accentColor }}
+                            >
+                              <Zap className="w-2.5 h-2.5 shrink-0" />
+                              ULTIMATE
+                            </span>
+                            <span
+                              className="font-mono-tac text-[8px] font-extrabold px-1 py-[1px] rounded-[2px] bg-black/60 border"
+                              style={{
+                                color: previewOp.accentColor,
+                                borderColor: `${previewOp.accentColor}44`,
+                              }}
+                            >
+                              CD {previewOp.ultimateCooldown}s
+                            </span>
+                          </div>
+                          <div
+                            className="font-display-tac text-[13px] font-extrabold uppercase tracking-wide mt-1 leading-tight"
+                            style={{ color: previewOp.accentColor }}
+                          >
+                            {previewOp.ultimateName}
+                          </div>
+                          <div className="font-mono-tac text-[9px] text-white/85 mt-1 leading-snug">
+                            {previewOp.ultimateSummary}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Prominent Action Row */}
+                      {isUnlocked ? (
+                        isSelected ? (
+                          <div className="w-full py-2 px-3 rounded-[4px] bg-[#c9df42]/18 border border-[#c9df42] text-[#c9df42] font-display-tac text-[14px] font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-[0_0_16px_rgba(201,223,66,0.22)]">
+                            <Check className="w-4 h-4" />
+                            CURRENTLY DEPLOYED
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSelectOperator(previewOp)}
+                            className="vz-press w-full py-2 px-3 rounded-[4px] bg-[#c9df42] hover:bg-[#d6eb4f] border border-[#e3f567] text-[#090c0e] font-display-tac text-[15px] font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-[0_0_18px_rgba(201,223,66,0.3)] cursor-pointer transition-colors"
+                          >
+                            DEPLOY {previewOp.callsign}
+                          </button>
+                        )
+                      ) : (
+                        <div className="flex gap-1.5">
+                          {previewOp.costCredits !== undefined && (
+                            <button
+                              type="button"
+                              onClick={() => handleUnlockOperator(previewOp, 'credits')}
+                              disabled={creditsNeeded > 0}
+                              className={[
+                                'vz-press flex-1 py-1.5 px-2 rounded-[4px] border flex flex-col items-center justify-center transition-colors',
+                                creditsNeeded === 0
+                                  ? 'bg-[#e3cc2e]/20 hover:bg-[#e3cc2e]/30 border-[#e3cc2e] text-[#e3cc2e] shadow-[0_0_14px_rgba(227,204,46,0.2)] cursor-pointer'
+                                  : 'bg-white/[0.04] border-white/12 text-white/40 cursor-not-allowed',
+                              ].join(' ')}
+                            >
+                              <span className="font-mono-tac text-[10.5px] font-extrabold inline-flex items-center gap-1 leading-none">
+                                <Coins className="w-3 h-3" />
+                                UNLOCK · {previewOp.costCredits} CR
+                              </span>
+                              {creditsNeeded > 0 && (
+                                <span className="font-mono-tac text-[8.5px] font-bold text-[#e37364] mt-0.5 leading-none">
+                                  NEED {creditsNeeded} MORE
+                                </span>
+                              )}
+                            </button>
+                          )}
+                          {previewOp.costGems !== undefined && (
+                            <button
+                              type="button"
+                              onClick={() => handleUnlockOperator(previewOp, 'gems')}
+                              disabled={gemsNeeded > 0}
+                              className={[
+                                'vz-press flex-1 py-1.5 px-2 rounded-[4px] border flex flex-col items-center justify-center transition-colors',
+                                gemsNeeded === 0
+                                  ? 'bg-[#7ec8ff]/20 hover:bg-[#7ec8ff]/30 border-[#7ec8ff] text-[#7ec8ff] shadow-[0_0_14px_rgba(126,200,255,0.2)] cursor-pointer'
+                                  : 'bg-white/[0.04] border-white/12 text-white/40 cursor-not-allowed',
+                              ].join(' ')}
+                            >
+                              <span className="font-mono-tac text-[10.5px] font-extrabold inline-flex items-center gap-1 leading-none">
+                                <Gem className="w-3 h-3" />
+                                UNLOCK · {previewOp.costGems} GEMS
+                              </span>
+                              {gemsNeeded > 0 && (
+                                <span className="font-mono-tac text-[8.5px] font-bold text-[#e37364] mt-0.5 leading-none">
+                                  NEED {gemsNeeded} MORE
+                                </span>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Bottom 4-Operator Card Selector Strip */}
+              <div className="grid grid-cols-4 gap-1.5">
+                {OPERATORS.map((op) => {
+                  const isUnlocked = save.unlockedOperators.includes(op.id);
+                  const isSelected = save.selectedOperator === op.id;
+                  const isPreviewed = previewOp.id === op.id;
+
+                  return (
+                    <button
+                      key={op.id}
+                      type="button"
+                      onClick={() => setPreviewOpId(op.id)}
+                      className="vz-press relative rounded-[4px] overflow-hidden border bg-[#090c0e] flex flex-col text-left cursor-pointer transition-all"
+                      style={{
+                        borderColor: isPreviewed ? op.accentColor : 'rgba(255,255,255,0.12)',
+                        boxShadow: isPreviewed ? `0 0 14px ${op.accentColor}38` : undefined,
+                      }}
+                    >
+                      <div className="relative w-full h-[64px] bg-[#07090b] overflow-hidden">
                         <img
                           src={op.portraitPath}
                           alt={op.callsign}
@@ -1252,102 +1584,37 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                             }
                           }}
                           className={[
-                            'w-full h-full object-cover object-top',
-                            !isUnlocked ? 'grayscale opacity-55' : '',
+                            'w-full h-full object-cover object-top transition-transform',
+                            !isUnlocked ? 'grayscale opacity-50' : '',
+                            isPreviewed ? 'scale-105' : '',
                           ].join(' ')}
                         />
-                        {!isUnlocked && (
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/45">
-                            <Lock className="w-4 h-4 text-white/80" />
-                          </div>
-                        )}
-                      </div>
+                        <div className="absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-[#090c0e] to-transparent pointer-events-none" />
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-display-tac text-[16px] font-extrabold uppercase tracking-wider text-white leading-none">
-                            {op.callsign}
-                          </span>
-                          <span
-                            className="font-mono-tac text-[8.5px] font-extrabold uppercase px-1.5 py-[2px] rounded-[2px] bg-black/50 border leading-none"
-                            style={{
-                              color: op.accentColor,
-                              borderColor: `${op.accentColor}55`,
-                            }}
-                          >
-                            {op.role}
-                          </span>
-                        </div>
-                        <div className="font-mono-tac text-[10px] font-bold text-white/80 mt-1">
-                          {op.traitName}
-                        </div>
-                        <div className="font-mono-tac text-[9.5px] text-[#c9df42] truncate">
-                          {op.traitSummary}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Action Row */}
-                    {isUnlocked ? (
-                      <button
-                        type="button"
-                        onClick={() => handleSelectOperator(op)}
-                        disabled={isSelected}
-                        className={[
-                          'vz-press w-full py-1.5 rounded-[4px] border font-display-tac text-[13px] font-extrabold uppercase tracking-wider flex items-center justify-center gap-1 transition-colors',
-                          isSelected
-                            ? 'bg-[#c9df42]/18 border-[#c9df42] text-[#c9df42] cursor-default'
-                            : 'bg-white/[0.08] hover:bg-white/[0.15] border-white/20 text-white cursor-pointer',
-                        ].join(' ')}
-                      >
+                        {/* Top-Right Corner Tag: ACTIVE or 🔒 */}
                         {isSelected ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            ACTIVE OPERATOR
-                          </>
-                        ) : (
-                          'SELECT'
-                        )}
-                      </button>
-                    ) : (
-                      <div className="flex gap-1.5">
-                        {op.costCredits !== undefined && (
-                          <button
-                            type="button"
-                            onClick={() => handleUnlockOperator(op, 'credits')}
-                            disabled={save.credits < op.costCredits}
-                            className={[
-                              'vz-press flex-1 py-1.5 px-2 rounded-[4px] border font-mono-tac text-[10.5px] font-extrabold flex items-center justify-center gap-1 transition-colors',
-                              save.credits >= op.costCredits
-                                ? 'bg-[#e3cc2e]/18 hover:bg-[#e3cc2e]/28 border-[#e3cc2e]/75 text-[#e3cc2e] cursor-pointer'
-                                : 'bg-white/[0.03] border-white/10 text-white/30 cursor-not-allowed',
-                            ].join(' ')}
-                          >
-                            <Coins className="w-3 h-3" />
-                            UNLOCK {op.costCredits} CR
-                          </button>
-                        )}
-                        {op.costGems !== undefined && (
-                          <button
-                            type="button"
-                            onClick={() => handleUnlockOperator(op, 'gems')}
-                            disabled={save.gems < op.costGems}
-                            className={[
-                              'vz-press flex-1 py-1.5 px-2 rounded-[4px] border font-mono-tac text-[10.5px] font-extrabold flex items-center justify-center gap-1 transition-colors',
-                              save.gems >= op.costGems
-                                ? 'bg-[#7ec8ff]/18 hover:bg-[#7ec8ff]/28 border-[#7ec8ff]/75 text-[#7ec8ff] cursor-pointer'
-                                : 'bg-white/[0.03] border-white/10 text-white/30 cursor-not-allowed',
-                            ].join(' ')}
-                          >
-                            <Gem className="w-3 h-3" />
-                            UNLOCK {op.costGems} GEMS
-                          </button>
-                        )}
+                          <span className="absolute top-1 right-1 px-1 py-[1px] rounded-[2px] bg-[#c9df42] text-[#090c0e] font-mono-tac text-[7.5px] font-extrabold uppercase leading-none shadow-sm">
+                            ACTIVE
+                          </span>
+                        ) : !isUnlocked ? (
+                          <span className="absolute top-1 right-1 w-4 h-4 rounded-[2px] bg-black/75 border border-white/20 flex items-center justify-center">
+                            <Lock className="w-2.5 h-2.5 text-white/85" />
+                          </span>
+                        ) : null}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
+
+                      <div className="px-1 py-1.5 bg-[#0d1113] border-t border-white/8">
+                        <div
+                          className="font-display-tac text-[10.5px] font-extrabold uppercase tracking-wide truncate text-center leading-none"
+                          style={{ color: isPreviewed ? op.accentColor : '#ffffff' }}
+                        >
+                          {op.callsign}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { GEAR_META, computeOperatorStats } from '../data/gameData';
+import { GEAR_META, computeOperatorStats, getOperatorDef } from '../data/gameData';
 import { CombatEngine } from '../engine/CombatEngine';
 import { soundEngine } from '../engine/sound';
 import { ThreeCombatRenderer } from '../engine/three/ThreeCombatRenderer';
@@ -46,6 +46,7 @@ function createInitialSnapshot(
   activePerks: ActiveRunPerkState
 ): CombatHudSnapshot {
   const stats = computeOperatorStats(saveData, activePerks);
+  const op = getOperatorDef(saveData.selectedOperator ?? 'vanguard');
   return {
     hp: stats.maxHp,
     maxHp: stats.maxHp,
@@ -69,6 +70,10 @@ function createInitialSnapshot(
     chatter: null,
     weaponLabel: GEAR_META[stats.weaponKind].code,
     weaponTier: stats.weaponTier,
+    ultimateName: op.ultimateName,
+    ultimateCooldown: Math.round(op.ultimateCooldown * 0.45),
+    ultimateMaxCooldown: op.ultimateCooldown,
+    ultimateActiveTimer: 0,
   };
 }
 
@@ -286,6 +291,12 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
     ]);
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' || e.code === 'KeyE') {
+        e.preventDefault();
+        soundEngine.unlock();
+        engineRef.current?.triggerUltimate();
+        return;
+      }
       if (!moveCodes.has(e.code)) return;
       soundEngine.unlock();
       if (e.code.startsWith('Arrow')) {
@@ -427,6 +438,7 @@ export const CombatCanvas: React.FC<CombatCanvasProps> = ({
         onToggleCameraMode={onToggleCameraMode}
         onOpenSettings={onOpenSettings}
         onRetreatToBase={onRetreatToBase}
+        onTriggerUltimate={() => engineRef.current?.triggerUltimate()}
       />
     </div>
   );
