@@ -33,6 +33,7 @@ export type CameraMode = 'tactical' | 'archero';
 export type GraphicsQuality = 'high' | 'low';
 export type RenderStyle = 'pixel' | 'hd3d';
 export type LanguageCode = 'en' | 'th' | 'zh' | 'ja';
+export type DifficultyMode = 'normal' | 'hero';
 
 export interface GearItem {
   id: string;
@@ -96,6 +97,17 @@ export interface PlayerSaveData {
   graphicsQuality: GraphicsQuality;
   renderStyle: RenderStyle;
   language: LanguageCode;
+  difficultyMode: DifficultyMode;
+  loginStreak: number;
+  lastLoginDate: string;
+  claimedStreakDate: string;
+  lastFreeCrateAt: number;
+  dailyDate: string;
+  dailyKills: number;
+  dailyWaves: number;
+  dailyCrates: number;
+  dailyClaimedIds: string[];
+  dailyChallengeClearedDate: string;
   updatedAt: string;
 }
 
@@ -203,6 +215,7 @@ export interface ComputedOperatorStats {
   medkitLevel: number;
   cryoModuleTier: GearTier | 0;
   waveHealBonus: number;
+  activeSetBonuses: string[];
 }
 
 export interface ActiveRunPerkState {

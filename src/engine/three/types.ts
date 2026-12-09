@@ -184,6 +184,7 @@ export interface RenderFloatingText {
   color: string;
   size: number;
   lifeRatio: number;
+  isCrit?: boolean;
 }
 
 export interface RenderJoystickState {

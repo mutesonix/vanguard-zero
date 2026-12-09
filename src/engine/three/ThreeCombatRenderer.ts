@@ -3794,10 +3794,18 @@ export class ThreeCombatRenderer {
         if (!pt.visible) continue;
 
         const alpha = clamp(ft.lifeRatio * 1.6, 0, 1);
-        const fontSize = Math.round(clamp(ft.size * 1.05, 10, 20));
+        const critScale = ft.isCrit ? 1.22 : 1;
+        const fontSize = Math.round(clamp(ft.size * 1.05 * critScale, 10, 24));
         ctx.globalAlpha = alpha;
-        ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
-        ctx.lineWidth = 3;
+        ctx.font = `${ft.isCrit ? 800 : 700} ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+        if (ft.isCrit) {
+          ctx.shadowColor = '#ffaa00';
+          ctx.shadowBlur = 8;
+        } else {
+          ctx.shadowColor = 'transparent';
+          ctx.shadowBlur = 0;
+        }
+        ctx.lineWidth = ft.isCrit ? 3.5 : 3;
         ctx.strokeStyle = 'rgba(10, 13, 14, 0.9)';
         ctx.strokeText(ft.text, pt.x, pt.y);
         ctx.fillStyle = ft.color;

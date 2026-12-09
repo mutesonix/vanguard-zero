@@ -37,6 +37,7 @@ import {
   loadLocalSave,
   mergeRemoteAndLocalSave,
   saveLocalSave,
+  syncDailyState,
 } from './utils/storage';
 
 type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
@@ -84,10 +85,17 @@ export default function App() {
   const bonusSeqRef = useRef(0);
   const runHighestBeforeRef = useRef(saveData.highestWave);
 
-  // Sync audio preference into procedural sound engine
+  // Sync audio & dynamic tactical soundtrack mode
   useEffect(() => {
     soundEngine.setEnabled(saveData.soundEnabled);
-  }, [saveData.soundEnabled]);
+    if (!bootReady || !saveData.soundEnabled) {
+      soundEngine.setMusicMode('off');
+    } else if (screen === 'combat') {
+      soundEngine.setMusicMode(waveSummary?.nextWaveIsBoss ? 'boss' : 'combat');
+    } else {
+      soundEngine.setMusicMode('lobby');
+    }
+  }, [bootReady, saveData.soundEnabled, screen, waveSummary?.nextWaveIsBoss]);
 
   // Preload & decode all maps, lobby art, gear PNGs, and fonts before entering game
   useEffect(() => {
@@ -169,14 +177,20 @@ export default function App() {
 
       if (res.ok && res.user) {
         setUser(res.user);
-        const merged = mergeRemoteAndLocalSave(saveRef.current, res.save ?? null);
+        const merged = syncDailyState(mergeRemoteAndLocalSave(saveRef.current, res.save ?? null));
         saveLocalSave(merged);
         setSaveData(merged);
         setSyncStatus('synced');
         setScreen('base');
         void refreshLeaderboard();
       } else {
+        const synced = syncDailyState(saveRef.current);
+        if (synced !== saveRef.current) {
+          saveLocalSave(synced);
+          setSaveData(synced);
+        }
         setSyncStatus('offline');
+        setScreen('base');
         void refreshLeaderboard();
       }
     };
@@ -225,7 +239,7 @@ export default function App() {
         return;
       }
       setUser(res.user);
-      const merged = mergeRemoteAndLocalSave(saveRef.current, res.save ?? null);
+      const merged = syncDailyState(mergeRemoteAndLocalSave(saveRef.current, res.save ?? null));
       saveLocalSave(merged);
       setSaveData(merged);
       setSyncStatus('synced');
@@ -249,7 +263,7 @@ export default function App() {
         return;
       }
       setUser(res.user);
-      const merged = mergeRemoteAndLocalSave(currentLocal, res.save ?? null);
+      const merged = syncDailyState(mergeRemoteAndLocalSave(currentLocal, res.save ?? null));
       saveLocalSave(merged);
       setSaveData(merged);
       setSyncStatus('synced');
@@ -338,13 +352,16 @@ export default function App() {
 
       commitSave((prev) => {
         const withLoot = addLootToInventory(prev, summary.lootDrops);
+        const synced = syncDailyState(withLoot.save);
         const withStats: PlayerSaveData = {
-          ...withLoot.save,
-          credits: withLoot.save.credits + summary.creditsReward + withLoot.overflowCredits,
-          parts: withLoot.save.parts + summary.partsReward + withLoot.overflowParts,
-          gems: (withLoot.save.gems ?? 0) + gemsReward,
-          totalKills: withLoot.save.totalKills + summary.killsInWave,
-          highestWave: Math.max(withLoot.save.highestWave, summary.wave),
+          ...synced,
+          credits: synced.credits + summary.creditsReward + withLoot.overflowCredits,
+          parts: synced.parts + summary.partsReward + withLoot.overflowParts,
+          gems: (synced.gems ?? 0) + gemsReward,
+          totalKills: synced.totalKills + summary.killsInWave,
+          dailyKills: (synced.dailyKills ?? 0) + summary.killsInWave,
+          dailyWaves: (synced.dailyWaves ?? 0) + 1,
+          highestWave: Math.max(synced.highestWave, summary.wave),
         };
         return applyOperatorXp(withStats, summary.operatorXpReward);
       }, true);
@@ -450,14 +467,16 @@ export default function App() {
       const isNewRecord = summary.waveReached > runHighestBeforeRef.current;
 
       commitSave((prev) => {
+        const synced = syncDailyState(prev);
         const updated: PlayerSaveData = {
-          ...prev,
-          credits: prev.credits + deltaCredits,
-          parts: prev.parts + deltaParts,
-          gems: (prev.gems ?? 0) + deltaGems,
-          totalKills: prev.totalKills + deltaKills,
-          totalRuns: prev.totalRuns + 1,
-          highestWave: Math.max(prev.highestWave, summary.waveReached),
+          ...synced,
+          credits: synced.credits + deltaCredits,
+          parts: synced.parts + deltaParts,
+          gems: (synced.gems ?? 0) + deltaGems,
+          totalKills: synced.totalKills + deltaKills,
+          dailyKills: (synced.dailyKills ?? 0) + deltaKills,
+          totalRuns: synced.totalRuns + 1,
+          highestWave: Math.max(synced.highestWave, summary.waveReached),
         };
         return applyOperatorXp(updated, deltaXp);
       }, true);

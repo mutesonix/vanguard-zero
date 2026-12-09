@@ -1,5 +1,7 @@
 import {
+  DAILY_QUEST_DEFS,
   GEAR_META,
+  LOGIN_STREAK_REWARDS,
   OPERATION_MILESTONES,
   OPERATORS,
   TALENT_DEFS,
@@ -195,6 +197,20 @@ export function normalizeSaveData(raw: unknown): PlayerSaveData {
       obj.language === 'th' || obj.language === 'zh' || obj.language === 'ja'
         ? obj.language
         : 'en',
+    difficultyMode: obj.difficultyMode === 'hero' ? 'hero' : 'normal',
+    loginStreak: Math.max(1, Math.min(7, toNonNegInt(obj.loginStreak, 1))),
+    lastLoginDate: typeof obj.lastLoginDate === 'string' ? obj.lastLoginDate : '',
+    claimedStreakDate: typeof obj.claimedStreakDate === 'string' ? obj.claimedStreakDate : '',
+    lastFreeCrateAt: toNonNegInt(obj.lastFreeCrateAt, 0),
+    dailyDate: typeof obj.dailyDate === 'string' ? obj.dailyDate : '',
+    dailyKills: toNonNegInt(obj.dailyKills, 0),
+    dailyWaves: toNonNegInt(obj.dailyWaves, 0),
+    dailyCrates: toNonNegInt(obj.dailyCrates, 0),
+    dailyClaimedIds: Array.isArray(obj.dailyClaimedIds)
+      ? obj.dailyClaimedIds.filter((x): x is string => typeof x === 'string')
+      : [],
+    dailyChallengeClearedDate:
+      typeof obj.dailyChallengeClearedDate === 'string' ? obj.dailyChallengeClearedDate : '',
     updatedAt,
   };
 }
@@ -676,4 +692,133 @@ export function claimOperationMilestone(
   }
 
   return nextSave;
+}
+
+// ==================== DAILY OPS, LOGIN STREAK & FREE CRATE ====================
+
+export function getTodayDateKey(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function syncDailyState(save: PlayerSaveData): PlayerSaveData {
+  const today = getTodayDateKey();
+  let changed = false;
+  let next = save;
+
+  if (save.dailyDate !== today) {
+    next = {
+      ...next,
+      dailyDate: today,
+      dailyKills: 0,
+      dailyWaves: 0,
+      dailyCrates: 0,
+      dailyClaimedIds: [],
+    };
+    changed = true;
+  }
+
+  if (next.lastLoginDate !== today) {
+    let nextStreak = 1;
+    if (next.lastLoginDate) {
+      const prevMs = Date.parse(next.lastLoginDate + 'T00:00:00');
+      const todayMs = Date.parse(today + 'T00:00:00');
+      const diffDays = Math.round((todayMs - prevMs) / 86400000);
+      if (diffDays === 1) {
+        nextStreak = next.loginStreak >= 7 ? 1 : next.loginStreak + 1;
+      } else if (diffDays === 0) {
+        nextStreak = next.loginStreak;
+      }
+    }
+    next = {
+      ...next,
+      lastLoginDate: today,
+      loginStreak: nextStreak,
+    };
+    changed = true;
+  }
+
+  return changed ? next : save;
+}
+
+export function canClaimDailyLogin(save: PlayerSaveData): boolean {
+  return save.claimedStreakDate !== getTodayDateKey();
+}
+
+export function claimDailyLoginReward(save: PlayerSaveData): PlayerSaveData {
+  const synced = syncDailyState(save);
+  const today = getTodayDateKey();
+  if (synced.claimedStreakDate === today) return synced;
+
+  const dayIdx = Math.max(0, Math.min(6, (synced.loginStreak || 1) - 1));
+  const reward = LOGIN_STREAK_REWARDS[dayIdx] ?? LOGIN_STREAK_REWARDS[0];
+  let nextSave: PlayerSaveData = {
+    ...synced,
+    credits: synced.credits + reward.credits,
+    gems: synced.gems + reward.gems,
+    parts: synced.parts + reward.parts,
+    claimedStreakDate: today,
+  };
+  if (reward.bonusGear) {
+    const drop = createGearItem(reward.bonusGear.kind, reward.bonusGear.tier, 1);
+    nextSave = addLootToInventory(nextSave, [drop]).save;
+  }
+  return nextSave;
+}
+
+export function getDailyQuestProgress(save: PlayerSaveData, id: string): {
+  current: number;
+  target: number;
+  completed: boolean;
+  claimed: boolean;
+} {
+  const synced = syncDailyState(save);
+  const def = DAILY_QUEST_DEFS.find((d) => d.id === id) ?? DAILY_QUEST_DEFS[0];
+  const current =
+    id === 'daily_kills'
+      ? synced.dailyKills
+      : id === 'daily_waves'
+        ? synced.dailyWaves
+        : synced.dailyCrates;
+  const claimed = synced.dailyClaimedIds.includes(id);
+  return {
+    current,
+    target: def.target,
+    completed: current >= def.target,
+    claimed,
+  };
+}
+
+export function claimDailyQuest(save: PlayerSaveData, questId: string): PlayerSaveData {
+  const synced = syncDailyState(save);
+  const def = DAILY_QUEST_DEFS.find((d) => d.id === questId);
+  if (!def) return synced;
+  const p = getDailyQuestProgress(synced, questId);
+  if (!p.completed || p.claimed) return synced;
+  return {
+    ...synced,
+    credits: synced.credits + def.rewardCredits,
+    gems: synced.gems + def.rewardGems,
+    parts: synced.parts + def.rewardParts,
+    dailyClaimedIds: [...synced.dailyClaimedIds, questId],
+  };
+}
+
+export function canClaimFreeDailyCrate(save: PlayerSaveData, now = Date.now()): boolean {
+  const COOLDOWN_MS = 24 * 60 * 60 * 1000;
+  return now - (save.lastFreeCrateAt ?? 0) >= COOLDOWN_MS;
+}
+
+export function countClaimableDailyOps(save: PlayerSaveData): number {
+  const synced = syncDailyState(save);
+  let count = canClaimDailyLogin(synced) ? 1 : 0;
+  if (canClaimFreeDailyCrate(synced)) count += 1;
+  for (const def of DAILY_QUEST_DEFS) {
+    const p = getDailyQuestProgress(synced, def.id);
+    if (p.completed && !p.claimed) count += 1;
+  }
+  return count;
 }

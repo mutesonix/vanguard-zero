@@ -23,6 +23,7 @@ import {
   GEAR_META,
   OPERATORS,
   TIER_STYLES,
+  computeActiveSetBonuses,
   computeOperatorStats,
   getGearLevel,
   getGearMaxLevel,
@@ -183,6 +184,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   );
 
   const stats = useMemo(() => computeOperatorStats(save), [save]);
+  const setBonuses = useMemo(() => computeActiveSetBonuses(save), [save]);
   const availableMerges = useMemo(() => countAvailableMerges(save), [save]);
 
   const inspectedItem = useMemo(
@@ -817,6 +819,20 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 )}
               </button>
             </div>
+
+            {setBonuses.labels.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                {setBonuses.labels.map((label) => (
+                  <span
+                    key={label}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] bg-[#c9df42]/14 border border-[#c9df42]/45 font-mono-tac text-[8.5px] font-extrabold text-[#dff266] uppercase tracking-wider"
+                  >
+                    <Sparkles className="w-2.5 h-2.5 shrink-0 text-[#c9df42]" />
+                    <span>{label}</span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Unlimited Stash Grid (5 columns) — Unified Scroll with Sticky Category Filter */}

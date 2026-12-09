@@ -1,14 +1,23 @@
 // Procedural Web Audio API Military Sound Synthesizer for VANGUARD ZERO
 
+export type MusicMode = 'off' | 'lobby' | 'combat' | 'boss';
+
 export class SoundEngine {
   private static instance: SoundEngine | null = null;
   public enabled = true;
 
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private reverbGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private lastShellClinkAt = 0;
   private lastHitSoundAt = 0;
+
+  private musicMode: MusicMode = 'off';
+  private musicTimerId: number | null = null;
+  private musicStep = 0;
+  private nextNoteTime = 0;
 
   private constructor() {}
 
@@ -23,10 +32,15 @@ export class SoundEngine {
     this.enabled = enabled;
     if (this.masterGain && this.ctx) {
       try {
-        this.masterGain.gain.setTargetAtTime(enabled ? 0.55 : 0, this.ctx.currentTime, 0.02);
+        this.masterGain.gain.setTargetAtTime(enabled ? 0.58 : 0, this.ctx.currentTime, 0.02);
       } catch {
         // Ignore audio context state errors
       }
+    }
+    if (!enabled) {
+      this.stopMusicLoop();
+    } else if (this.musicMode !== 'off') {
+      this.startMusicLoop();
     }
   }
 
@@ -37,9 +51,22 @@ export class SoundEngine {
       if (ctx.state === 'suspended') {
         void ctx.resume();
       }
+      if (this.enabled && this.musicMode !== 'off' && this.musicTimerId === null) {
+        this.startMusicLoop();
+      }
     } catch {
       // Ignore autoplay errors silently
     }
+  }
+
+  public setMusicMode(mode: MusicMode): void {
+    if (this.musicMode === mode) return;
+    this.musicMode = mode;
+    if (mode === 'off' || !this.enabled) {
+      this.stopMusicLoop();
+      return;
+    }
+    this.startMusicLoop();
   }
 
   private ensureContext(): AudioContext | null {
@@ -62,13 +89,28 @@ export class SoundEngine {
         compressor.release.value = 0.14;
 
         const master = ctx.createGain();
-        master.gain.value = 0.55;
+        master.gain.value = 0.58;
 
         master.connect(compressor);
         compressor.connect(ctx.destination);
 
+        // Stereo Dark-Hall Convolver Reverb Bus for wide tactical acoustics
+        const convolver = ctx.createConvolver();
+        convolver.buffer = this.createImpulseResponse(ctx, 0.72, 2.8);
+        const revGain = ctx.createGain();
+        revGain.gain.value = 0.16;
+        revGain.connect(convolver);
+        convolver.connect(master);
+
+        // Dedicated Tactical Soundtrack Bus
+        const musGain = ctx.createGain();
+        musGain.gain.value = 0.2;
+        musGain.connect(master);
+
         this.ctx = ctx;
         this.masterGain = master;
+        this.reverbGain = revGain;
+        this.musicGain = musGain;
         this.noiseBuffer = this.createNoiseBuffer(ctx, 1.2);
       }
 
@@ -80,6 +122,175 @@ export class SoundEngine {
     } catch {
       return null;
     }
+  }
+
+  private createImpulseResponse(ctx: AudioContext, durationSec: number, decay: number): AudioBuffer {
+    const len = Math.floor(ctx.sampleRate * durationSec);
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        const env = Math.pow(1 - i / len, decay);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+    }
+    return buf;
+  }
+
+  private startMusicLoop(): void {
+    if (typeof window === 'undefined' || !this.enabled || this.musicMode === 'off') return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (this.musicTimerId !== null) return;
+    this.nextNoteTime = ctx.currentTime + 0.05;
+    this.musicTimerId = window.setInterval(() => {
+      this.scheduleMusicSteps();
+    }, 120);
+  }
+
+  private stopMusicLoop(): void {
+    if (this.musicTimerId !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.musicTimerId);
+      this.musicTimerId = null;
+    }
+  }
+
+  private scheduleMusicSteps(): void {
+    if (!this.enabled || this.musicMode === 'off') {
+      this.stopMusicLoop();
+      return;
+    }
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running' || !this.musicGain) return;
+
+    const bpm = this.musicMode === 'boss' ? 134 : this.musicMode === 'combat' ? 124 : 92;
+    const stepDur = 60 / bpm / 4; // 16th-note step
+
+    while (this.nextNoteTime < ctx.currentTime + 0.28) {
+      this.triggerMusicStep(ctx, this.musicStep, this.nextNoteTime, stepDur);
+      this.nextNoteTime += stepDur;
+      this.musicStep = (this.musicStep + 1) % 32;
+    }
+  }
+
+  private triggerMusicStep(ctx: AudioContext, step: number, time: number, stepDur: number): void {
+    if (!this.musicGain) return;
+    // D Minor Snow-Ash MilSim Palette (D2=73.42, F2=87.31, G2=98.00, A2=110.00, Bb2=116.54, C3=130.81, D3=146.83)
+    const bassSeq = [73.42, 73.42, 73.42, 73.42, 87.31, 87.31, 65.41, 65.41];
+    const barIdx = Math.floor(step / 4) % bassSeq.length;
+    const bassFreq = bassSeq[barIdx];
+
+    if (this.musicMode === 'lobby') {
+      // Deep atmospheric pad every 16 steps + subtle sub pulse + sonar ping
+      if (step % 16 === 0) {
+        this.playSynthTone(ctx, time, bassFreq * 2, stepDur * 14, 'triangle', 0.16, 480);
+        this.playSynthTone(ctx, time, bassFreq * 3, stepDur * 14, 'sine', 0.11, 620);
+      }
+      if (step % 8 === 0) {
+        this.playSynthTone(ctx, time, bassFreq, stepDur * 3.5, 'sine', 0.24, 180);
+      }
+      if (step === 12 || step === 28) {
+        this.playSynthTone(ctx, time, 587.33, stepDur * 2.5, 'sine', 0.08, 1200);
+      }
+      return;
+    }
+
+    // Combat & Boss driving industrial synthwave groove
+    const isBoss = this.musicMode === 'boss';
+    // Kick on 0, 4, 8, 12...
+    if (step % 4 === 0) {
+      const k = ctx.createOscillator();
+      const kg = ctx.createGain();
+      k.type = 'sine';
+      k.frequency.setValueAtTime(isBoss ? 128 : 112, time);
+      k.frequency.exponentialRampToValueAtTime(34, time + 0.11);
+      kg.gain.setValueAtTime(isBoss ? 0.42 : 0.34, time);
+      kg.gain.exponentialRampToValueAtTime(0.001, time + 0.13);
+      k.connect(kg);
+      kg.connect(this.musicGain);
+      k.start(time);
+      k.stop(time + 0.14);
+    }
+
+    // Crisp offbeat hi-hat
+    if (step % 2 === 1 && this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(6200, time);
+      const hg = ctx.createGain();
+      hg.gain.setValueAtTime(step % 4 === 2 ? 0.07 : 0.04, time);
+      hg.gain.exponentialRampToValueAtTime(0.001, time + 0.04);
+      src.connect(hp);
+      hp.connect(hg);
+      hg.connect(this.musicGain);
+      src.start(time);
+      src.stop(time + 0.045);
+    }
+
+    // Driving 8th-note sub/saw bassline
+    if (step % 2 === 0) {
+      this.playSynthTone(
+        ctx,
+        time,
+        bassFreq,
+        stepDur * 1.65,
+        'sawtooth',
+        isBoss ? 0.19 : 0.15,
+        isBoss ? 460 : 320
+      );
+    }
+
+    // Dark tactical arpeggio lead
+    const arpNotes = isBoss
+      ? [293.66, 349.23, 440.0, 466.16, 587.33, 440.0, 349.23, 329.63]
+      : [293.66, 440.0, 349.23, 523.25, 293.66, 440.0, 392.0, 329.63];
+    if (step % 2 === 0 || isBoss) {
+      const note = arpNotes[step % arpNotes.length];
+      this.playSynthTone(
+        ctx,
+        time,
+        note,
+        stepDur * 1.3,
+        'triangle',
+        isBoss ? 0.11 : 0.08,
+        1400
+      );
+    }
+  }
+
+  private playSynthTone(
+    ctx: AudioContext,
+    startTime: number,
+    freq: number,
+    duration: number,
+    type: OscillatorType,
+    peakGain: number,
+    cutoffHz: number
+  ): void {
+    if (!this.musicGain) return;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, startTime);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(cutoffHz, startTime);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, startTime);
+    g.gain.linearRampToValueAtTime(peakGain, startTime + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.musicGain);
+    if (this.reverbGain) {
+      g.connect(this.reverbGain);
+    }
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.02);
   }
 
   private createNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer {
@@ -122,6 +333,9 @@ export class SoundEngine {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain);
+    if (this.reverbGain) {
+      gain.connect(this.reverbGain);
+    }
 
     const offset = Math.random() * Math.max(0.05, this.noiseBuffer.duration - duration - 0.05);
     src.start(startTime, offset, duration + 0.02);
@@ -799,6 +1013,41 @@ export class SoundEngine {
         osc.start(t);
         osc.stop(t + n.dur + 0.01);
       }
+    } catch {
+      // silent
+    }
+  }
+
+  public playPickupChime(combo = 0): void {
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx || !this.masterGain) return;
+      const now = ctx.currentTime;
+      const freq = 540 * Math.pow(1.055, Math.min(20, Math.max(0, combo)));
+
+      const tri = ctx.createOscillator();
+      const sine = ctx.createOscillator();
+      const g = ctx.createGain();
+
+      tri.type = 'triangle';
+      tri.frequency.setValueAtTime(freq, now);
+      tri.frequency.exponentialRampToValueAtTime(freq * 1.02, now + 0.085);
+
+      sine.type = 'sine';
+      sine.frequency.setValueAtTime(freq * 1.5, now);
+
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.06, now + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+
+      tri.connect(g);
+      sine.connect(g);
+      g.connect(this.masterGain);
+
+      tri.start(now);
+      sine.start(now);
+      tri.stop(now + 0.095);
+      sine.stop(now + 0.095);
     } catch {
       // silent
     }

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  CalendarCheck,
   Camera,
   CheckCircle2,
   ChevronDown,
@@ -56,12 +57,14 @@ import type {
 import {
   claimOperationMilestone,
   countAvailableMerges,
+  countClaimableDailyOps,
   countClaimableMilestones,
   getMilestoneProgress,
   rollRandomTalentUpgrade,
 } from '../utils/storage';
 import { AlienCodexModal } from './AlienCodexModal';
 import { ArmoryModal } from './ArmoryModal';
+import { DailyOpsModal } from './DailyOpsModal';
 import { GearTile } from './GearTile';
 import { LobbyBackdrop3D } from './LobbyBackdrop3D';
 import { SettingsModal } from './SettingsModal';
@@ -185,6 +188,7 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
   const [leaderboardOpen, setLeaderboardOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [codexOpen, setCodexOpen] = useState(false);
+  const [dailyOpsOpen, setDailyOpsOpen] = useState(false);
   const [cutoutFailed, setCutoutFailed] = useState<Record<string, boolean>>({});
   const [backdropFallback, setBackdropFallback] = useState<Record<number, boolean>>({});
   const [opsToast, setOpsToast] = useState<string | null>(null);
@@ -207,6 +211,9 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
   const sectorUnlocked = isSectorUnlocked(sector.id, saveData.highestWave);
   const activeSectorBackdrop = backdropFallback[sector.id] ? sector.mapUrl : sector.backdropUrl;
   const cutoutUnavailable = Boolean(cutoutFailed[operatorDef.id]);
+  const claimableDailyOps = useMemo(() => countClaimableDailyOps(saveData), [saveData]);
+  const heroUnlocked = saveData.highestWave >= 5;
+  const difficultyMode = saveData.difficultyMode ?? 'normal';
 
   const xpNeeded = getOperatorXpForLevel(saveData.operatorLevel);
   const xpPct = Math.min(100, Math.round((saveData.operatorXp / Math.max(1, xpNeeded)) * 100));
@@ -523,6 +530,22 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                     <BookOpen className="w-3 h-3 text-[#c9df42] shrink-0" />
                     <span>{translate(lang, 'play_index')}</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setDailyOpsOpen(true);
+                    }}
+                    className="vz-press relative inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/60 hover:bg-white/12 border border-[#ffd966]/35 font-mono-tac text-[9.5px] font-extrabold text-[#ffd966] hover:text-[#ffe899] uppercase cursor-pointer transition-colors"
+                  >
+                    <CalendarCheck className="w-3 h-3 shrink-0" />
+                    <span>DAILY</span>
+                    {claimableDailyOps > 0 && (
+                      <span className="ml-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-[#ffd966] text-[#0c100a] font-mono-tac text-[8.5px] font-extrabold flex items-center justify-center leading-none shadow-[0_0_8px_rgba(255,217,102,0.9)]">
+                        {claimableDailyOps}
+                      </span>
+                    )}
+                  </button>
                 </div>
               </div>
 
@@ -570,8 +593,46 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                 </div>
               </div>
 
-              {/* Bottom Bold Chartreuse PLAY CTA */}
-              <div className="shrink-0 w-full max-w-[340px] mx-auto">
+              {/* Bottom Difficulty Toggle + Bold Chartreuse PLAY CTA */}
+              <div className="shrink-0 w-full max-w-[340px] mx-auto flex flex-col gap-1.5">
+                <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[3px] bg-black/65 border border-white/12">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      onUpdateSave({ ...saveData, difficultyMode: 'normal' });
+                    }}
+                    className={[
+                      'vz-press py-1 px-2 rounded-[2px] font-mono-tac text-[10px] font-extrabold uppercase tracking-wider cursor-pointer transition-colors',
+                      difficultyMode === 'normal'
+                        ? 'bg-[#c9df42] text-[#0c100a]'
+                        : 'text-white/60 hover:text-white',
+                    ].join(' ')}
+                  >
+                    NORMAL
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!heroUnlocked}
+                    onClick={() => {
+                      if (!heroUnlocked) return;
+                      soundEngine.playUiClick();
+                      onUpdateSave({ ...saveData, difficultyMode: 'hero' });
+                    }}
+                    className={[
+                      'vz-press py-1 px-2 rounded-[2px] font-mono-tac text-[10px] font-extrabold uppercase tracking-wider transition-colors flex items-center justify-center gap-1',
+                      !heroUnlocked
+                        ? 'text-white/35 cursor-not-allowed'
+                        : difficultyMode === 'hero'
+                          ? 'bg-[#e37364] text-[#0c100a] shadow-[0_0_12px_rgba(227,115,100,0.4)] cursor-pointer'
+                          : 'text-[#ff9c8f]/80 hover:text-[#ff9c8f] cursor-pointer',
+                    ].join(' ')}
+                  >
+                    {!heroUnlocked && <Lock className="w-2.5 h-2.5 shrink-0" />}
+                    <span>HERO (2× LOOT){!heroUnlocked ? ' · W5' : ''}</span>
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   disabled={!sectorUnlocked}
@@ -945,6 +1006,36 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
                 </div>
               </section>
 
+              {/* Daily Ops Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setDailyOpsOpen(true);
+                }}
+                className="vz-press cod-glass rounded-[3px] p-2.5 flex items-center justify-between gap-2 border-[#ffd966]/30 hover:border-[#ffd966]/65 cursor-pointer transition-colors"
+              >
+                <div className="flex items-center gap-2">
+                  <CalendarCheck className="w-4 h-4 text-[#ffd966] shrink-0" />
+                  <div className="text-left">
+                    <div className="font-display-tac text-[14px] font-extrabold uppercase tracking-[0.12em] text-white leading-none truncate">
+                      DAILY OPS
+                    </div>
+                    <div className="font-mono-tac text-[9px] text-white/55 mt-0.5 uppercase truncate">
+                      7-DAY STREAK · DAILY MISSIONS
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {claimableDailyOps > 0 && (
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#ffd966] text-[#0c100a] font-mono-tac text-[9.5px] font-extrabold flex items-center justify-center leading-none shadow-[0_0_10px_rgba(255,217,102,0.9)]">
+                      {claimableDailyOps}
+                    </span>
+                  )}
+                  <ChevronRight className="w-4 h-4 text-white/55 shrink-0" />
+                </div>
+              </button>
+
               {/* Alien Recon Codex Button */}
               <button
                 type="button"
@@ -1295,6 +1386,14 @@ export const BaseCamp: React.FC<BaseCampProps> = ({
           highestWave={saveData.highestWave}
           language={lang}
           onClose={() => setCodexOpen(false)}
+        />
+      )}
+
+      {dailyOpsOpen && (
+        <DailyOpsModal
+          saveData={saveData}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setDailyOpsOpen(false)}
         />
       )}
 

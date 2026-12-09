@@ -4,6 +4,30 @@
 
 ---
 
+## [2026-12-09] Retention Suite (Magnet Vacuum, Hit-Stop, Daily Ops, Login Streak, Set Bonuses, Hero Mode, Auto-Guest) & Tactical Soundtrack Revamp
+
+### Summary
+- **End-of-Wave Magnet Vacuum, Hit-Stop & Big Gold Crit Pop (`CombatEngine.ts`, `ThreeCombatRenderer.ts`, `sound.ts`):**
+  - Added `0.72s` end-of-wave magnet vacuum pulling all XP & crates into the operator at `720 px/s` with ascending pitch chimes (`playPickupChime`).
+  - Added `28ms` micro hit-stop on Sniper/Railgun crits & multi-target melee cleaves + larger glowing gold `CRIT` floating numbers.
+- **Daily Ops, 7-Day Login Streak & Free Daily Crate (`DailyOpsModal.tsx`, `BaseCamp.tsx`, `ShopPanel.tsx`, `storage.ts`, `gameData.ts`):**
+  - Added 7-day login streak (`LOGIN_STREAK_REWARDS`, Day 7 `MK-III Vibro-Blade`), 3 rotating daily quests (`ELIMINATE 40 XENOS`, `CLEAR 5 WAVES`, `OPEN 2 CRATES`), and a 24h **Free Daily Golden Crate**.
+- **Gear Set & Tier Resonance Bonuses (`gameData.ts`, `ArmoryModal.tsx`):**
+  - Added `SHADOW SET`, `TITAN SET`, `VANGUARD SET`, and 6-slot Tier Resonance (`GREAT/RARE/EPIC RESONANCE`) displayed as glowing pills in `ArmoryModal.tsx`.
+- **Hero Mode Difficulty & Auto-Guest Entry (`CombatEngine.ts`, `BaseCamp.tsx`, `App.tsx`):**
+  - Added `NORMAL | HERO (2× LOOT)` toggle (unlocks at Wave 5: `1.65×` enemy HP, `1.35×` enemy DMG, `1.9×` CR, `1.7×` PT, boosted drops).
+  - Enabled seamless **Auto-Guest** boot directly into BaseCamp (players can bind Cloud Account anytime in `OPS`).
+- **Procedural Tactical Soundtrack & Stereo Reverb Bus (`sound.ts`, `App.tsx`, `translations.ts`):**
+  - Added dark-hall stereo convolver reverb bus + dynamic WebAudio soundtrack (`lobby` 92 BPM / `combat` 124 BPM / `boss` 134 BPM).
+  - Removed `"ARCHERO"` wording from camera toggle labels (`TOP VIEW` / `มุมสูง`).
+
+### Files Modified
+- `src/types/game.ts`, `src/data/gameData.ts`, `src/utils/storage.ts`, `src/i18n/translations.ts`, `src/engine/three/types.ts`
+- `src/engine/sound.ts`, `src/engine/CombatEngine.ts`, `src/engine/three/ThreeCombatRenderer.ts`
+- `src/components/DailyOpsModal.tsx`, `src/components/BaseCamp.tsx`, `src/components/ShopPanel.tsx`, `src/components/ArmoryModal.tsx`, `src/App.tsx`, `CHANGELOG.md`
+
+---
+
 ## [2026-12-09] 4-Language Localization (`EN / ไทย / 中文 / 日本語`)
 
 ### Summary

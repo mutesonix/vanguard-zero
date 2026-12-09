@@ -26,6 +26,7 @@ import {
   OBSIDIAN_PITY_LIMIT,
   REQUISITION_COST,
   addLootToInventory,
+  canClaimFreeDailyCrate,
   rollObsidianCrate,
   rollRequisitionCrate,
 } from '../utils/storage';
@@ -208,6 +209,31 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
     showToast('STARTER PACK CLAIMED · +2 MK-III GEAR!', 'gold');
   };
 
+  const freeDailyCrateReady = canClaimFreeDailyCrate(save);
+
+  const handleClaimFreeDailyCrate = () => {
+    if (!canClaimFreeDailyCrate(save)) return;
+    const rolled = rollRequisitionCrate(save);
+    const updated: PlayerSaveData = {
+      ...save,
+      lastFreeCrateAt: Date.now(),
+      dailyCrates: (save.dailyCrates ?? 0) + 1,
+      updatedAt: new Date().toISOString(),
+    };
+    const withLoot = addLootToInventory(updated, [rolled]);
+    onUpdateSave(withLoot.save);
+    soundEngine.playJackpotChime();
+    setCrateReveal({
+      title: 'FREE DAILY CRATE',
+      items: [rolled],
+      hitPity: false,
+    });
+    showToast(
+      `FREE DAILY: +${GEAR_META[rolled.kind].code} ${TIER_STYLES[rolled.tier].mkLabel}`,
+      rolled.tier >= 2 ? 'gold' : 'lime'
+    );
+  };
+
   const handleBuyGoldenCrate = (currency: 'gems' | 'credits') => {
     const cost = currency === 'gems' ? GOLDEN_CHEST_GEMS : REQUISITION_COST;
     const balance = currency === 'gems' ? save.gems : save.credits;
@@ -222,6 +248,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
       ...save,
       gems: currency === 'gems' ? save.gems - cost : save.gems,
       credits: currency === 'credits' ? save.credits - cost : save.credits,
+      dailyCrates: (save.dailyCrates ?? 0) + 1,
       updatedAt: new Date().toISOString(),
     };
     const withLoot = addLootToInventory(spent, [rolled]);
@@ -254,6 +281,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
       gems: currency === 'gems' ? save.gems - cost : save.gems,
       credits: currency === 'credits' ? save.credits - cost : save.credits,
       obsidianPity: result.nextPity,
+      dailyCrates: (save.dailyCrates ?? 0) + 1,
       updatedAt: new Date().toISOString(),
     };
     const withLoot = addLootToInventory(spent, [result.item]);
@@ -473,6 +501,16 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                 </p>
               </div>
 
+              {freeDailyCrateReady && (
+                <button
+                  type="button"
+                  onClick={handleClaimFreeDailyCrate}
+                  className="vz-btn-sheen vz-press w-full py-1.5 px-2 rounded-[2px] bg-[#c9df42] hover:bg-[#d8ee52] border border-[#e2f568] text-[#0c100a] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-wider shadow-[0_0_14px_rgba(201,223,66,0.45)] cursor-pointer truncate"
+                >
+                  FREE DAILY CRATE (0 CR)
+                </button>
+              )}
+
               <div className="grid grid-cols-2 gap-1">
                 <button
                   type="button"
@@ -532,6 +570,16 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                   </div>
                 </div>
               </div>
+
+              {freeDailyCrateReady && (
+                <button
+                  type="button"
+                  onClick={handleClaimFreeDailyCrate}
+                  className="vz-btn-sheen vz-press w-full py-1.5 px-2 rounded-[2px] bg-[#c9df42] hover:bg-[#d8ee52] border border-[#e2f568] text-[#0c100a] font-mono-tac text-[9.5px] font-extrabold uppercase tracking-wider shadow-[0_0_14px_rgba(201,223,66,0.45)] cursor-pointer truncate"
+                >
+                  FREE DAILY CRATE (0 CR)
+                </button>
+              )}
 
               <div className="grid grid-cols-2 gap-1">
                 <button

@@ -321,6 +321,7 @@ interface FloatingText {
   size: number;
   life: number;
   maxLife: number;
+  isCrit?: boolean;
 }
 
 interface SpawnCue {
@@ -541,7 +542,8 @@ export class CombatEngine {
   private runOver = false;
   private runTime = 0;
   private hitStopTimer = 0;
-  private waveClearDelayTimer = 0;
+  private waveVacuumTimer = 0;
+  private pickupCombo = 0;
 
   // Input
   private joystick: JoystickState = {
@@ -834,7 +836,8 @@ export class CombatEngine {
     this.runOver = false;
     this.runTime = 0;
     this.hitStopTimer = 0;
-    this.waveClearDelayTimer = 0;
+    this.waveVacuumTimer = 0;
+    this.pickupCombo = 0;
     this.announcedSpitter = false;
     this.announcedCharger = false;
     this.announcedBomber = false;
@@ -885,7 +888,8 @@ export class CombatEngine {
 
     this.wave += 1;
     this.awaitingNextWave = false;
-    this.waveClearDelayTimer = 0;
+    this.waveVacuumTimer = 0;
+    this.pickupCombo = 0;
 
     this.setupWave(this.wave);
     this.emitHudSnapshot();
@@ -1583,8 +1587,10 @@ export class CombatEngine {
     lane?: 'top' | 'left' | 'right'
   ): void {
     const w = this.wave;
-    const hpScale = 1 + (w - 1) * 0.38 + Math.pow(Math.max(0, w - 1), 1.48) * 0.11;
-    const dmgScale = 1 + (w - 1) * 0.16;
+    const isHeroMode = this.saveData?.difficultyMode === 'hero';
+    const hpScale =
+      (1 + (w - 1) * 0.38 + Math.pow(Math.max(0, w - 1), 1.48) * 0.11) * (isHeroMode ? 1.65 : 1);
+    const dmgScale = (1 + (w - 1) * 0.16) * (isHeroMode ? 1.35 : 1);
 
     let x = overrideX ?? 34 + Math.random() * (ARENA_W - 68);
     let y = overrideY ?? 58;
@@ -2028,6 +2034,7 @@ export class CombatEngine {
       color: ft.color,
       size: ft.size,
       lifeRatio: clamp(ft.life / ft.maxLife, 0, 1),
+      isCrit: ft.isCrit,
     }));
 
     const dynamicLights: RenderDynamicLight[] = this.dynamicLights.map((lt) => ({
@@ -2168,6 +2175,28 @@ export class CombatEngine {
       if (obs.hitFlash > 0) obs.hitFlash = Math.max(0, obs.hitFlash - dt);
     }
 
+    // End-of-wave magnet vacuum phase: skip spawning/shooting and pull all pickups at 720 px/s
+    if (this.waveVacuumTimer > 0) {
+      this.waveVacuumTimer = Math.max(0, this.waveVacuumTimer - dt);
+      this.updatePickups(dt, true);
+      this.updateVisualEffects(dt);
+
+      if (this.runXp >= this.runXpToNext && !this.awaitingPerkChoice) {
+        this.gainRunXp(0);
+      }
+
+      if (this.waveVacuumTimer <= 0 && !this.awaitingPerkChoice && !this.awaitingNextWave && !this.runOver) {
+        this.completeWave();
+      }
+
+      this.hudEmitTimer -= dt;
+      if (this.hudEmitTimer <= 0) {
+        this.hudEmitTimer = 0.065;
+        this.emitHudSnapshot();
+      }
+      return;
+    }
+
     // Spawn queue processing
     if (this.spawnQueue.length > 0) {
       this.spawnTimer -= dt;
@@ -2186,7 +2215,7 @@ export class CombatEngine {
     this.updateProjectiles(dt);
     this.updateMortars(dt);
     this.updateHazards(dt);
-    this.updatePickups(dt);
+    this.updatePickups(dt, false);
     this.updateVisualEffects(dt);
 
     // Handle queued run level-ups (e.g. from boss XP bursts)
@@ -2194,27 +2223,20 @@ export class CombatEngine {
       this.gainRunXp(0);
     }
 
-    // Check wave completion
+    // Check wave completion -> enter 0.72s magnet vacuum phase
     if (
       this.spawnQueue.length === 0 &&
       this.enemies.length === 0 &&
       !this.awaitingNextWave &&
-      !this.runOver
+      !this.runOver &&
+      !this.awaitingPerkChoice
     ) {
-      // Auto-magnetize all remaining shards and crates
+      this.waveVacuumTimer = 0.72;
+      this.pickupCombo = 0;
       for (const p of this.pickups) {
         p.magnetized = true;
       }
-
-      if (this.waveClearDelayTimer <= 0) {
-        this.waveClearDelayTimer = 1.05;
-        this.triggerChatter('OVERLORD', 'Sector clear. Consolidate and resupply.', 'info', 3.0);
-      } else {
-        this.waveClearDelayTimer -= dt;
-        if (this.waveClearDelayTimer <= 0 && !this.awaitingPerkChoice) {
-          this.completeWave();
-        }
-      }
+      this.triggerChatter('OVERLORD', 'Sector clear. Consolidate and resupply.', 'info', 3.0);
     }
 
     this.hudEmitTimer -= dt;
@@ -2704,7 +2726,8 @@ export class CombatEngine {
           e.y - e.radius - 5,
           isCrit ? `${finalDamage}!` : `${finalDamage}`,
           isCrit ? '#ffd966' : heavy ? '#ff9d3b' : '#d6f06e',
-          isCrit ? 12.5 : 11
+          isCrit ? 14 : 11,
+          isCrit
         );
       }
 
@@ -2715,6 +2738,9 @@ export class CombatEngine {
 
     if (hitCount > 0) {
       soundEngine.playEnemyHit(false);
+    }
+    if (hitCount >= 2) {
+      this.hitStopTimer = Math.min(0.036, Math.max(this.hitStopTimer, 0.028));
     }
 
     // Tesla Arc Coil (chain_tesla) on melee hit
@@ -4469,12 +4495,16 @@ export class CombatEngine {
         this.spawnSparks(proj.x, proj.y, '#9beeff', 7, -incomingX, -incomingY);
         this.spawnDynamicLight(proj.x, proj.y, 12, 0x82e6ff, 22, 16, 0.075);
       }
+      if (isCrit && (proj.weaponKind === 'sniper' || proj.weaponKind === 'railgun')) {
+        this.hitStopTimer = Math.min(0.036, Math.max(this.hitStopTimer, 0.028));
+      }
       this.spawnFloatingText(
         e.x,
         e.y - e.radius - 6,
         isCrit ? `CRIT ${finalDamage}!` : `WEAK ${finalDamage}`,
-        '#e8b146',
-        12.5
+        isCrit ? '#ffd966' : '#e8b146',
+        isCrit ? 14 : 12.5,
+        isCrit
       );
     } else if (isCrit) {
       soundEngine.playEnemyHit(false);
@@ -4495,7 +4525,10 @@ export class CombatEngine {
         this.spawnSparks(proj.x, proj.y, '#9beeff', 6, -incomingX, -incomingY);
         this.spawnDynamicLight(proj.x, proj.y, 12, 0x82e6ff, 20, 14, 0.07);
       }
-      this.spawnFloatingText(e.x, e.y - e.radius - 5, `${finalDamage}!`, '#e5a83b', 12);
+      if (proj.weaponKind === 'sniper' || proj.weaponKind === 'railgun') {
+        this.hitStopTimer = Math.min(0.036, Math.max(this.hitStopTimer, 0.028));
+      }
+      this.spawnFloatingText(e.x, e.y - e.radius - 5, `${finalDamage}!`, '#ffd966', 14, true);
     } else {
       soundEngine.playEnemyHit(false);
       this.spawnIchorBurst(proj.x, proj.y, 4, -incomingX, -incomingY);
@@ -4710,8 +4743,9 @@ export class CombatEngine {
       });
     }
 
-    // Supply crate drop chance
-    const crateChance = isBoss
+    // Supply crate drop chance (Hero Mode boosts crate drop bonus)
+    const isHeroMode = this.saveData?.difficultyMode === 'hero';
+    const baseCrateChance = isBoss
       ? 1.0
       : e.kind === 'charger' || e.kind === 'shielder'
         ? 0.24
@@ -4722,6 +4756,7 @@ export class CombatEngine {
             : e.kind === 'flanker'
               ? 0.10
               : 0.07;
+    const crateChance = isHeroMode ? Math.min(1.0, baseCrateChance * 1.45) : baseCrateChance;
     const crateCount = isBoss ? 2 : Math.random() < crateChance ? 1 : 0;
     for (let c = 0; c < crateCount; c++) {
       const a = Math.random() * Math.PI * 2;
@@ -4996,7 +5031,7 @@ export class CombatEngine {
     }
   }
 
-  private updatePickups(dt: number): void {
+  private updatePickups(dt: number, isVacuum = false): void {
     const p = this.player;
     const magnetRangeSq = 78 * 78;
 
@@ -5007,13 +5042,13 @@ export class CombatEngine {
       item.vy *= Math.pow(0.08, dt);
 
       const d2 = distSq(item.x, item.y, p.x, p.y);
-      if (d2 < magnetRangeSq) {
+      if (isVacuum || d2 < magnetRangeSq) {
         item.magnetized = true;
       }
 
       if (item.magnetized) {
         const d = Math.max(0.01, Math.sqrt(d2));
-        const pullSpeed = item.kind === 'crate' ? 280 : 340;
+        const pullSpeed = isVacuum ? 720 : item.kind === 'crate' ? 280 : 340;
         item.x += ((p.x - item.x) / d) * pullSpeed * dt;
         item.y += ((p.y - item.y) / d) * pullSpeed * dt;
       } else {
@@ -5022,6 +5057,7 @@ export class CombatEngine {
       }
 
       if (distSq(item.x, item.y, p.x, p.y) < 18 * 18) {
+        soundEngine.playPickupChime(this.pickupCombo++);
         if (item.kind === 'xp') {
           this.gainRunXp(item.value);
         } else {
@@ -5213,11 +5249,16 @@ export class CombatEngine {
     this.awaitingNextWave = true;
 
     const isBossWave = this.wave % 5 === 0;
-    const baseCredits = 35 + this.wave * 18 + (isBossWave ? 65 : 0);
+    const isHeroMode = this.saveData?.difficultyMode === 'hero';
+    const baseCredits = Math.round(
+      (35 + this.wave * 18 + (isBossWave ? 65 : 0)) * (isHeroMode ? 1.9 : 1)
+    );
     const waveCreditsTotal = baseCredits + this.creditsInWave;
     this.creditsEarnedRun += baseCredits;
 
-    const baseParts = 6 + this.wave * 3 + (isBossWave ? 14 : 0);
+    const baseParts = Math.round(
+      (6 + this.wave * 3 + (isBossWave ? 14 : 0)) * (isHeroMode ? 1.7 : 1)
+    );
     const wavePartsTotal = baseParts + this.partsInWave;
     this.partsEarnedRun += baseParts;
 
@@ -5287,8 +5328,9 @@ export class CombatEngine {
 
     const rollDropTier = (): GearTier => {
       const r = Math.random();
-      if (this.wave >= 12 && r < 0.22) return 3;
-      if (this.wave >= 5 && r < 0.34) return 2;
+      if (this.wave >= 12 && r < (isHeroMode ? 0.36 : 0.22)) return 3;
+      if (this.wave >= 5 && r < (isHeroMode ? 0.52 : 0.34)) return 2;
+      if (isHeroMode && r < 0.22) return 2;
       return 1;
     };
 
@@ -5296,18 +5338,18 @@ export class CombatEngine {
     // standard waves = ~48% chance for 1 drop + supply crate bonus.
     const lootDrops: GearItem[] = [];
     if (isBossWave) {
-      const topBossTier: GearTier = this.wave >= 10 && Math.random() < 0.35 ? 3 : 2;
+      const topBossTier: GearTier = this.wave >= 10 && Math.random() < (isHeroMode ? 0.52 : 0.35) ? 3 : 2;
       lootDrops.push(createGearItem(pickWeightedGearKind(false), topBossTier));
       lootDrops.push(createGearItem(pickWeightedGearKind(true), rollDropTier()));
       lootDrops.push(createGearItem(pickWeightedGearKind(true), rollDropTier()));
     } else if (this.wave === 1) {
-      lootDrops.push(createGearItem(pickWeightedGearKind(false), 1));
+      lootDrops.push(createGearItem(pickWeightedGearKind(false), isHeroMode && Math.random() < 0.25 ? 2 : 1));
     } else {
-      const dropChance = Math.min(0.88, 0.48 + this.cratesInWave * 0.16);
+      const dropChance = Math.min(0.96, (isHeroMode ? 0.68 : 0.48) + this.cratesInWave * 0.16);
       if (Math.random() < dropChance) {
         lootDrops.push(createGearItem(pickWeightedGearKind(true), rollDropTier()));
       }
-      if (this.cratesInWave >= 2 && Math.random() < 0.35) {
+      if (this.cratesInWave >= 2 && Math.random() < (isHeroMode ? 0.55 : 0.35)) {
         lootDrops.push(createGearItem(pickWeightedGearKind(true), 1));
       }
     }
@@ -5967,7 +6009,14 @@ export class CombatEngine {
     }
   }
 
-  private spawnFloatingText(x: number, y: number, text: string, color: string, size: number): void {
+  private spawnFloatingText(
+    x: number,
+    y: number,
+    text: string,
+    color: string,
+    size: number,
+    isCrit = false
+  ): void {
     if (this.floatingTexts.length > 36) {
       this.floatingTexts.shift();
     }
@@ -5980,6 +6029,7 @@ export class CombatEngine {
       size,
       life: 0.72,
       maxLife: 0.72,
+      isCrit,
     });
   }
 

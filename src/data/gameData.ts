@@ -901,6 +901,17 @@ export function createDefaultSaveData(): PlayerSaveData {
     graphicsQuality: 'high',
     renderStyle: 'pixel',
     language: 'en',
+    difficultyMode: 'normal',
+    loginStreak: 1,
+    lastLoginDate: '',
+    claimedStreakDate: '',
+    lastFreeCrateAt: 0,
+    dailyDate: '',
+    dailyKills: 0,
+    dailyWaves: 0,
+    dailyCrates: 0,
+    dailyClaimedIds: [],
+    dailyChallengeClearedDate: '',
     updatedAt: new Date().toISOString(),
   };
 }
@@ -950,6 +961,109 @@ export function getGearStatSummary(item: GearItem): string {
     case 'magnetic_boots':
       return `+${Math.round(20 * mult)} HP · +${Math.round(2 + item.tier * 1.5)} ARM`;
   }
+}
+
+export interface DailyQuestDef {
+  id: 'daily_kills' | 'daily_waves' | 'daily_crates';
+  title: string;
+  target: number;
+  rewardCredits: number;
+  rewardGems: number;
+  rewardParts: number;
+}
+
+export const DAILY_QUEST_DEFS: DailyQuestDef[] = [
+  { id: 'daily_kills', title: 'ELIMINATE 40 XENOS', target: 40, rewardCredits: 120, rewardGems: 25, rewardParts: 10 },
+  { id: 'daily_waves', title: 'CLEAR 5 WAVES', target: 5, rewardCredits: 140, rewardGems: 35, rewardParts: 14 },
+  { id: 'daily_crates', title: 'OPEN 2 SUPPLY CRATES', target: 2, rewardCredits: 100, rewardGems: 30, rewardParts: 12 },
+];
+
+export interface LoginStreakRewardDef {
+  day: number;
+  credits: number;
+  gems: number;
+  parts: number;
+  bonusGear?: { kind: GearKind; tier: GearTier };
+}
+
+export const LOGIN_STREAK_REWARDS: LoginStreakRewardDef[] = [
+  { day: 1, credits: 80, gems: 30, parts: 8 },
+  { day: 2, credits: 120, gems: 45, parts: 12 },
+  { day: 3, credits: 160, gems: 60, parts: 16, bonusGear: { kind: 'smg', tier: 2 } },
+  { day: 4, credits: 220, gems: 80, parts: 20 },
+  { day: 5, credits: 280, gems: 110, parts: 26, bonusGear: { kind: 'stealth_vest', tier: 2 } },
+  { day: 6, credits: 360, gems: 150, parts: 34 },
+  { day: 7, credits: 500, gems: 250, parts: 50, bonusGear: { kind: 'vibro_blade', tier: 3 } },
+];
+
+export interface SetBonusResult {
+  labels: string[];
+  dmgBonusMult: number;
+  hpBonusMult: number;
+  rofBonusMult: number;
+  critBonus: number;
+  dodgeBonus: number;
+  armorBonus: number;
+}
+
+export function computeActiveSetBonuses(save: PlayerSaveData): SetBonusResult {
+  const eq = save.equipped;
+  const labels: string[] = [];
+  let dmgBonusMult = 1.0;
+  let hpBonusMult = 1.0;
+  let rofBonusMult = 1.0;
+  let critBonus = 0;
+  let dodgeBonus = 0;
+  let armorBonus = 0;
+
+  // Named Gear Sets (2+ matching pieces)
+  if (
+    eq.armor?.kind === 'stealth_vest' &&
+    (eq.helmet?.kind === 'nvg_visor' || eq.boots?.kind === 'combat_boots')
+  ) {
+    labels.push('SHADOW SET (+8% CRIT/DODGE)');
+    critBonus += 0.08;
+    dodgeBonus += 0.08;
+  }
+
+  if (
+    eq.armor?.kind === 'juggernaut_rig' &&
+    (eq.helmet?.kind === 'tac_helmet' || eq.boots?.kind === 'magnetic_boots')
+  ) {
+    labels.push('TITAN SET (+15% HP · +6 ARM)');
+    hpBonusMult += 0.15;
+    armorBonus += 6;
+  }
+
+  if (
+    eq.armor?.kind === 'exo_plate' &&
+    (eq.chip?.kind === 'ap_chip' || eq.chip?.kind === 'overclock_chip')
+  ) {
+    labels.push('VANGUARD SET (+12% DMG · +10% ROF)');
+    dmgBonusMult += 0.12;
+    rofBonusMult += 0.1;
+  }
+
+  // Tier Resonance across all 6 slots
+  const slots = [eq.weapon, eq.armor, eq.helmet, eq.support, eq.chip, eq.boots];
+  if (slots.every(Boolean)) {
+    const minTier = Math.min(...slots.map((s) => s!.tier));
+    if (minTier >= 4) {
+      labels.push('EPIC RESONANCE (+25% ALL)');
+      dmgBonusMult += 0.25;
+      hpBonusMult += 0.25;
+    } else if (minTier >= 3) {
+      labels.push('RARE RESONANCE (+15% ALL)');
+      dmgBonusMult += 0.15;
+      hpBonusMult += 0.15;
+    } else if (minTier >= 2) {
+      labels.push('GREAT RESONANCE (+8% ALL)');
+      dmgBonusMult += 0.08;
+      hpBonusMult += 0.08;
+    }
+  }
+
+  return { labels, dmgBonusMult, hpBonusMult, rofBonusMult, critBonus, dodgeBonus, armorBonus };
 }
 
 export function computeOperatorStats(
@@ -1131,12 +1245,15 @@ export function computeOperatorStats(
   const levelDamageMult = 1 + (save.operatorLevel - 1) * 0.03;
   const frontPenalty = frontStacks > 0 ? Math.pow(0.82, frontStacks) : 1;
 
+  const setBonus = computeActiveSetBonuses(save);
+
   const damage = Math.max(
     4,
     Math.round(
       (baseDamage * wMult + chipDmgBonus + talentDmgBonus) *
         levelDamageMult *
         op.damageMult *
+        setBonus.dmgBonusMult *
         (1 + apStacks * 0.12) *
         frontPenalty
     )
@@ -1149,7 +1266,8 @@ export function computeOperatorStats(
       (talents.agile ?? 0) * 0.025 +
       chipRofBonus +
       stimStacks * 0.22) *
-    op.fireRateMult;
+    op.fireRateMult *
+    setBonus.rofBonusMult;
   const finalFireRate = fireRate * rofMult;
   const finalBurstCount = burstCount + multiStacks;
 
@@ -1177,6 +1295,7 @@ export function computeOperatorStats(
       (talents.precision ?? 0) * 0.02 +
       helmetCritBonus +
       op.critBonus +
+      setBonus.critBonus +
       laserStacks * 0.14
   );
   const helmetCritDmgBonus = helmet?.kind === 'tac_helmet' ? 0.12 + helmet.tier * 0.06 : 0;
@@ -1196,7 +1315,10 @@ export function computeOperatorStats(
   const bootsHpBonus = boots?.kind === 'magnetic_boots' ? Math.round(20 * bootsMult) : 0;
 
   const maxHp = Math.round(
-    (baseHp + armorHpBonus + helmetHpBonus + bootsHpBonus) * op.hpMult * (1 + flakStacks * 0.3)
+    (baseHp + armorHpBonus + helmetHpBonus + bootsHpBonus) *
+      op.hpMult *
+      setBonus.hpBonusMult *
+      (1 + flakStacks * 0.3)
   );
 
   const armorFlat =
@@ -1209,14 +1331,19 @@ export function computeOperatorStats(
           : 0;
   const bootsFlat = boots?.kind === 'magnetic_boots' ? Math.round(2 + boots.tier * 1.5) : 0;
   const flatArmor = Math.round(
-    armorFlat + bootsFlat + (talents.iron_bulwark ?? 0) * 1.5 + op.flatArmorBonus + flakStacks * 4
+    armorFlat +
+      bootsFlat +
+      (talents.iron_bulwark ?? 0) * 1.5 +
+      op.flatArmorBonus +
+      setBonus.armorBonus +
+      flakStacks * 4
   );
 
   const vestDodge = armor?.kind === 'stealth_vest' ? 0.04 + armor.tier * 0.02 : 0;
   const bootsDodge = boots?.kind === 'combat_boots' ? 0.03 + boots.tier * 0.02 : 0;
   const dodgeChance = Math.min(
     0.45,
-    vestDodge + bootsDodge + (talents.combat_insight ?? 0) * 0.015
+    vestDodge + bootsDodge + (talents.combat_insight ?? 0) * 0.015 + setBonus.dodgeBonus
   );
 
   const bootsSpeedBonus = boots?.kind === 'combat_boots' ? 0.06 + boots.tier * 0.03 : 0;
@@ -1256,5 +1383,6 @@ export function computeOperatorStats(
     medkitLevel,
     cryoModuleTier,
     waveHealBonus,
+    activeSetBonuses: setBonus.labels,
   };
 }
